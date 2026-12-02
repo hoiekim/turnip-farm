@@ -64,8 +64,8 @@ in place as dbmate migrations.
   they are filed, and accounts idle for 24 months.
 
 The server also serves a public website at `/`, built from `src/client`
-(Vite + React) with the same build split as the budget repo — `vite build`
-into `build/client`, the server binary into `build/server/`.
+(Vite + React): `vite build` into `build/client`, the server binary into
+`build/server/`.
 The site is the marketing home page, the support and privacy pages
 (ported from the turnip-ios repo's `site/`), and the read-only status
 page at `/status`, showing service health, the current champion model,
