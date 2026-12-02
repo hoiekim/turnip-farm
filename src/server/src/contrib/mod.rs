@@ -1,22 +1,19 @@
-//! Contribution endpoints (`src/contrib/*`, `src/consent.ts`,
-//! `src/labels.ts`, `src/reports.ts`, `src/export.ts`, `src/pipeline.ts`)
-//! plus the ingest worker's HTTP-adjacent half. The modules mirror the
-//! Bun sources file for file; this module holds what they share:
+//! Contribution endpoints (sources, clips, labels, consent, region,
+//! reports, the training export) plus the ingest worker's HTTP-adjacent
+//! half. This module holds what they share:
 //!
-//! - session auth (`authenticate_client`, a port of
-//!   `src/auth/sessions.ts:authenticateClient` — the auth builder owns
-//!   sign-in; these routes only verify the bearer session),
+//! - session auth (`authenticate_client` — the auth module owns sign-in;
+//!   these routes only verify the bearer session),
 //! - the per-user rate-limit take and the consent gate,
-//! - the pipeline service-key auth (`authenticate_pipeline`, a port of
-//!   `src/pipeline.ts` — shared with the models/quarantine builder, which
-//!   should import it from here rather than reimplementing it),
+//! - the pipeline service-key auth (`authenticate_pipeline` — shared with
+//!   the models/quarantine routes, which should import it from here
+//!   rather than reimplementing it),
 //! - the heavy-jobs semaphore (one export page or one source ingest at a
-//!   time, `src/heavy-jobs.ts`) and the blob-verification slots
-//!   (`src/contrib/clips.ts`, `src/slots.ts`),
-//! - the lenient body parse the contribution entry points need
-//!   (`readJsonObject` returns null for a non-object body, so the region
-//!   gate answers 403 rather than the strict "body must be a JSON object"
-//!   422 — see `parse_body_lenient`).
+//!   time) and the blob-verification slots,
+//! - the lenient body parse the contribution entry points need (a
+//!   non-object body is `None`, so the region gate answers 403 rather
+//!   than the strict "body must be a JSON object" 422 — see
+//!   `parse_body_lenient`).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -46,8 +43,7 @@ pub mod validate;
 // Small shared helpers
 // ---------------------------------------------------------------------------
 
-/// Lowercase hex SHA-256 of a string's UTF-8 bytes
-/// (`src/auth/tokens.ts:sha256Hex`).
+/// Lowercase hex SHA-256 of a string's UTF-8 bytes.
 pub fn sha256_hex(text: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
@@ -84,9 +80,8 @@ pub async fn pool_client(state: &AppState) -> Result<deadpool_postgres::Client, 
 }
 
 /// Log an error that becomes a 500. The log line carries only the error
-/// itself — never request data (§8) — the way the Bun server logs each
-/// one (`src/app.ts` error handler) and the pipeline routes log theirs
-/// (`crate::pipeline::db_error`).
+/// itself — never request data (§8) — the way the pipeline routes log
+/// theirs (`crate::pipeline::db_error`).
 pub fn log_internal(error: impl std::fmt::Debug) {
     eprintln!("internal error: {error:?}");
 }
@@ -104,9 +99,9 @@ pub fn pool(state: &AppState) -> &DbPool {
     &state.pool
 }
 
-/// Reads and parses a JSON object body of at most `max_bytes`, the way
-/// `readJsonObject` in `src/contrib/validate.ts` does — except that a
-/// body that is not a JSON object is `Ok(None)` here, not an error. The
+/// Reads and parses a JSON object body of at most `max_bytes`, as
+/// `read_json_body` does — except that a body that is not a JSON object
+/// is `Ok(None)` here, not an error. The
 /// read happens at the handler's read point, after authentication —
 /// except on the contribution entry points (consent, sources), where the
 /// region gate needs the body before auth, so those two read at most the
@@ -131,7 +126,7 @@ pub async fn parse_body_lenient(
 }
 
 // ---------------------------------------------------------------------------
-// Session auth (src/auth/sessions.ts:authenticateClient)
+// Session auth
 // ---------------------------------------------------------------------------
 
 /// The bearer token of a request: `Authorization: Bearer <token>`, the
@@ -229,7 +224,7 @@ pub async fn authenticate_client(
 }
 
 // ---------------------------------------------------------------------------
-// Consent gate (src/consent.ts:requireConsent)
+// Consent gate
 // ---------------------------------------------------------------------------
 
 /// `403 CONSENT_REQUIRED` unless the account agreed to the current
@@ -272,7 +267,7 @@ pub fn take_user_rate_limit(state: &AppState, user_id: &str) -> Option<Response<
 }
 
 // ---------------------------------------------------------------------------
-// Pipeline service-key auth (src/pipeline.ts)
+// Pipeline service-key auth
 // ---------------------------------------------------------------------------
 
 /// `None` when the request may proceed. A 401 here means "fix the
@@ -306,7 +301,7 @@ pub fn r2_blob_store(state: &AppState) -> R2BlobStore {
 }
 
 // ---------------------------------------------------------------------------
-// Heavy jobs (src/heavy-jobs.ts) — one export page or one source ingest
+// Heavy jobs — one export page or one source ingest
 // ---------------------------------------------------------------------------
 
 static HEAVY_JOBS: OnceLock<std::sync::Arc<Semaphore>> = OnceLock::new();
@@ -320,7 +315,7 @@ pub fn heavy_jobs() -> &'static std::sync::Arc<Semaphore> {
 }
 
 // ---------------------------------------------------------------------------
-// Blob-verification slots (src/contrib/clips.ts, src/slots.ts)
+// Blob-verification slots
 // ---------------------------------------------------------------------------
 
 /// Source blobs verified at once across all submissions; the rest wait.

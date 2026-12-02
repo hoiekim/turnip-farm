@@ -1,13 +1,11 @@
 //! TKP1 pose-blob codec and canonical 10 Hz resampling (POSE_FORMAT.md).
-//! Decoding lives in `tkp1_codec.rs`, which the web client shares, and is
-//! re-exported here. Ported from `src/ingest/tkp1.ts`.
+//! Decoding lives in `tkp1_codec.rs` and is re-exported here.
 //!
-//! The Bun original streams (`canonicalizeStaged` over a `ReadableStream`)
-//! because a staged upload is never held whole; `canonicalize_staged`
-//! streams the same way internally — gunzipping one frame at a time and
-//! emitting canonical plain bytes into 64 KiB deflate blocks — so the
-//! only whole blobs in memory are the staged bytes the caller holds and
-//! the canonical gzip this returns. The resampled frame count is bounded
+//! A staged upload is never held whole: `canonicalize_staged` streams
+//! internally — gunzipping one frame at a time and emitting canonical
+//! plain bytes into 64 KiB deflate blocks — so the only whole blobs in
+//! memory are the staged bytes the caller holds and the canonical gzip
+//! this returns. The resampled frame count is bounded
 //! from the declared header before any frame is read: a
 //! highly-compressible staged blob that would resample past the cap is
 //! rejected instead of expanding in memory.
@@ -249,11 +247,10 @@ fn interpolate_frame(a: &[u8], b: &[u8], frac: f64) -> Vec<u8> {
 /// then a final empty finished block, CRC-32 and size trailer.
 ///
 /// The fresh-compressor-per-block choice is load-bearing for byte
-/// identity: Bun's `deflateRawSync` creates a new zlib context per call.
-/// Verified byte-for-byte against the Bun canonicalizer (see
-/// `canonical_gzip_matches_the_bun_output_*`): this only matches with the
-/// `zlib-ng` flate2 backend at the default level 6 — miniz_oxide and
-/// stock zlib produce different bytes. The conformance suite itself only
+/// identity with the canonical fixtures, which were made with a new zlib
+/// context per block (see `canonical_gzip_matches_the_fixture_*`): this
+/// only matches with the `zlib-ng` flate2 backend at the default level 6
+/// — miniz_oxide and stock zlib produce different bytes. The conformance suite itself only
 /// requires the framing properties + decoded-content equality, so a
 /// future zlib-ng version drift would fail the byte-exact unit tests here
 /// first, not the suite.
@@ -420,8 +417,8 @@ fn emit_plain(
 
 /// The canonical `.tkp1.gz` for a staged upload: gunzip under a hard
 /// output cap, decode fail-closed, resample to 10 Hz, encode, gzip
-/// (mtime = 0). Streaming equivalent of `canonicalizeStaged` in
-/// `tkp1.ts`: the gunzipped stream is read one frame at a time, each
+/// (mtime = 0), streaming: the gunzipped stream is read one frame at a
+/// time, each
 /// source frame is resampled as it arrives, and the canonical plain
 /// bytes are compressed block by block as they are emitted — no
 /// intermediate (gunzipped plain bytes, decoded frames, encoded plain
@@ -769,29 +766,31 @@ mod tests {
         );
     }
 
-    // Canonical-gzip fixtures, produced once by the Bun canonicalizer
-    // (src/ingest/tkp1.ts `canonicalizeStaged`) over fixed inputs:
+    // Canonical-gzip fixtures over fixed inputs, produced once by an
+    // independent implementation (the farm's first, TypeScript
+    // canonicalizer) and now the spec for the canonical bytes: never
+    // regenerate them from this code.
     // - small: POSE_FORMAT.md §11.1, 3 frames @10 Hz (636 plain bytes).
     // - big10: 1000 frames @10 Hz, sin/cos motion (204024 plain bytes —
     //   4 deflate blocks, so the blocked framing is exercised).
     // - big30: 1000 frames @30 Hz, same motion (resampled to 334 frames).
     // The staged inputs are plain `gzipSync` of the same plain bytes.
     #[test]
-    fn canonical_gzip_matches_the_bun_output_small() {
+    fn canonical_gzip_matches_the_fixture_small() {
         let plain = include_bytes!("../../tests/fixtures/plain-small.bin");
         let want = include_bytes!("../../tests/fixtures/canon-small.bin");
         assert_eq!(canonical_gzip(plain).as_slice(), want.as_slice());
     }
 
     #[test]
-    fn canonical_gzip_matches_the_bun_output_big_10hz() {
+    fn canonical_gzip_matches_the_fixture_big_10hz() {
         let plain = include_bytes!("../../tests/fixtures/plain-big10.bin");
         let want = include_bytes!("../../tests/fixtures/canon-big10.bin");
         assert_eq!(canonical_gzip(plain).as_slice(), want.as_slice());
     }
 
     #[test]
-    fn canonical_gzip_matches_the_bun_output_big_30hz_resampled() {
+    fn canonical_gzip_matches_the_fixture_big_30hz_resampled() {
         let plain = include_bytes!("../../tests/fixtures/plain-big30.bin");
         let want = include_bytes!("../../tests/fixtures/canon-big30.bin");
         assert_eq!(canonical_gzip(plain).as_slice(), want.as_slice());
@@ -822,7 +821,7 @@ mod tests {
     }
 
     #[test]
-    fn canonicalize_staged_matches_the_bun_output_for_each_fixture() {
+    fn canonicalize_staged_matches_each_fixture() {
         let cases: [(&[u8], &[u8]); 3] = [
             (
                 include_bytes!("../../tests/fixtures/staged-small.gz"),

@@ -1,8 +1,7 @@
-//! Minimal R2 client for the contribution endpoints (ported from
-//! `src/r2/client.ts`, BACKEND_DESIGN.md §7.3): presigned upload/download
-//! URLs plus the two farm-side object operations the endpoints need — blob
-//! fetch for the §1.2.10 digest re-verification on clip submission, and
-//! blob delete on source delete.
+//! Minimal R2 client for the contribution endpoints (BACKEND_DESIGN.md
+//! §7.3): presigned upload/download URLs plus the two farm-side object
+//! operations the endpoints need — blob fetch for the §1.2.10 digest
+//! re-verification on clip submission, and blob delete on source delete.
 //!
 //! Reads/writes on the contribution endpoints go through presigned URLs
 //! (`presign.rs`). The ingest worker signs header-authenticated requests
@@ -33,7 +32,7 @@ pub const MAX_CANONICAL_BLOB_BYTES: u64 = 64 * 1024 * 1024;
 /// A response body capped at `max_bytes` without buffering it: the stream
 /// errors with `BlobTooLargeError` once more than `max_bytes` pass
 /// through, and then ends (the underlying body is dropped, which cancels
-/// the fetch — the Rust analogue of `capStream` cancelling `body`).
+/// the fetch).
 pub struct CappedStream {
     inner: crate::r2::transport::BodyStream,
     total: u64,
@@ -117,8 +116,8 @@ impl Stream for CappedStream {
 /// Reject before reading when the declared `content-length` is already
 /// over the cap. Headers can lie, so the bytes are still counted as they
 /// pass (`CappedStream`); this is only the fast path. An unparseable
-/// declared length is ignored, matching `Number(declared) > maxBytes`
-/// (NaN compares false) in `cappedBody`.
+/// declared length is ignored, with JavaScript's `Number(declared) >
+/// maxBytes` semantics (NaN compares false).
 pub fn check_declared_length(
     content_length: Option<&str>,
     key: &str,
@@ -173,12 +172,12 @@ impl R2Client {
         self
     }
 
-    /// Presigned upload URL (15-minute TTL, `presign.ts`).
+    /// Presigned upload URL (15-minute TTL, `presign.rs`).
     pub fn presign_put(&self, key: &str) -> PresignedUrl {
         presign::presign_put(&self.cfg, key, (self.now)())
     }
 
-    /// Presigned download URL (15-minute TTL, `presign.ts`).
+    /// Presigned download URL (15-minute TTL, `presign.rs`).
     pub fn presign_get(&self, key: &str) -> PresignedUrl {
         presign::presign_get(&self.cfg, key, (self.now)())
     }
@@ -191,9 +190,10 @@ impl R2Client {
     /// `BlobTooLargeError` when the declared length is over the cap, and
     /// errors the stream with it once the bytes read pass the cap.
     ///
-    /// PINNED QUIRK (conformance/README.md): `Bun.serve` rewrites a
-    /// stream Response's Content-Length to the actual body length, so a
-    /// fake cannot lie about a blob's length through a header —
+    /// PINNED QUIRK (conformance/README.md): the conformance fakes run on
+    /// `Bun.serve`, which rewrites a stream Response's Content-Length to
+    /// the actual body length, so a fake cannot lie about a blob's length
+    /// through a header —
     /// `FakeR2.lieAboutLength` streams the declared number of zero bytes
     /// with NO Content-Length, and the counted-bytes cap rejects past
     /// 64 MiB. This method counts streamed bytes against the cap and
@@ -244,7 +244,7 @@ mod tests {
     use std::future::Future;
     use std::sync::Mutex;
 
-    // Synthetic credentials (never live), same as src/r2/client.test.ts.
+    // Synthetic credentials (never live).
     fn cfg() -> R2Config {
         R2Config::new(
             "123456789012",
@@ -259,7 +259,7 @@ mod tests {
     }
 
     /// A stub transport returning one canned response per request and
-    /// recording every request (the `capturingFetch` analogue).
+    /// recording every request.
     type RespondFn = Box<dyn Fn(&HttpRequest) -> HttpResponse + Send + Sync>;
 
     struct Stub {

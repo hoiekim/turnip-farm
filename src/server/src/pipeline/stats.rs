@@ -1,4 +1,4 @@
-//! Public community stats (`src/stats.ts`, BACKEND_DESIGN.md §7.3).
+//! Public community stats (BACKEND_DESIGN.md §7.3).
 //! `GET /api/stats` — aggregate-only totals and daily series for the public
 //! site's stats section: user signups and labeling contributions over the
 //! last 90 UTC days. Public: no session (§7.1, §1.2.19); the per-IP rate
@@ -56,7 +56,7 @@ async fn daily_series(
     table: &str,
 ) -> Result<Vec<DayCount>, ApiError> {
     // The table name is never interpolated from input: the caller passes one
-    // of two literals, following the Bun code's written-out queries.
+    // of two literals.
     // `INTERVAL '1 day' * $1` infers the parameter as float8 (the only
     // `interval * <n>` operator), so the span is bound as an f64.
     let span = (WINDOW_DAYS - 1) as f64;

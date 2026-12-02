@@ -1,8 +1,8 @@
 //! Contribution consent (BACKEND_DESIGN.md §1.2.17, §7.3 POST
-//! /api/consent), a port of `src/consent.ts`. The app records each
-//! agreement to its contribution disclosure here, and the contribution
-//! writes refuse an account that has not agreed to the current version,
-//! so a disclosure change asks everyone again once.
+//! /api/consent). The app records each agreement to its contribution
+//! disclosure here, and the contribution writes refuse an account that has
+//! not agreed to the current version, so a disclosure change asks everyone
+//! again once.
 
 use std::sync::Arc;
 

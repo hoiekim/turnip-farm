@@ -1,13 +1,12 @@
-//! AWS SigV4 presigned URLs for R2 (ported from `src/r2/presign.ts`).
+//! AWS SigV4 presigned URLs for R2.
 //! R2 is S3-compatible; region is `auto`. Only the `host` header is signed,
 //! so the client may attach the checksum header the transport-integrity
 //! layer requires. Virtual-host style:
 //! `https://<bucket>.<account>.r2.cloudflarestorage.com/<key>?…`
 //!
-//! TTLs follow the Bun code exactly: `presign_put` / `presign_get` use
-//! `PRESIGN_TTL_SEC` (15 minutes, per the endpoint specs); the
-//! `R2Client::get_stream` / `delete_object` paths call `presign_url`
-//! directly with 60 seconds.
+//! TTLs: `presign_put` / `presign_get` use `PRESIGN_TTL_SEC` (15 minutes,
+//! per the endpoint specs); the `R2Client::get_stream` / `delete_object`
+//! paths call `presign_url` directly with 60 seconds.
 
 use chrono::{DateTime, Duration, Utc};
 
@@ -45,8 +44,8 @@ pub fn r2_host(cfg: &R2Config) -> String {
     format!("{}.{}.r2.cloudflarestorage.com", cfg.bucket, cfg.account_id)
 }
 
-/// The canonical request `presign.ts` signs, exposed for unit tests so
-/// the construction can be compared against the Bun code's for fixed
+/// The canonical request a presigned URL signs, exposed for unit tests so
+/// the construction can be compared against one built by hand for fixed
 /// inputs without going through the whole URL.
 pub fn canonical_request_for_presign(
     method: PresignMethod,
@@ -158,7 +157,7 @@ mod tests {
         )
     }
 
-    // Synthetic credentials (never live), same as src/r2/presign.test.ts.
+    // Synthetic credentials (never live).
     fn cfg() -> R2Config {
         R2Config::new(
             "123456789012",
@@ -204,9 +203,9 @@ mod tests {
 
     #[test]
     fn signature_is_stable_for_fixed_inputs_regression_pin() {
-        // Golden value from src/r2/presign.test.ts, produced by the Bun
-        // implementation; the SigV4 construction itself was verified
-        // against AWS's documented query-string example there.
+        // Golden value produced by an independent implementation (the
+        // farm's first, TypeScript signer), whose SigV4 construction was
+        // verified against AWS's documented query-string example.
         let PresignedUrl { url, .. } = presign_get(&cfg(), "poses/abcd.tkp1.gz", now());
         assert_eq!(
             query_param(&url, "X-Amz-Signature").as_deref(),
@@ -236,8 +235,8 @@ mod tests {
     }
 
     #[test]
-    fn canonical_request_matches_the_bun_construction() {
-        // Rebuilt by hand from presign.ts for the golden vector above:
+    fn canonical_request_matches_a_hand_built_one() {
+        // Rebuilt by hand for the golden vector above:
         // method, uri, canonical query, "host:…", "", "host",
         // "UNSIGNED-PAYLOAD", joined with "\n".
         let host = r2_host(&cfg());

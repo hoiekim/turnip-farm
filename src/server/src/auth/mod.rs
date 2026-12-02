@@ -1,5 +1,5 @@
 //! Apple sign-in, sessions, account deletion, notifications, and the admin
-//! OIDC client — a port of `src/auth/`.
+//! OIDC client.
 //!
 //! The Apple-auth slice (apple, sessions, account, notifications) and the
 //! admin-OIDC slice (auth_client, admin) were built in parallel; this file

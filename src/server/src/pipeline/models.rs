@@ -1,4 +1,4 @@
-//! Model registry (`src/models.ts`, BACKEND_DESIGN.md §7.3).
+//! Model registry (BACKEND_DESIGN.md §7.3).
 //!
 //! `POST /api/models` — the training pipeline publishes a new champion
 //! (service-key auth, never a user session, §1.2.7). The model insert and
@@ -82,7 +82,6 @@ fn js_integer(value: &serde_json::Value) -> Option<i64> {
 }
 
 /// Pure validation for the publish body; the handler maps the error to 422.
-/// (`validatePublishInput` in `src/models.ts`.)
 pub fn validate_publish_input(body: &serde_json::Value) -> Result<PublishInput, String> {
     let object = body.as_object().ok_or("body must be a JSON object")?;
     let get = |name: &str| object.get(name);
@@ -191,13 +190,11 @@ fn read_source_ids(raw: &serde_json::Value) -> Result<Vec<String>, String> {
     Ok(ids)
 }
 
-/// Serializes a JSON value the way Bun's `${JSON.stringify(v)}::jsonb`
-/// stores it (`src/models.ts`): bun:sql sends a string template value
-/// JSON-encoded, so the column holds a jsonb STRING of the JSON text, not
-/// the object — `input_desc` reads back as the string
-/// `{"keypoints":17}`, which the conformance suite JSON.parses. A plain
-/// `::text::jsonb` bind of the JSON text would store the object instead,
-/// and the suite (and `compare-databases.ts`) would see a different row.
+/// Serializes a JSON value the way the column has always stored it: a
+/// jsonb STRING of the JSON text, not the object — `input_desc` reads back
+/// as the string `{"keypoints":17}`, which the conformance suite
+/// JSON.parses. A plain `::text::jsonb` bind of the JSON text would store
+/// the object instead, and the suite would see a different row.
 fn json_string(value: &serde_json::Value) -> Result<String, ApiError> {
     let text = serde_json::to_string(value).map_err(|_| ApiError::internal())?;
     serde_json::to_string(&text).map_err(|_| ApiError::internal())
@@ -246,7 +243,8 @@ async fn post_models(state: Arc<AppState>, mut request: Request) -> Result<Respo
                 // has no ToSql for serde_json::Value without the
                 // with-serde_json-1 feature, and a bare ::jsonb cast still
                 // requires a jsonb-encodable Rust type. json_string
-                // double-encodes, matching Bun's storage (see its docs).
+                // double-encodes, as the column has always stored them
+                // (see its docs).
                 &json_string(&input.input_desc)?,
                 &json_string(&input.output_desc)?,
                 &input.holdout_report_r2_key,

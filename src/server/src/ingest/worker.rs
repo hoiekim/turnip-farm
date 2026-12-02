@@ -1,6 +1,5 @@
-//! The ingest worker (BACKEND_DESIGN.md §1.2.10), a port of
-//! `src/ingest/worker.ts`: turns a staged upload into the canonical stored
-//! blob.
+//! The ingest worker (BACKEND_DESIGN.md §1.2.10): turns a staged upload
+//! into the canonical stored blob.
 //!
 //! Pipeline per staged source:
 //!   1. Read the staged `.tkp1.gz` (capped at 64 MiB), verify the staged
@@ -78,9 +77,9 @@ impl fmt::Display for IngestError {
 
 impl std::error::Error for IngestError {}
 
-/// What a single staged-source ingest can fail with. Bun throws the
-/// `IngestError` for worker-contract failures and rethrows R2/DB errors
-/// raw; the poller logs either one's message verbatim.
+/// What a single staged-source ingest can fail with: an `IngestError` for
+/// worker-contract failures, or an R2/DB error passed through raw; the
+/// poller logs either one's message verbatim.
 #[derive(Debug)]
 pub enum IngestFailure {
     Ingest(IngestError),
@@ -357,9 +356,7 @@ fn r2_error_code(message: &str) -> String {
 /// One poller tick, panic-isolated: a panic anywhere in the poll is
 /// logged and the tick returns normally, so the loop keeps ticking. A
 /// bare `tokio::spawn` ends the task on the first panic, and the poller
-/// would silently stop while `/healthz` keeps answering 200 — Bun wraps
-/// each tick in try/catch (`src/ingest/worker.ts`), so a throw never
-/// kills its `setInterval` either.
+/// would silently stop while `/healthz` keeps answering 200.
 async fn poll_tick(
     store: &dyn BlobStore,
     pool: &DbPool,

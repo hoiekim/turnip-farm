@@ -1,11 +1,13 @@
-//! Maintainer moderation (`src/moderation.ts`, BACKEND_DESIGN.md §1.2.16,
-//! §1.2.17, §8; master plan §6). Nothing here is reachable over
-//! HTTP: the admin endpoints never resolve a source to an account, and the
-//! account-block CLI runs against the database directly.
+//! Maintainer moderation (BACKEND_DESIGN.md §1.2.16, §1.2.17, §8; master
+//! plan §6). Nothing here is reachable over HTTP: the admin endpoints never
+//! resolve a source to an account. The maintainer's CLIs
+//! (`scripts/source-account.ts`, `scripts/block-account.ts`) make the same
+//! read and write against the database directly
+//! (`scripts/lib/moderation.ts`).
 //!
 //! During quarantine review the maintainer resolves a source to the account
 //! that last wrote it, then decides whether to block that account. Blocking
-//! stops future contributions (403 ACCOUNT_BLOCKED from authenticateClient);
+//! stops future contributions (403 ACCOUNT_BLOCKED from authenticate_client);
 //! sources already contributed are removed by a quarantine purge (§1.2.3).
 //! A blocked account keeps its sessions so it can still sign out and delete
 //! itself (§1.2.16).

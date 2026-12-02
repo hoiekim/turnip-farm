@@ -1,12 +1,11 @@
-//! Reports (BACKEND_DESIGN.md §7.3), a port of
-//! `src/reports.ts`. POST /api/reports — a signed-in user reports a bad
-//! source, clip, or label: `{target_type, target_id, reason}` → 201
-//! `{id}`. Reports are a moderation queue; they change no training data
-//! by themselves. The target is NOT looked up: `reports.target_id` has no
-//! foreign key, and an existence check would make source and clip ids an
-//! existence oracle (§7.2 ownership privacy). Nothing about the request
-//! is logged: a database failure logs only the database error itself,
-//! never a user id next to a target id (§8).
+//! Reports (BACKEND_DESIGN.md §7.3). POST /api/reports — a signed-in user
+//! reports a bad source, clip, or label: `{target_type, target_id, reason}`
+//! → 201 `{id}`. Reports are a moderation queue; they change no training
+//! data by themselves. The target is NOT looked up: `reports.target_id` has
+//! no foreign key, and an existence check would make source and clip ids an
+//! existence oracle (§7.2 ownership privacy). Nothing about the request is
+//! logged: a database failure logs only the database error itself, never a
+//! user id next to a target id (§8).
 
 use std::sync::Arc;
 
@@ -77,7 +76,7 @@ pub async fn handle_post_report(state: Arc<AppState>, mut req: Request) -> Respo
     }
     // UUIDs are matched case-insensitively; store them as Postgres prints
     // them. The reason is stored trimmed; the length check above is on
-    // the untrimmed string, as in the Bun code.
+    // the untrimmed string.
     let target_id = target_id.to_lowercase();
     let reason = js_trim(reason);
 

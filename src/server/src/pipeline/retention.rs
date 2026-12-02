@@ -1,19 +1,18 @@
-//! The background retention job (`src/contrib/purge.ts` + the retention job
-//! in `src/index.ts`, BACKEND_DESIGN.md §1.2.17, §4), at startup and every
-//! `RETENTION_INTERVAL_MS` (default hourly): the report purge (and the
-//! 30-day attribution purge for accounts that only agreed to the 30-day
-//! disclosure), then the 24-month idle-account deletion, plus the
+//! The background retention job (BACKEND_DESIGN.md §1.2.17, §4), at startup
+//! and every `RETENTION_INTERVAL_MS` (default hourly): the report purge
+//! (and the 30-day attribution purge for accounts that only agreed to the
+//! 30-day disclosure), then the 24-month idle-account deletion, plus the
 //! admin-session purge and the stale training-source-page purge. Failures
 //! are logged, never fatal; the next run retries.
 //!
-//! Rescheduling uses `setTimeout` after each run settles instead of
-//! `setInterval`: a run longer than the interval must not overlap the next
-//! one — the next tick would re-select the same idle accounts and revoke
-//! them twice. Here that is a loop that sleeps after each run settles.
+//! Rescheduling is a loop that sleeps after each run settles, not a fixed
+//! interval: a run longer than the interval must not overlap the next one
+//! — the next tick would re-select the same idle accounts and revoke them
+//! twice.
 //!
 //! ## Startup ordering
 //!
-//! Bun awaits the first retention run before the server starts listening,
+//! The first retention run completes before the server starts listening,
 //! so rows seeded before startup are already purged when the first request
 //! lands. `server::run()` awaits `run_retention_once` before binding the
 //! listener, then `start_retention_loop` for the repeats. The ingest
@@ -31,18 +30,15 @@ use crate::errors::ApiError;
 use crate::pipeline::{checkout, db_error, models};
 use crate::server::AppState;
 
-/// The disclosure version from which attribution is kept until deletion
-/// (`RETENTION_UNTIL_DELETION_DISCLOSURE` in `src/consent.ts`).
+/// The disclosure version from which attribution is kept until deletion.
 pub const RETENTION_UNTIL_DELETION_DISCLOSURE: i32 = 3;
 
-/// Candidate names expire this long after submission
-/// (`LABEL_CANDIDATE_TTL_DAYS` in `src/labels.ts`).
+/// Candidate names expire this long after submission.
 pub const LABEL_CANDIDATE_TTL_DAYS: i32 = 30;
 
 /// Deletes attribution older than 30 days for accounts that never agreed
 /// to a disclosure saying it is kept until deletion, reports older than 30
-/// days (reviewed or not), and label/synonym candidates past their TTL
-/// (`purgeExpiredAttribution` in `src/contrib/purge.ts`).
+/// days (reviewed or not), and label/synonym candidates past their TTL.
 pub async fn purge_expired_attribution(pool: &DbPool) -> Result<(), ApiError> {
     let client = checkout(pool).await?;
     client
@@ -84,8 +80,7 @@ pub async fn purge_expired_attribution(pool: &DbPool) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Deletes expired admin sessions (`purgeExpiredAdminSessions` in
-/// `src/auth/admin.ts`); returns how many were deleted.
+/// Deletes expired admin sessions; returns how many were deleted.
 pub async fn purge_expired_admin_sessions(pool: &DbPool) -> Result<u64, ApiError> {
     let client = checkout(pool).await?;
     client
@@ -105,18 +100,17 @@ pub async fn purge_expired_admin_sessions(pool: &DbPool) -> Result<u64, ApiError
 /// how many failed (and stay for the next run).
 pub type IdleAccountsOutcome = Result<(u32, u32), ApiError>;
 
-/// The 24-month idle-account deletion (`deleteIdleAccounts` in
-/// `src/auth/account.ts`): deletes accounts idle for 24 months through the
-/// same steps as `DELETE /api/account` — revoke Apple's refresh token,
-/// delete every attributed source with its pose blob, then the user row.
-/// An account that fails (Apple unreachable, R2 down) stays and is retried
-/// on the next run. Logs carry counts only, never account ids (§8).
+/// The 24-month idle-account deletion: deletes accounts idle for 24 months
+/// through the same steps as `DELETE /api/account` — revoke Apple's refresh
+/// token, delete every attributed source with its pose blob, then the user
+/// row. An account that fails (Apple unreachable, R2 down) stays and is
+/// retried on the next run. Logs carry counts only, never account ids (§8).
 ///
 /// The deletion needs the auth builder's Apple revocation, refresh-token
 /// decryption, and candidate-key HMAC, so it lives with the auth builder;
 /// this trait is the seam the retention job calls through. The auth
 /// builder's implementation returns `(deleted, failed)` and reports an
-/// enumeration failure as `Err`, mirroring `deleteIdleAccounts` rejecting.
+/// enumeration failure as `Err`.
 pub trait IdleAccountDeleter: Send + Sync {
     fn delete_idle_accounts<'a>(
         &'a self,
@@ -167,8 +161,7 @@ pub fn repeat_delay_ms(retention_interval_ms: u64) -> Option<Duration> {
 }
 
 /// The handle for the retention loop. The SIGTERM handler must clear the
-/// retention timer (`clearTimeout(retentionTimer)` in `src/index.ts`):
-/// call `stop()`.
+/// retention timer: call `stop()`.
 pub struct RetentionHandle {
     abort: tokio::task::AbortHandle,
 }
@@ -185,9 +178,7 @@ impl RetentionHandle {
 /// One retention run, panic-isolated: a panic in any step is logged and
 /// the run returns normally, so the loop schedules the next run. A bare
 /// `tokio::spawn` ends the task on the first panic, and the loop would
-/// silently stop while `/healthz` keeps answering 200 — Bun's retention
-/// catches each step's rejection (`src/index.ts`), so a throw never
-/// kills its rescheduling timer either.
+/// silently stop while `/healthz` keeps answering 200.
 async fn retention_tick(state: &AppState, deleter: Option<&Arc<dyn IdleAccountDeleter>>) {
     if let Err(panic) = AssertUnwindSafe(run_retention_once(state, deleter))
         .catch_unwind()
@@ -297,10 +288,9 @@ mod tests {
     }
 
     #[test]
-    fn the_retention_constants_match_the_bun_sources() {
-        // RETENTION_UNTIL_DELETION_DISCLOSURE in src/consent.ts,
-        // LABEL_CANDIDATE_TTL_DAYS in src/labels.ts, STALE_PAGE_AGE in
-        // src/models.ts (via the purge's "1 day" interval).
+    fn the_retention_constants_are_pinned() {
+        // The disclosure version and candidate TTL the design fixes
+        // (BACKEND_DESIGN.md §1.2.17, §1.2.25), and the publish batch cap.
         assert_eq!(RETENTION_UNTIL_DELETION_DISCLOSURE, 3);
         assert_eq!(LABEL_CANDIDATE_TTL_DAYS, 30);
         assert_eq!(models::MAX_SOURCE_IDS_PER_REQUEST, 1000);

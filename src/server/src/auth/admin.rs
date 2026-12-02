@@ -1,5 +1,5 @@
-//! The maintainer's sign-in for the /admin page, a port of
-//! `src/auth/admin.ts`: the `/auth/login`, `/auth/callback`, `/auth/logout`
+//! The maintainer's sign-in for the /admin page: the `/auth/login`,
+//! `/auth/callback`, `/auth/logout`
 //! and `/auth/events` routes, a session row per sign-in with the refresh
 //! token, a re-check of the role when the access token would have expired,
 //! and `GET /api/admin/session`.
@@ -14,8 +14,7 @@
 //! own `GET /api/admin/session` handler uses, so a session means the same
 //! thing on every admin route. The response-header contract: the 401
 //! carries `Cache-Control: no-store`; success responses of admin GETs
-//! carry it too — the pipeline handlers add it themselves, as
-//! `src/admin.ts` does.
+//! carry it too — the pipeline handlers add it themselves.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -124,9 +123,8 @@ fn redirect_response(location: &str, cookies: &[String], status: StatusCode) -> 
 }
 
 /// Converts a `require_admin_session` failure to its response. The 401
-/// carries `Cache-Control: no-store`, exactly as `authenticateAdmin`'s
-/// `unauthenticated()` does in `src/auth/admin.ts`; the 403, 404 and 503
-/// carry no extra header. The admin routes must use
+/// carries `Cache-Control: no-store`; the 403, 404 and 503 carry no extra
+/// header. The admin routes must use
 /// this (not a bare `into_response`) for the same reason.
 pub fn admin_auth_error_response(error: ApiError) -> Response<Body> {
     let mut response = error.into_response();

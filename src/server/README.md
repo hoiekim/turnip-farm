@@ -1,18 +1,9 @@
-# The Rust server
+# The server
 
-The farm's backend in Rust, serving the same HTTP API, against the same
-PostgreSQL schema, as the Bun backend in `src/`. The layout mirrors it
-module for module:
-
-| Rust | Bun |
-| --- | --- |
-| `config.rs` | `src/config.ts` + the interval parsers in `src/index.ts` |
-| `errors.rs` | `src/errors.ts` |
-| `db.rs` | the pool in `src/index.ts` (`new SQL(config.databaseUrl)`) |
-| `ratelimit.rs` | `src/ratelimit.ts` |
-| `server.rs` | `src/app.ts` + `src/index.ts` (startup, shutdown) |
-| `static_files.rs` | the client serving in `src/app.ts` |
-| `bin/healthcheck.rs` | none: the image's `HEALTHCHECK` (`Dockerfile`) runs it |
+The farm's backend in Rust: the HTTP API (`docs/BACKEND_DESIGN.md` §7)
+against the PostgreSQL schema in `db/migrations`. The modules are listed
+in `src/lib.rs`; `src/bin/healthcheck.rs` is the image's `HEALTHCHECK`
+(`Dockerfile`).
 
 Build, lint and test with the pinned toolchain (`rust-toolchain.toml`):
 
@@ -67,16 +58,16 @@ pub struct AppState {
 - `admin_http_client` is the admin auth-service client: 10 s to connect
   plus a 30 s total deadline (`HTTP_REQUEST_TIMEOUT` in `server.rs`) —
   not the same timeouts as `http_client`, which bounds idle reads and
-  imposes no total deadline — and it never follows redirects — Bun sets
-  `redirect: "manual"` (`src/auth/auth-client.ts`), so a 3xx from the auth
-  service is answered as-is instead of followed to wherever it points.
+  imposes no total deadline — and it never follows redirects, so a 3xx
+  from the auth service is answered as-is instead of followed to wherever
+  it points.
   Only the admin client differs; Apple and R2 keep reqwest's default
   redirect policy.
 - `jwks_cache` holds the Apple identity-token JWKS only (fetched on
   first use; a refetch replaces the key set wholesale, never merging by
   `kid`). Apple server-to-server notifications use the separate
-  `notification_jwks_cache` — one cache per verifier, as Bun creates one
-  `createRemoteJWKSet` per verifier. The admin auth service never uses
+  `notification_jwks_cache` — one cache per verifier. The admin auth
+  service never uses
   this cache: its JWKS lives in its own per-process registry in
   `auth/auth_client.rs`.
 - `admin_authenticator` is the admin-session lookup the `/api/admin/*`
@@ -107,19 +98,17 @@ Route {
   `request.params`.
 - `Request.body` is the still-unread body stream; the server never
   reads it. A handler reads it, after authenticating, with
-  `read_json_body(&mut request, body_cap_for(&method, &path)).await`,
-  which is `readJsonObject` in `src/contrib/validate.ts`: over the
-  route's cap is a 422 with `details.maxBytes`; anything that is not a
-  JSON object is a 422 "body must be a JSON object".
+  `read_json_body(&mut request, body_cap_for(&method, &path)).await`:
+  over the route's cap is a 422 with `details.maxBytes`; anything that is
+  not a JSON object is a 422 "body must be a JSON object".
 - Handlers never return an error — convert failures to responses with
   `ApiError::into_response`, so an unexpected failure is a 500, never a
   dropped connection.
 
 ## Rate limits
 
-The pre-route per-IP limits from `startServer` in `src/app.ts` run in the
-server, before routing (and before any session lookup for the admin
-bucket):
+The pre-route per-IP limits run in the server, before routing (and
+before any session lookup for the admin bucket):
 
 - `POST /api/auth/apple` and `POST /api/auth/apple/notifications` — the
   `ip` bucket, 10/min per IP.
@@ -139,10 +128,10 @@ take once they know the user.
 
 ## Body caps
 
-`Bun.serve`'s `maxRequestBodySize` is the largest route cap (1 MiB), so
-the server reads every request body with that global cap first: a body
-over 1 MiB never reaches the handler and answers a bare 413 — empty body,
-`connection: close`, no farm error shape. Exactly 1 MiB reaches the
+The largest route cap (1 MiB) is the global cap: the server reads every
+request body with it first, so a body over 1 MiB never reaches the
+handler and answers a bare 413 — empty body, `connection: close`, no farm
+error shape (conformance/README.md, "Pinned behaviours"). Exactly 1 MiB reaches the
 handler. Within the handler, `read_json_body` enforces the route's own
 cap: 1 MiB on `POST /api/clips` and `POST /api/quarantine`, 128 KiB on
 `POST /api/models*`, 64 KiB everywhere else — over it is a 422
@@ -151,13 +140,11 @@ cap: 1 MiB on `POST /api/clips` and `POST /api/quarantine`, 128 KiB on
 ## Static files
 
 `GET` for a non-API, non-auth path serves the built client from
-`CLIENT_DIR` (an env var the Rust server reads; the Bun server derives it
-from the bundle location), with an SPA fallback to `index.html` when
-built, else 404. `/api/*` and `/auth/*` never fall through to the client.
+`CLIENT_DIR`, with an SPA fallback to `index.html` when built, else 404. `/api/*` and `/auth/*` never fall through to the client.
 No `Cache-Control` or `ETag` is set.
 
-Pinned Bun behaviour, reproduced here: Bun normalizes `..` and `%2e%2e`
-segments in the request target before the handler sees them, so
+Pinned behaviour (conformance/README.md): `..` and `%2e%2e` segments in
+the request target are normalized before the handler sees them, so
 `/../package.json` answers like `/package.json` (the SPA shell) —
 `server::normalize_path` does that normalization. Encoded-slash
 (`/..%2f…`) and NUL (`/..%00…`) escapes DO reach the handler and answer
@@ -186,46 +173,41 @@ member, mtime 0, the payload deflated in 64 KiB blocks: each block is
 compressed by a FRESH deflate stream and sync-flushed (`Z_SYNC_FLUSH`),
 then a final empty finished block, CRC-32 and size trailer.
 
-The fresh-compressor-per-block choice is load-bearing for byte
-identity: Bun's `deflateRawSync` creates a new zlib context per call,
-and only the `zlib-ng` flate2 backend at the default level 6 matches
-its bytes — miniz_oxide and stock zlib produce different bytes. That is
-why `Cargo.toml` pins `flate2` with `features = ["zlib-ng"]`; do not
-switch backends. A future zlib-ng version drift fails the byte-exact
-unit tests in `tkp1.rs` first — the conformance suite itself only
-requires the framing properties plus decoded-content equality.
+The fresh-compressor-per-block choice is load-bearing for byte identity
+with the canonical fixtures in `tests/fixtures/` (made with a new zlib
+context per block, and now the spec for the canonical bytes: never
+regenerate them from this code), and only the `zlib-ng` flate2 backend
+at the default level 6 matches them — miniz_oxide and stock zlib produce
+different bytes. That is why `Cargo.toml` pins `flate2` with
+`features = ["zlib-ng"]`; do not switch backends. A future zlib-ng
+version drift fails the byte-exact unit tests in `tkp1.rs` first — the
+conformance suite itself only requires the framing properties plus
+decoded-content equality.
 
-## Deliberate divergences from Bun
+## Implementation notes
 
-All behaviour-preserving: the answers are the same, the shape differs.
-
-- **R2:** `presign_put` / `presign_get` use 900 s, as `presign.ts`;
-  the 60 s expiry applies only to the `get_stream` / `delete_object`
-  paths. `content-length` is not added to the signed headers on PUT;
-  reqwest sets it from the sized body, so the wire bytes are identical.
-  `BlobUpload` has no `size` field — the body is a `Vec<u8>`, so
-  `size == body.len()` by construction. `canonicalize_staged` streams
-  internally (one frame at a time, 64 KiB deflate blocks, byte-identical
-  output), and the resampled frame count is bounded from the header
-  before any frame is read: an input whose canonical plain bytes would
-  exceed 64 MiB is rejected while the encoded bytes are still small. A
-  200,000-frame ingest still exceeds the 64 MiB budget (about 90–105
-  MiB measured; Bun measures about 125–170 MiB there), because the
-  staged bytes (27 MB) and the canonical gzip (27 MB) are both held
-  whole — see `docs/BACKEND_DESIGN.md` item 30. The worker reads the
-  staged object once per ingest (Bun reads it twice — once to
-  canonicalize for the digest, once for the PUT body), so the transcript
-  compare's collapse of consecutive duplicate staged GETs
-  (`conformance/compare.ts`) also absorbs that difference. Clock
-  injection is a `fn() -> DateTime<Utc>` (`with_clock`); production
-  uses `Utc::now`.
+- **R2:** `presign_put` / `presign_get` use 900 s; the 60 s expiry
+  applies only to the `get_stream` / `delete_object` paths.
+  `content-length` is not added to the signed headers on PUT; reqwest
+  sets it from the sized body. `BlobUpload` has no `size` field — the
+  body is a `Vec<u8>`, so `size == body.len()` by construction.
+  `canonicalize_staged` streams internally (one frame at a time, 64 KiB
+  deflate blocks, byte-identical output), and the resampled frame count
+  is bounded from the header before any frame is read: an input whose
+  canonical plain bytes would exceed 64 MiB is rejected while the encoded
+  bytes are still small. A 200,000-frame ingest still exceeds the 64 MiB
+  budget (about 90–105 MiB measured), because the staged bytes (27 MB)
+  and the canonical gzip (27 MB) are both held whole — see
+  `docs/BACKEND_DESIGN.md` item 30. The worker reads the staged object
+  once per ingest. Clock injection is a `fn() -> DateTime<Utc>`
+  (`with_clock`); production uses `Utc::now`.
 - **Auth:** the JWKS cache is Apple identity-token only and a refetch
   replaces the key set wholesale (never merging by `kid`); the admin
   auth service keeps its own JWKS in its per-process registry and never
   uses this cache. A fetch failure on a fresh process is 500, a refetch
   that still doesn't know the `kid` is 401. The Apple client secret is
-  minted per call (ES256, `exp` = `iat` + 300 s). Error mapping follows
-  `src/auth/apple.ts`: exchange `invalid_grant` → 401, other 4xx → 500,
+  minted per call (ES256, `exp` = `iat` + 300 s). Error mapping:
+  exchange `invalid_grant` → 401, other 4xx → 500,
   5xx/unreachable/timeout → 503. Sessions: 90-day expiry, sliding at
   most once a day, `last_active_at` touched at most hourly. Account
   deletion runs revoke-then-delete in order; revoke 503 aborts with
@@ -243,19 +225,18 @@ All behaviour-preserving: the answers are the same, the shape differs.
   admin-only) is collected first and sent as a single chunk. Model
   publish consumes every staged page for the version. Model
   descriptors/metrics are stored as jsonb strings (double-encoded
-  through `::text::jsonb`), matching what bun:sql stores; quarantine
-  metrics use the opposite cast, so null metrics is the jsonb value
-  `null`, not SQL NULL. tokio-postgres binding rules: bind JSON as text
-  through `::text::jsonb` and timestamps as text through
+  through `::text::jsonb`), as the columns have always held them;
+  quarantine metrics use the opposite cast, so null metrics is the jsonb
+  value `null`, not SQL NULL. tokio-postgres binding rules: bind JSON as
+  text through `::text::jsonb` and timestamps as text through
   `::text::timestamptz`; `INTERVAL '1 day' * $n` takes an `f64`, `LIMIT
   $n` takes an `i64`, and `max(taxonomy_version) + 1` reads as
   `Option<i32>`.
 
 ## Environment
 
-All of `src/config.ts`'s variables, plus the two intervals from
-`src/index.ts` and `CLIENT_DIR` (Rust only). See `.env.example` and
-`conformance-design.md` §4 for the full contract. The timer cap:
-`INGEST_POLL_INTERVAL_MS` and `RETENTION_INTERVAL_MS` above 2147483647
-fall back to their defaults (30000 / 3600000) instead of firing every
-millisecond.
+The variables in `.env.example` and `docs/DEPLOYMENT.md` §2, including
+the two background-job intervals, plus `CLIENT_DIR` (the built client's
+directory). The timer cap: `INGEST_POLL_INTERVAL_MS` and
+`RETENTION_INTERVAL_MS` above 2147483647 fall back to their defaults
+(30000 / 3600000) instead of firing every millisecond.

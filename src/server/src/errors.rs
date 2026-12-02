@@ -1,4 +1,4 @@
-//! The API error shape, a port of `src/errors.ts`:
+//! The API error shape (BACKEND_DESIGN.md §7.2):
 //! `{"error": {"code", "message", "details"}}`.
 
 use bytes::Bytes;
@@ -22,9 +22,7 @@ pub fn empty() -> Body {
     Empty::new().map_err(|never: Infallible| match never {}).boxed_unsync()
 }
 
-/// A JSON response with `Content-Type: application/json;charset=utf-8` —
-/// the same header Bun's `Response.json()` sets, so the conformance
-/// transcript matches byte for byte.
+/// A JSON response with `Content-Type: application/json;charset=utf-8`.
 pub fn json_response(status: StatusCode, value: Value) -> Response<Body> {
     let mut response = Response::new(full(Bytes::from(
         serde_json::to_vec(&value).expect("the error body serializes"),
@@ -159,8 +157,7 @@ impl ApiError {
         }
     }
 
-    /// The 422 for a body past the route's cap (`BodyTooLargeError` in
-    /// `src/contrib/validate.ts`).
+    /// The 422 for a body past the route's cap.
     pub fn body_too_large(max_bytes: usize) -> Self {
         ApiError::with_details(
             ErrorCode::ValidationError,

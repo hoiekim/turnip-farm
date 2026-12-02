@@ -1,8 +1,7 @@
-//! Country backstop for contribution (BACKEND_DESIGN.md §7.2, §8), a port
-//! of `src/region.ts`. The app hides contribution on EU, EEA and UK App
-//! Store storefronts and sends its storefront's country as
-//! `storefront_country` on the contribution entry points. The value is
-//! never stored or logged.
+//! Country backstop for contribution (BACKEND_DESIGN.md §7.2, §8). The app
+//! hides contribution on EU, EEA and UK App Store storefronts and sends its
+//! storefront's country as `storefront_country` on the contribution entry
+//! points. The value is never stored or logged.
 
 use serde_json::{json, Value};
 

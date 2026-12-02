@@ -1,12 +1,11 @@
 //! Blob storage behind an interface, with the R2 (S3-compatible)
-//! production implementation (ported from `src/ingest/store.ts`). The
-//! ingest worker only depends on `BlobStore`, so tests substitute an
-//! in-memory fake.
+//! production implementation. The ingest worker only depends on
+//! `BlobStore`, so tests substitute an in-memory fake.
 //!
 //! Header-signed SigV4, path style:
 //! `https://<accountId>.r2.cloudflarestorage.com/<bucket>/<key>`, region
-//! `auto`, `x-amz-content-sha256`, LIST parsed with the same regexes the
-//! Bun code uses.
+//! `auto`, `x-amz-content-sha256`, LIST parsed with regexes (see
+//! `parse_list_xml`).
 
 use std::sync::Arc;
 
@@ -31,10 +30,8 @@ pub struct StoredObject {
 /// the write when the bytes differ (R2 verifies the SigV4 payload hash
 /// and the stored checksum against the body).
 ///
-/// Note the Bun `BlobUpload` also carries an explicit `size`, because its
-/// body is a stream whose length is not known up front. Here the body is
-/// a `Vec<u8>`, so `size == body.len()` by construction and the
-/// "body longer than its declared size" case cannot arise.
+/// The body is a `Vec<u8>`, so its size is `body.len()` by construction
+/// and a "body longer than its declared size" case cannot arise.
 #[derive(Debug, Clone)]
 pub struct BlobUpload {
     pub body: Vec<u8>,
@@ -171,11 +168,10 @@ pub fn sign_request(
     SignedRequest { url, headers }
 }
 
-/// Parse an S3 `ListBucketResult` document with the same regexes the Bun
-/// code uses: `<Key>…</Key>` (all matches), `<IsTruncated>true…`,
+/// Parse an S3 `ListBucketResult` document with regexes: `<Key>…</Key>`
+/// (all matches), `<IsTruncated>true…`,
 /// `<NextContinuationToken>…</NextContinuationToken>` (first match).
-/// A truncated listing without a token ends the listing (the Bun code
-/// `break`s there).
+/// A truncated listing without a token ends the listing.
 pub fn parse_list_xml(xml: &str) -> ListPage {
     use std::sync::OnceLock;
     static KEY_RE: OnceLock<Regex> = OnceLock::new();
@@ -296,9 +292,8 @@ impl R2BlobStore {
     /// The declared length and digest let R2 verify the streamed body: the
     /// SigV4 payload hash and the stored checksum are both the body's SHA-256.
     ///
-    /// `content-length` is not added to the signed headers (the Bun code
-    /// adds it to the fetch init only); reqwest sets it automatically from
-    /// the sized body, so the wire bytes are identical.
+    /// `content-length` is not added to the signed headers; reqwest sets it
+    /// automatically from the sized body.
     pub async fn put(
         &self,
         key: &str,
@@ -441,7 +436,7 @@ mod tests {
     use std::pin::Pin;
     use std::sync::Mutex;
 
-    // Synthetic credentials (never live), same as src/ingest/store.test.ts.
+    // Synthetic credentials (never live), same as scripts/lib/store.test.ts.
     fn cfg() -> R2Config {
         R2Config::new(
             "123456789012",
@@ -475,7 +470,7 @@ mod tests {
     // build the canonical request, hash it, derive the signing key, sign
     // the string to sign. Deliberately written without reusing any store
     // helper — a canonicalization slip in either one fails the comparison.
-    // Mirrors the independent computation in src/ingest/store.test.ts.
+    // Mirrors the independent computation in scripts/lib/store.test.ts.
     fn expected_authorization(
         method: &str,
         path: &str,
@@ -685,7 +680,7 @@ mod tests {
 
     #[tokio::test]
     async fn signature_is_stable_for_fixed_inputs_regression_pin() {
-        // Golden value from src/ingest/store.test.ts.
+        // Golden value, pinned against regressions.
         let stub = Stub::new(|_, _| HttpResponse::from_bytes(404, vec![], vec![]));
         let store = store_with(Arc::clone(&stub), MAX_CANONICAL_BLOB_BYTES);
         assert!(store.get("poses/abcd.tkp1.gz").await.unwrap().is_none());
@@ -796,7 +791,7 @@ mod tests {
         assert_eq!(page.keys, vec!["staging/c"]);
         assert_eq!(page.next_continuation_token, None);
 
-        // Truncated but no token: the listing ends (Bun `break`s).
+        // Truncated but no token: the listing ends.
         let xml = "<ListBucketResult><Contents><Key>staging/a</Key></Contents>\
                    <IsTruncated>true</IsTruncated></ListBucketResult>";
         assert_eq!(parse_list_xml(xml).next_continuation_token, None);

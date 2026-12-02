@@ -1,12 +1,9 @@
 //! Talking to Sign in with Apple (BACKEND_DESIGN.md §7.1): verifying
 //! Apple's JWTs, and exchanging an authorization code for Apple's tokens.
 //!
-//! A port of `src/auth/apple.ts`. The JWKS lives in `AppState`, one cache
-//! per verifier — `jwks_cache` for identity tokens, `notification_jwks_cache`
-//! for server-to-server notifications — because Bun creates one
-//! `createRemoteJWKSet` per verifier (`src/index.ts`), so each fetches
-//! once on first use. A single shared cache would fetch only once and the
-//! transcript would differ. Each cache is fetched on first use, refetched
+//! The JWKS lives in `AppState`, one cache per verifier: `jwks_cache` for
+//! identity tokens, `notification_jwks_cache` for server-to-server
+//! notifications. Each cache is fetched on first use, refetched
 //! (rate-limited to one refetch per 30 s, the `jose` cooldown) when a token
 //! names a `kid` the cache doesn't have, and trusted for at most 10 minutes
 //! — past that age the cached keys are not used, and a refetch replaces
@@ -179,10 +176,7 @@ async fn verify_apple_jwt(
     let claims = decode::<Value>(token, &key, &validation)
         .map_err(|_| AppleError::InvalidToken)?
         .claims;
-    // `jose` checks a future `iat` only when `maxTokenAge` is passed, and
-    // `src/auth/apple.ts` doesn't pass it, so Bun accepts one. This server
-    // still rejects an `iat` more than the tolerance in the future; that
-    // stricter check is intentional and stays.
+    // Reject an `iat` more than the clock tolerance in the future.
     if let Some(Value::Number(iat)) = claims.get("iat") {
         if let Some(iat) = iat.as_u64() {
             if iat > now_secs().saturating_add(CLOCK_TOLERANCE_SECONDS) {
@@ -363,7 +357,7 @@ struct AppleFormAnswer {
 /// Posts a form to an Apple endpoint with the 10 s timeout. A transport
 /// failure (unreachable, timeout) is `AppleError::Unavailable`; the status
 /// mapping is the caller's — the body is `None` when the answer wasn't
-/// JSON, exactly as `res.json().catch(() => null)` in the Bun code.
+/// JSON.
 async fn post_apple_form(
     state: &AppState,
     url: &str,
@@ -372,7 +366,7 @@ async fn post_apple_form(
     // Encode the form by hand instead of reqwest's `.form()`: `.form()`
     // sets `Content-Type: application/x-www-form-urlencoded` and a later
     // `.header()` appends rather than replaces, so the request would
-    // carry a doubled value. Bun's fetch sends
+    // carry a doubled value. This sends
     // `application/x-www-form-urlencoded;charset=UTF-8`; the body bytes
     // are the same form encoding either way.
     // `finish` borrows the serializer (`&mut self`), so the serializer

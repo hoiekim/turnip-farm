@@ -1,7 +1,7 @@
-//! Env-based configuration, a port of `src/config.ts` plus the two interval
-//! parsers from `src/index.ts`. Every variable is checked at startup and all
-//! problems are reported together, so a misconfigured deploy fails fast with
-//! one actionable message instead of crashing on first use.
+//! Env-based configuration, including the two background-job intervals.
+//! Every variable is checked at startup and all problems are reported
+//! together, so a misconfigured deploy fails fast with one actionable
+//! message instead of crashing on first use.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use crate::ratelimit::{ProxyRange, parse_proxy_range};
 
-/// The required variables, in the order `src/config.ts` lists them.
+/// The required variables, in the order the problems are listed.
 pub const REQUIRED_ENV: [&str; 11] = [
     "DATABASE_URL",
     "R2_ACCOUNT_ID",
@@ -101,13 +101,12 @@ pub struct Config {
     pub ingest_interval_ms: u64,
     /// The retention repeat interval (`RETENTION_INTERVAL_MS`); 0 disables.
     pub retention_interval_ms: u64,
-    /// Directory holding the built web client. Read by the Rust server only;
-    /// the Bun server derives it from the bundle location.
+    /// Directory holding the built web client (`CLIENT_DIR`).
     pub client_dir: Option<PathBuf>,
 }
 
 /// Every configuration problem found, printed as
-/// `Invalid configuration:\n  - ...` (see `src/index.ts`).
+/// `Invalid configuration:\n  - ...`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigError(pub Vec<String>);
 
@@ -124,7 +123,7 @@ impl fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {}
 
 /// Loads the configuration from `env`, collecting every problem before
-/// failing, exactly as `loadConfig` in `src/config.ts` does.
+/// failing.
 pub fn load_config(env: &HashMap<String, String>) -> Result<Config, ConfigError> {
     let mut problems: Vec<String> = Vec::new();
 
@@ -160,7 +159,7 @@ pub fn load_config(env: &HashMap<String, String>) -> Result<Config, ConfigError>
         } else if !is_valid_es256_pkcs8(pem) {
             // The .p8 key passes the PEM shape check but can still be
             // malformed; importing it here fails fast in the same error
-            // format (see `src/index.ts`).
+            // format.
             problems.push("APPLE_PRIVATE_KEY is not a valid ES256 PKCS#8 key".to_string());
         }
     }
@@ -346,8 +345,8 @@ fn parse_refresh_token_key(raw: &str) -> Option<[u8; 32]> {
     if trimmed.is_empty() {
         return None;
     }
-    // The shape check mirrors the Bun regex (`^[A-Za-z0-9+/]+={0,2}$`):
-    // base64 characters, then at most two `=` padding characters.
+    // The shape check (`^[A-Za-z0-9+/]+={0,2}$`): base64 characters, then
+    // at most two `=` padding characters.
     let unpadded = trimmed.trim_end_matches('=');
     if unpadded.is_empty()
         || !unpadded
@@ -357,8 +356,8 @@ fn parse_refresh_token_key(raw: &str) -> Option<[u8; 32]> {
     {
         return None;
     }
-    // Bun's `Buffer.from` accepts missing padding, so an unpadded
-    // 43-char key is valid there; pad it back before the strict decode.
+    // Missing padding is accepted, so an unpadded 43-char key is valid;
+    // pad it back before the strict decode.
     let mut padded = unpadded.to_string();
     while padded.len() % 4 != 0 {
         padded.push('=');
@@ -394,9 +393,9 @@ fn parse_port(raw: Option<&str>) -> Option<u16> {
     }
 }
 
-/// Parses an interval env var the way `src/index.ts` does: empty means the
-/// default; a non-integer, negative, or over-`MAX_TIMER_MS` value also falls
-/// back to the default (silently — this is not a configuration problem).
+/// Parses an interval env var: empty means the default; a non-integer,
+/// negative, or over-`MAX_TIMER_MS` value also falls back to the default
+/// (silently — this is not a configuration problem).
 pub fn parse_interval_ms(raw: Option<&str>, default_ms: u64) -> u64 {
     let Some(raw) = raw else { return default_ms };
     let trimmed = raw.trim();
@@ -647,7 +646,7 @@ mod tests {
     #[test]
     fn refresh_token_key_accepts_missing_padding() {
         // 32 bytes base64-encode to 44 chars with one `=`; the unpadded
-        // 43-char form boots on Bun, so it must boot here too.
+        // 43-char form is a valid key too, so it must boot.
         let padded = base64::Engine::encode(
             &base64::engine::general_purpose::STANDARD,
             [7u8; 32],

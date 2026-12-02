@@ -1,4 +1,4 @@
-//! Public vocabulary (`src/taxonomy.ts`, BACKEND_DESIGN.md §7.3).
+//! Public vocabulary (BACKEND_DESIGN.md §7.3).
 //! `GET /api/taxonomy/current` — the farm's current vocabulary, independent
 //! of any model, so the app can suggest and group names before the first
 //! promotion and pick up curation between promotions. Public: no session
@@ -90,9 +90,9 @@ async fn get_taxonomy_current(state: Arc<AppState>) -> Result<Response<Body>, Ap
         })
         .collect();
     // The seed migration defines version 1, so the table is never empty
-    // (§7.3). Bun's `Math.max()` over no rows is -Infinity, which JSON
-    // renders as null with an ETag of "-Infinity"; reproduce that shape
-    // rather than inventing a version.
+    // (§7.3). Over no rows the version is null with an ETag of
+    // "-Infinity" (the first server's `Math.max()` over nothing); keep that
+    // shape rather than inventing a version.
     let version = rows.iter().map(|row| row.taxonomy_version).max();
     let (version_json, etag) = match version {
         Some(version) => (

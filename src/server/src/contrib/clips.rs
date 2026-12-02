@@ -1,20 +1,20 @@
-//! Contribution: clips + labels (BACKEND_DESIGN.md §4, §5, §7.3), a port
-//! of `src/contrib/clips.ts`. Batch and single-clip writes converge on one
-//! primitive: replace the label set of a clip, inside the same transaction
-//! as the clip upserts, so a batch is all-or-nothing (§5). Blob
-//! verification is per distinct source in the batch (§1.2.10) and runs
-//! BEFORE the transaction: the R2 fetch is network I/O that must not hold
-//! a DB connection. The blob is hashed as it streams, never held whole,
-//! and the read stops at MAX_CANONICAL_BLOB_BYTES. NULL digest → 422
-//! BLOB_MISSING, digest mismatch against the stored bytes → 422
-//! BLOB_DIGEST_MISMATCH, blob over the cap → 422 BLOB_TOO_LARGE.
+//! Contribution: clips + labels (BACKEND_DESIGN.md §4, §5, §7.3). Batch and
+//! single-clip writes converge on one primitive: replace the label set of a
+//! clip, inside the same transaction as the clip upserts, so a batch is
+//! all-or-nothing (§5). Blob verification is per distinct source in the
+//! batch (§1.2.10) and runs BEFORE the transaction: the R2 fetch is network
+//! I/O that must not hold a DB connection. The blob is hashed as it
+//! streams, never held whole, and the read stops at
+//! MAX_CANONICAL_BLOB_BYTES. NULL digest → 422 BLOB_MISSING, digest
+//! mismatch against the stored bytes → 422 BLOB_DIGEST_MISMATCH, blob over
+//! the cap → 422 BLOB_TOO_LARGE.
 //!
-//! **Clip-row lock (Rust only):** the Bun `replaceLabelSet` does DELETE +
-//! INSERT with no clip-row lock, so concurrent identical label replaces
-//! on one clip collide on `labels_clip_trick_uniq` and the losers answer
-//! 500. The Rust implementation locks the clip row (`SELECT ... FOR
-//! UPDATE` on the clip, inside the transaction) before the DELETE, so
-//! concurrent replaces serialize and every one answers 200.
+//! **Clip-row lock:** a replace is DELETE + INSERT, so without a lock
+//! concurrent identical label replaces on one clip would collide on
+//! `labels_clip_trick_uniq` and the losers answer 500. The replace locks
+//! the clip row (`SELECT ... FOR UPDATE` on the clip, inside the
+//! transaction) before the DELETE, so concurrent replaces serialize and
+//! every one answers 200.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

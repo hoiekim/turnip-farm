@@ -1,11 +1,10 @@
-//! Errors for the R2 modules, mirroring the Bun error shapes:
-//! - `BlobTooLargeError` (`src/r2/client.ts`): `R2 GET <key>: blob exceeds
-//!   <max> bytes`, raised by the capped stream or by `get_stream` when the
-//!   declared length is already over the cap.
-//! - `Error("R2 GET/DELETE <key> failed: <status>")` (`src/r2/client.ts`):
-//!   the contribution-endpoint client.
-//! - `R2Error` (`src/ingest/store.ts`): `R2 <op> failed: HTTP <status>:
-//!   <message>`, the ingest store.
+//! Errors for the R2 modules, and the messages they carry:
+//! - `BlobTooLargeError`: `R2 GET <key>: blob exceeds <max> bytes`, raised
+//!   by the capped stream or by `get_stream` when the declared length is
+//!   already over the cap.
+//! - `R2 GET/DELETE <key> failed: <status>`: the contribution-endpoint
+//!   client.
+//! - `R2 <op> failed: HTTP <status>: <message>`: the ingest store.
 
 use std::fmt;
 

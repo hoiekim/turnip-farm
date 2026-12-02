@@ -2,10 +2,9 @@
 //!
 //! `R2Client` / `R2BlobStore` never touch `reqwest` directly: they send
 //! `HttpRequest`s through an `HttpTransport`. Production uses
-//! `ReqwestTransport` (a `reqwest::Client`, rustls + system proxy);
-//! unit tests substitute a stub transport
-//! that records requests and returns canned responses — the Rust analogue
-//! of the Bun tests' injected `fetch`.
+//! `ReqwestTransport` (a `reqwest::Client`, rustls + system proxy); unit
+//! tests substitute a stub transport that records requests and returns
+//! canned responses.
 
 use std::future::Future;
 use std::pin::Pin;

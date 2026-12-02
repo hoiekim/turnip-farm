@@ -1,5 +1,5 @@
-//! The app side of the admin auth service, a port of `src/auth/auth-client.ts`
-//! (vendored from hoiekim/auth at 2902830ecbf48706976b1996fa49e1f89771c2e0).
+//! The app side of the admin auth service, ported from its client library
+//! (hoiekim/auth at 2902830ecbf48706976b1996fa49e1f89771c2e0).
 //!
 //! Discovery, the code flow with PKCE, JWKS (Ed25519 only), the token
 //! endpoint, revocation, end-session, and security-event tokens. Only the
@@ -8,7 +8,7 @@
 //! forget — `read_event` verifies the token and dispatches its type, and
 //! that is all.
 //!
-//! Caching, exactly as the Bun client does it:
+//! Caching, exactly as that client library does it:
 //! - Discovery is fetched once per process and kept forever; a failed fetch
 //!   is not cached, so the next call retries.
 //! - JWKS keys live for an hour (`JWKS_TTL_MS`); a token signed with an
@@ -59,9 +59,9 @@ const ID_TOKEN_TYP: &str = "jwt";
 const SET_TYP: &str = "secevent+jwt";
 
 /// What went wrong talking to, or verifying a token from, the auth service.
-/// The variants mirror the Bun client's error classes: `InvalidGrant`,
+/// The variants mirror the client library's error classes: `InvalidGrant`,
 /// `Unavailable`, `InvalidToken`, `LoginError`. Anything else is
-/// `Other` — the Bun client's plain `Error`, which the admin handlers
+/// `Other` — the library's plain `Error`, which the admin handlers
 /// turn into a 500.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthError {
@@ -353,9 +353,8 @@ impl AuthClient {
         }
         // The admin client: a 30 s total deadline instead of the shared
         // client's idle-per-read bound, and it never follows redirects
-        // (Bun sets `redirect: "manual"` in `src/auth/auth-client.ts`)
-        // — a 3xx from the auth service must be answered as-is, not
-        // followed.
+        // (the client library's `redirect: "manual"`) — a 3xx from the
+        // auth service must be answered as-is, not followed.
         let client = Arc::new(AuthClient::new(options, state.admin_http_client.clone()));
         registry.insert(key, Arc::clone(&client));
         Some(client)
@@ -526,11 +525,10 @@ impl AuthClient {
             .collect();
         let mut headers: Vec<(String, String)> = Vec::new();
         self.authenticate(&mut form, &mut headers);
-        // The admin auth service's token endpoint: Bun's OIDC client sends
-        // the form with a bare `application/x-www-form-urlencoded`
-        // (no charset) — unlike Apple's token endpoint, where Bun's fetch
-        // sends `;charset=UTF-8`. reqwest's `.form()` sends the bare
-        // value, matching Bun here exactly.
+        // The admin auth service's token endpoint takes the form with a
+        // bare `application/x-www-form-urlencoded` (no charset), as the
+        // client library sends it — unlike Apple's token endpoint, which
+        // gets `;charset=UTF-8`. reqwest's `.form()` sends the bare value.
         let mut request = self
             .inner
             .http_client

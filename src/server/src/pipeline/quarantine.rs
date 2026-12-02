@@ -1,5 +1,5 @@
-//! Anti-poisoning quarantine (`src/quarantine.ts`, BACKEND_DESIGN.md §3, §6;
-//! TRAINING_DESIGN.md §7).
+//! Anti-poisoning quarantine (BACKEND_DESIGN.md §3, §6; TRAINING_DESIGN.md
+//! §7).
 //!
 //! `POST /api/quarantine` — the pipeline reports the sources a regressing
 //! nightly run ingested: {source_ids, reason, metrics}. Ids that already
@@ -121,9 +121,9 @@ async fn post_quarantine(state: Arc<AppState>, mut request: Request) -> Result<R
     let cap = body_cap_for(&request.method, &request.path);
     let body = read_json_body(&mut request, cap).await?;
     let input = read_quarantine_input(&body)?;
-    // The JSON text, null included: Bun stores `${metricsJson}::text::jsonb`
-    // (`src/quarantine.ts`), so null metrics is the jsonb value `null`
-    // (`metrics::text` reads back as "null"), not SQL NULL.
+    // The JSON text, null included, bound through `::text::jsonb`, so null
+    // metrics is the jsonb value `null` (`metrics::text` reads back as
+    // "null"), not SQL NULL.
     let metrics_json = serde_json::to_string(&input.metrics).map_err(|_| ApiError::internal())?;
     let mut client = checkout(&state.pool).await?;
     let tx = client.transaction().await.map_err(db_error)?;

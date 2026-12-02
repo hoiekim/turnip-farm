@@ -1,7 +1,6 @@
-//! TKP1 decoding (ported from `src/ingest/tkp1-codec.ts`, POSE_FORMAT.md):
-//! the header, frame layout and gap rule. No imports and no
-//! runtime-specific APIs, so the farm's ingest worker (through `tkp1.rs`)
-//! and the web client's pose player decode with the same code.
+//! TKP1 decoding (POSE_FORMAT.md): the header, frame layout and gap rule,
+//! for the ingest worker (through `tkp1.rs`). The web client's pose player
+//! decodes with its own copy (`src/client/admin/tkp1-codec.ts`).
 
 use std::fmt;
 

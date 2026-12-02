@@ -1,8 +1,6 @@
 //! Farm sessions (BACKEND_DESIGN.md §7.1): Apple's identity token is
 //! verified once, at sign-in; every other request carries an opaque farm
 //! session token.
-//!
-//! A port of `src/auth/sessions.ts`.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -357,7 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn bearer_token_matches_the_bun_regex() {
+    fn bearer_token_parsing() {
         let token = "A".repeat(43);
         assert_eq!(
             bearer_token(&request_with_auth(Some(&format!("Bearer {token}")))),

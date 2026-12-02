@@ -1,10 +1,9 @@
-//! Serving the built web client, a port of `serveClientFile` in
-//! `src/app.ts`: a `GET` for a non-API, non-auth path serves a file from the
-//! client directory, with an SPA fallback to `index.html` when built, else
-//! 404. `/api/*` and `/auth/*` never fall through to the client (the router
-//! enforces that before calling here).
+//! Serving the built web client: a `GET` for a non-API, non-auth path
+//! serves a file from the client directory, with an SPA fallback to
+//! `index.html` when built, else 404. `/api/*` and `/auth/*` never fall
+//! through to the client (the router enforces that before calling here).
 //!
-//! Pinned Bun behaviour (conformance/README.md): Bun normalizes `..` and
+//! Pinned behaviour (conformance/README.md): the server normalizes `..` and
 //! `%2e%2e` segments in the request target before the handler sees them, so
 //! `/../package.json` answers like `/package.json` (the SPA shell).
 //! Encoded-slash (`/..%2f…`) and NUL (`/..%00…`) escapes DO reach the
@@ -20,8 +19,7 @@ use hyper::Response;
 
 use crate::errors::{Body, full};
 
-/// The content type for a client file, the way `Bun.file(path).type`
-/// detects it from the extension.
+/// The content type for a client file, detected from the extension.
 pub fn content_type_for(path: &Path) -> &'static str {
     match path.extension().and_then(|ext| ext.to_str()) {
         Some("html") => "text/html;charset=utf-8",

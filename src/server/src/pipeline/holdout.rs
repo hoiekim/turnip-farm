@@ -1,9 +1,9 @@
-//! The curated holdout (`src/holdout.ts`, BACKEND_DESIGN.md §1.2.28): the
-//! maintainer flags their own footage as holdout, and the training export
-//! carries the flag on every row so turnip-ml evaluates on it and never
-//! trains on it. `set_holdout` is the one write: `scripts/source-holdout.ts`
-//! runs it against the database directly, and the admin endpoints
-//! (`admin.rs`) over HTTP.
+//! The curated holdout (BACKEND_DESIGN.md §1.2.28): the maintainer flags
+//! their own footage as holdout, and the training export carries the flag
+//! on every row so turnip-ml evaluates on it and never trains on it.
+//! `set_holdout` is the admin endpoints' write (`admin.rs`), over HTTP;
+//! `scripts/source-holdout.ts` makes the same write against the database
+//! directly (`setHoldout` in `scripts/lib/holdout.ts`).
 
 use crate::db::DbPool;
 use crate::errors::ApiError;

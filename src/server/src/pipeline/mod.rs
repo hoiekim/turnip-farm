@@ -1,11 +1,8 @@
-//! The pipeline / admin slice of the farm's Rust backend: the
-//! training pipeline's endpoints (`src/pipeline.ts`, `src/models.ts`,
-//! `src/quarantine.ts`), the public read endpoints (`src/taxonomy.ts`,
-//! `src/stats.ts`), the maintainer's admin endpoints (`src/admin.ts` with
-//! its helpers `src/holdout.ts`, `src/moderation.ts`, `src/labels.ts`'s
-//! synonym/merge functions), the background retention job
-//! (`src/contrib/purge.ts` + the retention job in `src/index.ts`), and the
-//! small shared helpers.
+//! The pipeline / admin slice of the farm's backend: the training
+//! pipeline's endpoints (pipeline-key auth, models, quarantine), the public
+//! read endpoints (taxonomy, stats), the maintainer's admin endpoints (with
+//! their helpers: holdout, moderation, the synonym/merge functions), the
+//! background retention job, and the small shared helpers.
 //!
 //! The modules are wired in `lib.rs` (`pub mod pipeline`), the `routes()`
 //! entries in `server.rs`, the `admin_authenticator` field on `AppState`,
@@ -15,9 +12,8 @@ pub mod admin;
 pub mod holdout;
 pub mod models;
 pub mod moderation;
-pub mod pack;
-// The submodule mirrors `src/pipeline.ts` by name; that is the same name
-// as this directory module, which clippy's module-inception lint dislikes.
+// The submodule (pipeline-key auth) has the same name as this directory
+// module, which clippy's module-inception lint dislikes.
 #[allow(clippy::module_inception)]
 pub mod pipeline;
 pub mod quarantine;
@@ -42,8 +38,7 @@ use hyper::Response;
 /// A database failure is a 500, never a dropped connection (handlers
 /// return responses, never errors).
 pub fn db_error(error: tokio_postgres::Error) -> ApiError {
-    // A 500 with no log line is undebuggable in production: the Bun server
-    // logs the error the same way.
+    // A 500 with no log line is undebuggable in production.
     eprintln!("database error: {error:?}");
     ApiError::internal()
 }
@@ -58,8 +53,7 @@ pub async fn checkout(pool: &DbPool) -> Result<PgClient, ApiError> {
 
 /// The R2 client for this request, built from the server config and the
 /// shared HTTP client (which trusts the harness CA through `SSL_CERT_FILE`
-/// and honours `HTTPS_PROXY`), the way `createR2Client(config.r2)` builds
-/// it in `src/index.ts`.
+/// and honours `HTTPS_PROXY`).
 pub fn r2_client(state: &AppState) -> R2Client {
     R2Client::with_http_client(
         R2Config::new(
@@ -90,12 +84,10 @@ pub fn json_response_headers(
     response
 }
 
-/// `Cache-Control: no-store`, on every admin response (`NO_STORE` in
-/// `src/admin.ts`).
+/// `Cache-Control: no-store`, on every admin response.
 pub const NO_STORE: (&str, &str) = ("cache-control", "no-store");
 
-/// Whether `s` is a video id: 64-char lowercase hex (`isVideoId` in
-/// `src/contrib/validate.ts`).
+/// Whether `s` is a video id: 64-char lowercase hex.
 pub fn is_video_id(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
@@ -132,10 +124,10 @@ pub fn js_trim(s: &str) -> &str {
     s.trim_matches(is_js_whitespace)
 }
 
-/// A label name's comparison form (`normalizeName` in `src/labels.ts`):
-/// trimmed, runs of ASCII whitespace collapsed to one space, lowercased.
-/// ASCII whitespace is space plus `\t \n \v \f \r` only — a no-break space
-/// is part of the name.
+/// A label name's comparison form (`normalizeName` in
+/// `scripts/lib/labels.ts`): trimmed, runs of ASCII whitespace collapsed to
+/// one space, lowercased. ASCII whitespace is space plus `\t \n \v \f \r`
+/// only — a no-break space is part of the name.
 pub fn normalize_name(name: &str) -> String {
     let is_ws = |c: char| matches!(c, ' ' | '\t' | '\n' | '\u{0b}' | '\u{0c}' | '\r');
     let trimmed = name.trim_matches(is_ws);

@@ -1,8 +1,7 @@
-//! Request validation for the contribution endpoints, a port of
-//! `src/contrib/validate.ts` (BACKEND_DESIGN.md §7.2, §7.3). Pure functions;
-//! handlers map the failures to 422 VALIDATION_ERROR (or 404 for
-//! key-shaped-but-wrong ownership proofs, per the §7.2 ownership-privacy
-//! rule).
+//! Request validation for the contribution endpoints (BACKEND_DESIGN.md
+//! §7.2, §7.3). Pure functions; handlers map the failures to 422
+//! VALIDATION_ERROR (or 404 for key-shaped-but-wrong ownership proofs, per
+//! the §7.2 ownership-privacy rule).
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -39,8 +38,7 @@ pub fn is_source_key(s: &str) -> bool {
 }
 
 /// Clip/label ids are UUID **v4** specifically — version `4`, variant
-/// `[89ab]` — so v1/v3/v5 UUIDs are rejected. Case-insensitive, as the
-/// Bun regex carries the `i` flag.
+/// `[89ab]` — so v1/v3/v5 UUIDs are rejected. Case-insensitive.
 pub fn is_uuid(s: &str) -> bool {
     uuid_re().is_match(s)
 }
@@ -107,9 +105,9 @@ pub fn js_trim(s: &str) -> &str {
     s.trim_matches(is_js_whitespace)
 }
 
-/// ASCII whitespace only (space plus \t \n \v \f \r), as in
-/// `src/contrib/validate.ts`: any other character, a no-break space
-/// included, is part of the name.
+/// ASCII whitespace only (space plus \t \n \v \f \r), as the app and
+/// the maintainer scripts (scripts/lib/validate.ts) read a name: any
+/// other character, a no-break space included, is part of the name.
 pub fn is_ascii_whitespace(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r')
 }

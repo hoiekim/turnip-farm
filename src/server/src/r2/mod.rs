@@ -1,10 +1,8 @@
 //! R2 (S3-compatible) access: SigV4 signing, presigned URLs, the
 //! contribution-endpoint client, and the HTTP transport behind both.
 //!
-//! Ported from `src/r2/client.ts`, `src/r2/presign.ts`, `src/r2/keys.ts`
-//! and the signing half of `src/ingest/store.ts`. The modules take plain
-//! constructor params (`R2Config` strings plus a transport) and never
-//! import a server config, DB, or HTTP type.
+//! The modules take plain constructor params (`R2Config` strings plus a
+//! transport) and never import a server config, DB, or HTTP type.
 
 pub mod client;
 pub mod error;

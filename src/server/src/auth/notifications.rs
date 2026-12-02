@@ -9,8 +9,6 @@
 //! The handler never logs the payload or the parsed events: notification
 //! bodies carry the user's email address, which the farm never stores or
 //! logs (§8).
-//!
-//! A port of `src/auth/notifications.ts`.
 
 use std::sync::Arc;
 

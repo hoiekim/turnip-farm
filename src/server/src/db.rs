@@ -1,5 +1,4 @@
-//! The PostgreSQL connection pool, a port of the pool the Bun server builds
-//! in `src/index.ts` (`new SQL(config.databaseUrl)`).
+//! The PostgreSQL connection pool.
 //!
 //! The server does NOT run migrations: the harness runs `dbmate migrate`
 //! before starting, and production runs it in the image's start command.
@@ -7,8 +6,8 @@
 //! server with an unreachable database still starts and answers `/healthz`
 //! (see `conformance/tests/boot.test.ts`).
 //!
-//! `sslmode` in `DATABASE_URL` is honoured the way Bun's `new SQL(url)`
-//! honours it: `require` uses verified TLS, `disable` stays plaintext.
+//! `sslmode` in `DATABASE_URL` is honoured this way: `require` uses
+//! verified TLS, `disable` stays plaintext.
 //! `prefer` (including a URL with no sslmode, the default) also stays
 //! plaintext: the local server offers TLS with a self-signed certificate
 //! that verification rejects, so attempting TLS for `prefer` would break

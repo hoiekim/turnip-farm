@@ -1,6 +1,6 @@
-//! Per-key token buckets, a port of `src/ratelimit.ts` (BACKEND_DESIGN.md
-//! §7.2): per-user on the contribution POSTs, per-IP on sign-in and
-//! notifications, on the public GETs, and on the admin endpoints.
+//! Per-key token buckets (BACKEND_DESIGN.md §7.2): per-user on the
+//! contribution POSTs, per-IP on sign-in and notifications, on the public
+//! GETs, and on the admin endpoints.
 //! In-process and per-instance; the farm runs as one process. An answered
 //! 429 carries `Retry-After`.
 

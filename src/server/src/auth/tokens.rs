@@ -1,9 +1,9 @@
 //! Farm-side secrets (BACKEND_DESIGN.md §3, §7.1): session tokens, stored
 //! only as SHA-256 hashes, and Apple refresh tokens, stored only encrypted.
 //!
-//! A port of `src/auth/tokens.ts` plus the candidate-key derivation from
-//! `src/labels.ts` (`deriveCandidateKey` / `candidateAccountHash`), which
-//! account deletion needs and no other Rust module owns yet.
+//! Also the candidate-key derivation (`derive_candidate_key` /
+//! `candidate_account_hash`), which account deletion needs and no other
+//! module owns yet.
 
 use aes_gcm::aead::{Aead, Payload};
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
@@ -98,9 +98,8 @@ pub fn decrypt_refresh_token(
 
 /// The HMAC key for candidate counts, derived from the 32-byte
 /// `APPLE_REFRESH_TOKEN_KEY` with HKDF-SHA-256 under its own label, so the
-/// farm needs no second secret and the two uses never share a key
-/// (`deriveCandidateKey` in `src/labels.ts`: empty salt, info
-/// "turnip-farm label candidates v1").
+/// farm needs no second secret and the two uses never share a key (empty
+/// salt, info "turnip-farm label candidates v1").
 pub fn derive_candidate_key(secret: &[u8; 32]) -> [u8; 32] {
     let hkdf = Hkdf::<Sha256>::new(None, secret);
     let mut key = [0u8; 32];
@@ -110,7 +109,7 @@ pub fn derive_candidate_key(secret: &[u8; 32]) -> [u8; 32] {
 }
 
 /// Lowercase hex HMAC-SHA-256 of the account id: the only account trace on
-/// a candidate (`candidateAccountHash` in `src/labels.ts`).
+/// a candidate.
 pub fn candidate_account_hash(key: &[u8; 32], user_id: &str) -> String {
     let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key)
         .expect("an HMAC key of any length is accepted");
@@ -173,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn candidate_hash_matches_the_bun_hkdf_vectors() {
+    fn candidate_hash_matches_the_harness_hkdf_vectors() {
         // Vectors computed with the harness's own HKDF derivation
         // (conformance/harness/seed/contrib.ts) over the 32 x 0x07 key.
         let key = derive_candidate_key(&[7u8; 32]);

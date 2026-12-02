@@ -1,9 +1,8 @@
 //! Ingest worker support: the R2 blob store, the TKP1 codec, and the
 //! canonical 10 Hz resampling + blocked-gzip transform.
 //!
-//! Ported from `src/ingest/store.ts`, `src/ingest/tkp1-codec.ts`, and
-//! `src/ingest/tkp1.ts`. Self-contained: no server config, DB, or HTTP
-//! types — the worker wires these to R2 and Postgres.
+//! Self-contained: no server config, DB, or HTTP types — the worker wires
+//! these to R2 and Postgres.
 
 pub mod store;
 pub mod tkp1;

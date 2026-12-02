@@ -1,6 +1,5 @@
-//! The HTTP server: `src/app.ts` (routing, rate limits, body caps, static
-//! serving) plus `src/index.ts` (startup, the listen log line, SIGTERM
-//! shutdown).
+//! The HTTP server: routing, rate limits, body caps, static serving,
+//! startup, the listen log line, and SIGTERM shutdown.
 //!
 //! The router matches `(method, path)` exactly: a wrong method on a known
 //! path is 404 in the API error shape (never 405), and HEAD on a GET route
@@ -36,28 +35,27 @@ use crate::errors::{ApiError, Body, ErrorCode, empty, json_response};
 use crate::ratelimit::{TokenBucket, client_address};
 use crate::static_files::serve_client_file;
 
-/// The largest request body any route reads: `Bun.serve`'s
-/// `maxRequestBodySize` is the largest route cap (1 MiB). A body over it
-/// never reaches the handler: the answer is a bare 413 — empty body,
-/// `connection: close` — not the route's 422 `BodyTooLargeError`.
+/// The largest request body any route reads: the largest route cap
+/// (1 MiB). A body over it never reaches the handler: the answer is a bare
+/// 413 — empty body, `connection: close` — not the route's 422
+/// (conformance/README.md "Pinned behaviours").
 pub const MAX_REQUEST_BODY_BYTES: usize = 1024 * 1024;
 
-/// The largest request body a route reads unless it names its own cap
-/// (`MAX_JSON_BODY_BYTES` in `src/contrib/validate.ts`).
+/// The largest request body a route reads unless it names its own cap.
 pub const MAX_JSON_BODY_BYTES: usize = 64 * 1024;
 
-/// The body cap on `POST /api/clips` (`MAX_CLIPS_BODY_BYTES`).
+/// The body cap on `POST /api/clips`.
 pub const MAX_CLIPS_BODY_BYTES: usize = 1024 * 1024;
 
-/// The body cap on `POST /api/models*` (`MAX_PUBLISH_BODY_BYTES`).
+/// The body cap on `POST /api/models*`.
 pub const MAX_MODELS_BODY_BYTES: usize = 128 * 1024;
 
-/// The body cap on `POST /api/quarantine` (`MAX_QUARANTINE_BODY_BYTES`).
+/// The body cap on `POST /api/quarantine`.
 pub const MAX_QUARANTINE_BODY_BYTES: usize = 1024 * 1024;
 
 /// How long a client has to send request headers, and how long an idle
-/// keep-alive connection is held before it is closed — `Bun.serve` closes
-/// idle connections after 10 s by default. This is a header-read timeout,
+/// keep-alive connection is held before it is closed. This is a
+/// header-read timeout,
 /// not a handler timeout: a request whose handler runs long (a poll the
 /// client waits on) is unaffected once its headers are in.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -71,7 +69,7 @@ pub const BODY_READ_TIMEOUT: Duration = Duration::from_secs(10);
 // AppState
 // ---------------------------------------------------------------------------
 
-/// The per-IP rate-limit buckets (`RateLimits` in `src/app.ts`).
+/// The rate-limit buckets.
 pub struct RateLimits {
     /// Per-user token bucket for the contribution POSTs and `POST /api/reports` (§7.2).
     pub user: TokenBucket,
@@ -129,8 +127,7 @@ pub struct AppState {
     pub http_client: reqwest::Client,
     /// Outbound HTTP client for the admin auth service only: the same
     /// connect timeout as `http_client`, plus a 30 s total deadline
-    /// (`HTTP_REQUEST_TIMEOUT`), but it never follows redirects — Bun
-    /// sets `redirect: "manual"` (`src/auth/auth-client.ts`), so a 3xx
+    /// (`HTTP_REQUEST_TIMEOUT`), but it never follows redirects, so a 3xx
     /// from the auth service is answered as-is instead of followed to
     /// wherever it points. The Apple and R2 clients keep reqwest's
     /// default redirect policy.
@@ -138,18 +135,13 @@ pub struct AppState {
     pub limits: RateLimits,
     pub jwks_cache: RwLock<JwksCache>,
     /// The JWKS cache for Apple server-to-server notifications, separate
-    /// from `jwks_cache` (identity tokens). Bun creates one
-    /// `createRemoteJWKSet` per verifier (`src/index.ts` builds a
-    /// `createAppleTokenVerifier` for sign-in and a separate
-    /// `createAppleJwtVerifier` for notifications), so each fetches the
-    /// JWKS once on first use — two GET /auth/keys in a run that uses
-    /// both. A single shared cache would fetch only once and the
-    /// transcript would differ. The admin auth service does not use
-    /// either slot (it has its own JWKS handling in `auth_client.rs`).
+    /// from `jwks_cache` (identity tokens): one cache per verifier, so
+    /// each fetches the JWKS once on first use — two GET /auth/keys in a
+    /// run that uses both. The admin auth service does not use either
+    /// slot (it has its own JWKS handling in `auth_client.rs`).
     pub notification_jwks_cache: RwLock<JwksCache>,
     /// The admin-session lookup the `/api/admin/*`
-    /// routes use (`authenticateAdmin` in `src/auth/admin.ts`): the
-    /// refresh-capable implementation
+    /// routes use: the refresh-capable implementation
     /// (`AuthAdminAuthenticator`, which delegates to
     /// `require_admin_session`). The DB-only
     /// `DbAdminAuthenticator` is the fallback it ships, not the one
@@ -193,8 +185,8 @@ impl Request {
         }
     }
 
-    /// The path segments, the way `src/app.ts` splits the pathname
-    /// (`pathname.split("/").filter(Boolean)`).
+    /// The path segments: the pathname split on `/`, empty segments
+    /// dropped.
     pub fn segments(&self) -> Vec<&str> {
         self.path.split('/').filter(|segment| !segment.is_empty()).collect()
     }
@@ -468,8 +460,8 @@ pub fn routes() -> Vec<Route> {
 // Paths and bodies
 // ---------------------------------------------------------------------------
 
-/// Normalizes a request path the way Bun does before the handler sees it
-/// (conformance/README.md "Pinned Bun behaviours"): `..` and `%2e%2e`
+/// Normalizes a request path before the handler sees it
+/// (conformance/README.md "Pinned behaviours"): `..` and `%2e%2e`
 /// segments resolve lexically, so `/../package.json` answers like
 /// `/package.json`. Other percent-encodings stay encoded — in particular
 /// `%2f` is NOT a slash here, so `/..%2f…` survives to the static handler,
@@ -569,8 +561,8 @@ impl From<BodyError> for Response<Body> {
 
 /// Reads the request body, stopping past `max_bytes`: the read is
 /// abandoned as soon as the running total passes the cap, so an oversized
-/// body is never held whole (the way Bun's `readJsonObject` abandons at
-/// the cap), and the whole read has `BODY_READ_TIMEOUT` to arrive. Past
+/// body is never held whole, and the whole read has `BODY_READ_TIMEOUT`
+/// to arrive. Past
 /// the route cap is `OverCap`; past the 1 MiB global cap — which only a
 /// 1 MiB route can reach, since every other route abandons first — is
 /// `TooLarge`, the bare 413.
@@ -603,8 +595,7 @@ async fn read_body_capped(mut body: Incoming, max_bytes: usize) -> Result<Bytes,
     }
 }
 
-/// Parses a JSON object body of at most `max_bytes`, the way
-/// `readJsonObject` in `src/contrib/validate.ts` does: over the cap is a
+/// Parses a JSON object body of at most `max_bytes`: over the cap is a
 /// 422 with `details.maxBytes`; anything that is not a JSON object is a
 /// 422 "body must be a JSON object". Pure: the caller has already read
 /// the bytes (capped), this only parses them.
@@ -666,8 +657,7 @@ pub async fn dispatch(state: Arc<AppState>, mut request: Request) -> Response<Bo
     ApiError::new(ErrorCode::NotFound, "Not found").into_response()
 }
 
-/// The pre-route per-IP rate limits from `startServer` in `src/app.ts`,
-/// applied before routing (and before any session lookup for the admin
+/// The pre-route per-IP rate limits, applied before routing (and before any session lookup for the admin
 /// bucket): 10/min on sign-in and notifications, 30/min on the public
 /// GETs, 60/min on every `/api/admin/*` and `/auth/*` request. `GET
 /// /healthz` is in no bucket.
@@ -814,9 +804,8 @@ async fn handle_request_inner(
     // (`read_json_body` / `parse_body_lenient`, wrapped in
     // `BODY_READ_TIMEOUT`). An unauthenticated request with an over-cap
     // body therefore answers 401 without the server ever reading the
-    // body, the way Bun authenticates first and then reads against the
-    // route's cap. The contribution entry points are the exception, and
-    // Bun's too: their region gate needs the body before auth
+    // body. The contribution entry points are the exception: their region
+    // gate needs the body before auth
     // (`refuse_storefront` runs before authentication, so a refused
     // request touches nothing), so they read at most the 64 KiB route cap
     // before authenticating. Sign-in, Apple notifications, and auth events
@@ -960,10 +949,9 @@ pub(crate) fn build_http_client() -> reqwest::Client {
 /// The admin auth-service client: a 10 s connect timeout plus a 30 s
 /// total deadline (`HTTP_REQUEST_TIMEOUT`) — NOT the same timeouts as
 /// `build_http_client`, which bounds idle reads (`HTTP_READ_TIMEOUT`)
-/// and imposes no total deadline. It also never follows redirects — Bun
-/// sets `redirect: "manual"` (`src/auth/auth-client.ts`), so a 3xx from
-/// the auth service is answered as-is instead of followed to wherever it
-/// points. Only the admin client differs; Apple and R2 keep reqwest's
+/// and imposes no total deadline. It also never follows redirects, so a
+/// 3xx from the auth service is answered as-is instead of followed to
+/// wherever it points. Only the admin client differs; Apple and R2 keep reqwest's
 /// default redirect policy.
 pub(crate) fn build_admin_http_client() -> reqwest::Client {
     reqwest::Client::builder()
@@ -1005,8 +993,8 @@ pub async fn run() -> anyhow::Result<()> {
         notification_jwks_cache: RwLock::new(JwksCache::default()),
         admin_authenticator: Arc::new(crate::auth::admin::AuthAdminAuthenticator),
     });
-    // Bun awaits the retention run before listening (`src/index.ts`), then
-    // repeats on a timer — mirror that order exactly. The idle-account
+    // The retention run completes before the server listens, then repeats
+    // on a timer. The idle-account
     // deleter is `auth`'s `delete_idle_accounts`. The Arc is
     // typed as the trait object so both the borrow (startup run) and the
     // move (the loop) coerce.
@@ -1100,7 +1088,7 @@ pub async fn run() -> anyhow::Result<()> {
     }
 
     // Graceful shutdown on SIGTERM, the way `docker stop` and `systemctl
-    // restart` stop the Bun server: stop accepting connections, let
+    // restart` stop the server: stop accepting connections, let
     // in-flight requests finish, then close the database pool. The
     // background jobs stop first: the retention timer is cleared and the
     // ingest poller aborted, so no new work starts while draining.
@@ -1126,7 +1114,7 @@ mod tests {
     }
 
     #[test]
-    fn normalize_path_resolves_dot_segments_like_bun() {
+    fn normalize_path_resolves_dot_segments() {
         assert_eq!(normalize_path("/../package.json"), "/package.json");
         assert_eq!(normalize_path("/%2e%2e/package.json"), "/package.json");
         assert_eq!(normalize_path("/%2E%2E/package.json"), "/package.json");
@@ -1158,8 +1146,8 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         // A two-endpoint server: /redirect answers 302 to /target,
-        // /target answers 200. The admin client must surface the 302
-        // (Bun sets `redirect: "manual"`); the shared client follows it
+        // /target answers 200. The admin client must surface the 302;
+        // the shared client follows it
         // to the 200. If the two clients are ever merged back into one,
         // this fails.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

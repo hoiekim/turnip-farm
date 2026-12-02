@@ -1,10 +1,9 @@
-//! AWS SigV4 primitives shared by the presigned-URL signer
-//! (`presign.rs`, ported from `src/r2/presign.ts`) and the header signer
-//! (`ingest/store.rs`, ported from `src/ingest/store.ts`).
+//! AWS SigV4 primitives shared by the presigned-URL signer (`presign.rs`)
+//! and the header signer (`ingest/store.rs`).
 //!
 //! Both use region `auto`, service `s3`, scope
-//! `<date>/auto/s3/aws4_request`. The canonical-request construction here
-//! follows the Bun code exactly, including its quirks:
+//! `<date>/auto/s3/aws4_request`. The canonical-request construction,
+//! quirks included:
 //! - presigned URLs sign only `host` and use payload `UNSIGNED-PAYLOAD`;
 //! - header-signed requests sign `host`, `x-amz-content-sha256`,
 //!   `x-amz-date` plus any extra headers, lowercased and sorted.
@@ -55,8 +54,7 @@ pub fn signing_key(secret_access_key: &str, date_stamp: &str) -> [u8; 32] {
 }
 
 /// `(amz_date, date_stamp)` for `now`, i.e. `YYYYMMDDTHHMMSSZ` and
-/// `YYYYMMDD`. Matches `toAmzDate` in `presign.ts` and `amzDates` in
-/// `store.ts`.
+/// `YYYYMMDD`.
 pub fn amz_dates(now: DateTime<Utc>) -> (String, String) {
     let date_stamp = now.format("%Y%m%d").to_string();
     let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
@@ -93,8 +91,7 @@ pub fn encode_uri_component(s: &str) -> String {
 }
 
 /// Encode each `/`-separated path segment; `/` stays a separator.
-/// (S3 signs each path segment. `store.ts` additionally maps `%7E` back to
-/// `~`, which is a no-op here because `~` is never escaped.)
+/// (S3 signs each path segment; `~` is never escaped.)
 pub fn encode_path_segments(key: &str) -> String {
     key.split('/')
         .map(encode_uri_component)

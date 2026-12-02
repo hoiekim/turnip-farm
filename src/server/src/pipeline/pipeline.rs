@@ -1,8 +1,8 @@
-//! Pipeline service-key auth (`src/pipeline.ts`, BACKEND_DESIGN.md §7.1):
-//! the training pipeline's endpoints (`GET /api/labels/export`,
-//! `POST /api/models*`, `POST /api/quarantine*`) authenticate with the
-//! pre-shared `TURNIP_PIPELINE_KEY` as `Authorization: Bearer <key>` —
-//! never a Sign in with Apple session (§1.2.7).
+//! Pipeline service-key auth (BACKEND_DESIGN.md §7.1): the training
+//! pipeline's endpoints (`GET /api/labels/export`, `POST /api/models*`,
+//! `POST /api/quarantine*`) authenticate with the pre-shared
+//! `TURNIP_PIPELINE_KEY` as `Authorization: Bearer <key>` — never a Sign in
+//! with Apple session (§1.2.7).
 //!
 //! The contrib builder needs this too, for `GET /api/labels/export`: the
 //! helper lives here so both slices share the one implementation.
@@ -15,8 +15,7 @@ use hyper::Response;
 
 /// `None` when the request may proceed. A 401 here means "fix the
 /// pipeline key", never "sign in again" — this surface has no users.
-/// The comparison is constant-time (`timingSafeEqual` in the Bun code),
-/// after the length check.
+/// The comparison is constant-time, after the length check.
 pub fn authenticate_pipeline(state: &AppState, request: &Request) -> Option<Response<Body>> {
     let header = request
         .headers
@@ -80,7 +79,7 @@ mod tests {
     }
 
     #[test]
-    fn bearer_token_parsing_matches_the_bun_regex() {
+    fn bearer_token_parsing() {
         assert_eq!(bearer_token("Bearer abc"), "abc");
         assert_eq!(bearer_token("bearer abc"), "abc");
         assert_eq!(bearer_token("BEARER abc"), "abc");
@@ -97,7 +96,7 @@ mod tests {
     fn the_right_key_passes_and_everything_else_is_401() {
         let state = test_state("pipeline-key");
         assert!(authenticate_pipeline(&state, &request_with(Some("Bearer pipeline-key"))).is_none());
-        // Bun trims the header before the regex, so surrounding
+        // The header is trimmed before it is parsed, so surrounding
         // whitespace around a right key still passes.
         assert!(authenticate_pipeline(&state, &request_with(Some("Bearer pipeline-key "))).is_none());
         assert!(authenticate_pipeline(&state, &request_with(Some("  Bearer pipeline-key  "))).is_none());

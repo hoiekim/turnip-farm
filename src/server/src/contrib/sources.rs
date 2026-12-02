@@ -1,9 +1,8 @@
-//! Contribution: sources (BACKEND_DESIGN.md §7.3), a port of
-//! `src/contrib/sources.ts`. Ownership is a per-source key (§1.2.13); a
-//! missing or wrong key is 404, never 403, so source IDs are not an
-//! ownership oracle (§7.2). Every write upserts source_attribution in the
-//! same transaction (§4). Logs never carry user/session IDs next to source
-//! IDs, nor source keys (§8).
+//! Contribution: sources (BACKEND_DESIGN.md §7.3). Ownership is a
+//! per-source key (§1.2.13); a missing or wrong key is 404, never 403, so
+//! source IDs are not an ownership oracle (§7.2). Every write upserts
+//! source_attribution in the same transaction (§4). Logs never carry
+//! user/session IDs next to source IDs, nor source keys (§8).
 
 use std::collections::HashMap;
 use std::sync::Arc;

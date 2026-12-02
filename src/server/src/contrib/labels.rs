@@ -1,11 +1,11 @@
-//! Vocabulary-only labels (BACKEND_DESIGN.md §1.2.25, §7.3), a port of
-//! `src/labels.ts`, plus the training export (`src/export.ts`, §6, §7.3).
-//! Clip writes accept only names in label_taxonomy (422 UNKNOWN_LABEL),
-//! so no free text reaches `labels`. A name the vocabulary lacks goes to
-//! POST /api/labels/candidates instead: kept for 30 days, counted per
-//! account by an HMAC of the account id under a server key, and promoted
-//! into the taxonomy by the maintainer. Two names an app user marks as one
-//! trick go to POST /api/labels/synonyms (§1.2.29), kept the same way.
+//! Vocabulary-only labels (BACKEND_DESIGN.md §1.2.25, §7.3), plus the
+//! training export (§6, §7.3). Clip writes accept only names in
+//! label_taxonomy (422 UNKNOWN_LABEL), so no free text reaches `labels`. A
+//! name the vocabulary lacks goes to POST /api/labels/candidates instead:
+//! kept for 30 days, counted per account by an HMAC of the account id under
+//! a server key, and promoted into the taxonomy by the maintainer. Two
+//! names an app user marks as one trick go to POST /api/labels/synonyms
+//! (§1.2.29), kept the same way.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -107,7 +107,7 @@ struct Mapping {
 }
 
 /// The vocabulary as it stands, resolved as the export resolves a label
-/// name (§6, `src/export.ts`): each normalized raw through its
+/// name (§6): each normalized raw through its
 /// greatest-version mapping (§3 "renames resolve forward"), and each
 /// normalized canonical at any version that no raw spells, mapped to
 /// itself.
@@ -164,7 +164,7 @@ fn resolver(mappings: &[Mapping]) -> HashMap<String, String> {
 }
 
 // ---------------------------------------------------------------------------
-// Candidate HMAC (src/labels.ts:115-131)
+// Candidate HMAC
 // ---------------------------------------------------------------------------
 
 /// The HMAC key for candidate counts, derived from the 32-byte
@@ -370,7 +370,7 @@ pub async fn handle_post_label_synonyms(state: Arc<AppState>, mut req: Request) 
 }
 
 // ---------------------------------------------------------------------------
-// Training export (src/export.ts)
+// Training export
 // ---------------------------------------------------------------------------
 
 /// Opaque cursor: base64url of the JSON triple. The pipeline treats it as
@@ -747,7 +747,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn candidate_hmac_matches_the_bun_harness() {
+    fn candidate_hmac_matches_the_harness() {
         // Golden values computed with the harness's own deriveCandidateKey
         // over the fixed conformance key (32 bytes of 0x07) — see
         // conformance/harness/seed/contrib.ts candidateHash.

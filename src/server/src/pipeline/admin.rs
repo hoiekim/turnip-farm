@@ -1,26 +1,25 @@
-//! The maintainer's admin endpoints (`src/admin.ts`, BACKEND_DESIGN.md §7.1
-//! "Admin", §7.3): browse ingested sources, play one's pose blob, and set
-//! or clear the curated-holdout flag (§1.2.28); list synonym candidates and
-//! merge two tricks (§1.2.29). They back the /admin pages of the web client
-//! and need an admin session, from a sign-in through the auth service
-//! (`src/auth/admin.ts`). With admin sign-in not configured, every route
-//! here answers 404, as if it did not exist.
+//! The maintainer's admin endpoints (BACKEND_DESIGN.md §7.1 "Admin", §7.3):
+//! browse ingested sources, play one's pose blob, and set or clear the
+//! curated-holdout flag (§1.2.28); list synonym candidates and merge two
+//! tricks (§1.2.29). They back the /admin pages of the web client and need
+//! an admin session, from a sign-in through the auth service
+//! (`auth::admin`). With admin sign-in not configured, every route here
+//! answers 404, as if it did not exist.
 //!
 //! Nothing here returns an account id, an account hash or anything from
 //! source_attribution.
 //!
 //! ## The admin-session seam
 //!
-//! The session lookup + recheck/refresh logic lives in `auth::admin`
-//! (a port of `src/auth/admin.ts`); this module calls into it through
-//! `AppState.admin_authenticator`, an `AdminAuthenticator` implemented
-//! by `AuthAdminAuthenticator` in `auth::admin` with Bun
-//! `authenticateAdmin` semantics. `DbAdminAuthenticator` — the
-//! database-only half of `authenticateAdmin` — is the fallback it
-//! ships: it is exact for every session whose recheck is not due
-//! (the fast path), and on a due recheck behaves as if the auth service
-//! were unreachable (a fresh last check passes the session through, a stale
-//! one is 503 `AUTH_UNAVAILABLE`), which is Bun's `Unavailable` branch.
+//! The session lookup + recheck/refresh logic lives in `auth::admin`;
+//! this module calls into it through `AppState.admin_authenticator`, an
+//! `AdminAuthenticator` implemented by `AuthAdminAuthenticator` in
+//! `auth::admin`. `DbAdminAuthenticator` — the database-only half of that
+//! lookup — is the fallback it ships: it is exact for every session whose
+//! recheck is not due (the fast path), and on a due recheck behaves as if
+//! the auth service were unreachable (a fresh last check passes the
+//! session through, a stale one is 503 `AUTH_UNAVAILABLE`), which is the
+//! `AuthError::Unavailable` branch.
 //! `require_admin` is the one entry point the handlers use.
 
 use std::collections::HashMap;
@@ -59,14 +58,14 @@ pub const ADMIN_COOKIE: &str = "__Host-turnip-admin";
 /// The role on the farm's service that opens the admin endpoints.
 pub const ADMIN_ROLE: &str = "admin";
 
-/// Longest candidate name, in characters after trimming (`MAX_CANDIDATE_LENGTH` in `src/labels.ts`).
+/// Longest candidate name, in characters after trimming (`MAX_CANDIDATE_LENGTH` in `scripts/lib/labels.ts`).
 pub const MAX_CANDIDATE_LENGTH: usize = 64;
 
 // ---------------------------------------------------------------------------
 // The admin-session seam
 // ---------------------------------------------------------------------------
 
-/// An authenticated admin session: the row `authenticateAdmin` returns.
+/// An authenticated admin session: the row the admin-session lookup returns.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdminSession {
     pub id: String,
@@ -74,10 +73,10 @@ pub struct AdminSession {
     pub role: String,
 }
 
-/// The admin-session lookup the auth builder owns (`authenticateAdmin` in
-/// `src/auth/admin.ts`): 404 when sign-in isn't configured, 401 without a
-/// live admin session, 403 for a write from another origin, 503 when auth
-/// has been unreachable for longer than the re-check window allows.
+/// The admin-session lookup the auth module owns (`auth::admin`): 404 when
+/// sign-in isn't configured, 401 without a live admin session, 403 for a
+/// write from another origin, 503 when auth has been unreachable for longer
+/// than the re-check window allows.
 pub trait AdminAuthenticator: Send + Sync {
     fn authenticate_admin<'a>(
         &'a self,
@@ -100,9 +99,9 @@ pub async fn require_admin(
         .await
 }
 
-/// The database-only half of `authenticateAdmin`: the cookie, the session
-/// row, the role check, and the recheck-due branches that need no auth
-/// service. The refresh itself belongs to the auth builder; on a due
+/// The database-only half of the admin-session lookup: the cookie, the
+/// session row, the role check, and the recheck-due branches that need no
+/// auth service. The refresh itself belongs to the auth builder; on a due
 /// recheck this answers as if the auth service were unreachable (see the
 /// module docs). The auth builder may reuse this for its fast path and add
 /// only the refresh attempt.
@@ -136,7 +135,7 @@ fn read_cookie(request: &Request, name: &str) -> Option<String> {
 }
 
 /// The farm's public origin, from `AUTH_REDIRECT_URI` — writes must come
-/// from it (`isSameOrigin` in `src/auth/admin.ts`).
+/// from it.
 fn farm_origin(redirect_uri: &str) -> Option<String> {
     let url = url::Url::parse(redirect_uri).ok()?;
     Some(url[..url::Position::BeforePath].to_string())
@@ -216,7 +215,7 @@ impl AdminAuthenticator for DbAdminAuthenticator {
             }
             // The access token this session was issued with has expired.
             // No refresher is wired here, so this answers as if the auth
-            // service were unreachable (Bun's `Unavailable` branch).
+            // service were unreachable (the `AuthError::Unavailable` branch).
             let refresh_token: Option<String> = row.get("refresh_token");
             if refresh_token.is_none() {
                 let _ = client
@@ -610,7 +609,7 @@ async fn get_admin_source_pose(
 }
 
 // ---------------------------------------------------------------------------
-// GET /api/admin/synonyms + POST /api/admin/merges (src/labels.ts)
+// GET /api/admin/synonyms + POST /api/admin/merges (as scripts/lib/labels.ts)
 // ---------------------------------------------------------------------------
 
 /// A raw name and the canonical it resolves to now, both as stored.
@@ -621,7 +620,7 @@ struct Mapping {
 }
 
 /// The vocabulary as it stands, resolved as the export resolves a label
-/// name (§6, `src/export.ts`): each normalized raw through its
+/// name (§6): each normalized raw through its
 /// greatest-version mapping (§3 "renames resolve forward"), and each
 /// normalized canonical at any version that no raw spells, mapped to
 /// itself, as the export's fallback reaches it. One entry per normalized
@@ -1084,7 +1083,7 @@ mod tests {
     }
 
     #[test]
-    fn min_parameter_validation_matches_the_bun_regex() {
+    fn min_parameter_validation_matches_the_regex() {
         // /^[1-9]\d{0,5}$/ — reimplemented inline in list_admin_synonyms;
         // pin the boundary cases here through the same predicate shape.
         let valid = |raw: &str| {

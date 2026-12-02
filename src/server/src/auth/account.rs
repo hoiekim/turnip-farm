@@ -7,8 +7,6 @@
 //! (sessions, consents, attribution and reports cascade). Nothing is kept
 //! de-linked. Steps run in order so a retry after a partial failure
 //! finishes the job.
-//!
-//! A port of `src/auth/account.ts`.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -83,8 +81,8 @@ pub enum AccountDeletion {
 /// with nothing deleted, so the retry revokes before it deletes.
 pub async fn delete_account(state: &AppState, user_id: &str) -> anyhow::Result<AccountDeletion> {
     // Read the stored ciphertext (if any). A database failure here is the
-    // farm's fault (500), not a blob failure: the Bun code lets it throw
-    // out of `deleteAccount` instead of catching it with step 2.
+    // farm's fault (500), not a blob failure: it propagates out of
+    // `delete_account` instead of being caught with step 2.
     let sealed = read_refresh_token(state, user_id).await?;
     if let Some(sealed) = sealed {
         let mut refresh_token = String::new();
