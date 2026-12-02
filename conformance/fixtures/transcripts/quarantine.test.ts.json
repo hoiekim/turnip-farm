@@ -1,0 +1,333 @@
+{
+  "exchanges": [
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8", "www-authenticate": "Bearer" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Invalid pipeline key" }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8", "www-authenticate": "Bearer" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Invalid pipeline key" }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8", "www-authenticate": "Bearer" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Invalid pipeline key" }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8", "www-authenticate": "Bearer" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Invalid pipeline key" }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "max": 10000 },
+          "message": "source_ids must be a non-empty array"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "max": 10000 },
+          "message": "source_ids must be a non-empty array"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "max": 10000 },
+          "message": "source_ids must be a non-empty array"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "max": 10000 },
+          "message": "source_ids must be a non-empty array"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "id": "not-an-id" },
+          "message": "source_ids must be 64-char lowercase hex video ids"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "id": "bad" },
+          "message": "source_ids must be 64-char lowercase hex video ids"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "maxLength": 1000 },
+          "message": "reason must be a non-empty string"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "maxLength": 1000 },
+          "message": "reason must be a non-empty string"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "maxLength": 1000 },
+          "message": "reason must be a non-empty string"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "maxLength": 1000 },
+          "message": "reason must be a non-empty string"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "metrics must be a JSON object or null"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "metrics must be a JSON object or null"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "body must be a JSON object"
+        }
+      }
+    },
+    { "request": "server 0 POST /api/quarantine", "status": 413, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "already_open": [], "quarantined": ["<token>", "<token>"], "unknown": ["<token>"] }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "already_open": ["<token>", "<token>"], "quarantined": [], "unknown": [] }
+    },
+    {
+      "request": "server 0 POST /api/quarantine",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "already_open": [], "quarantined": ["<token>"], "unknown": [] }
+    },
+    {
+      "request": "server 0 POST /api/quarantine/<token>/release",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8", "www-authenticate": "Bearer" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Invalid pipeline key" }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine/not-an-id/release",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 POST /api/quarantine/<token>/release",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 POST /api/quarantine/<token>/release",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 POST /api/quarantine/<token>/release",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "resolution": "released", "source_id": "<token>" }
+    },
+    {
+      "request": "server 0 POST /api/quarantine/<token>/release",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 POST /api/quarantine/<token>/purge",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8", "www-authenticate": "Bearer" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Invalid pipeline key" }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine/not-an-id/purge",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 POST /api/quarantine/<token>/purge",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 POST /api/quarantine/<token>/purge",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 POST /api/quarantine/<token>/purge",
+      "status": 500,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "INTERNAL",
+          "details": {},
+          "message": "Could not delete the stored blob; retry later"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/quarantine/<token>/purge",
+      "status": 204,
+      "headers": {},
+      "body": ""
+    },
+    {
+      "request": "server 0 POST /api/quarantine/<token>/purge",
+      "status": 204,
+      "headers": {},
+      "body": ""
+    }
+  ],
+  "upstream": {
+    "server 0 → turnip-conformance.conformance-account.r2.cloudflarestorage.com": [
+      {
+        "call": "DELETE /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "DELETE /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "DELETE /staging/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "DELETE /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "DELETE /staging/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      }
+    ]
+  }
+}

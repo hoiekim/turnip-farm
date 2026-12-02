@@ -93,9 +93,10 @@ describe("rate limits", () => {
   test("one public-GET bucket hit in parallel: exactly 30 pass, the rest are 429", async () => {
     const address = nextAddress();
     const get = () =>
-      stack.anonymous().get("//api/taxonomy/current", { headers: { "X-Forwarded-For": address } });
-    // Which of the 35 the server answers first is racy: the assertion is on
-    // the outcome counts, not on which requests were refused. The burst is far
+      stack.anonymous().get("//api/taxonomy/current", { headers: { "X-Forwarded-For": address }, noCompare: true });
+    // Which of the 35 the server answers first is racy, so the transcript
+    // comparison skips all of them (noCompare): the assertion is on the
+    // outcome counts, not on which requests were refused. The burst is far
     // shorter than the 2 s a token takes to refill, so exactly the 30-token
     // allowance can pass.
     const results = await Promise.all(Array.from({ length: 35 }, () => get()));
@@ -109,15 +110,17 @@ describe("rate limits", () => {
   test("admin 60/min per IP refuses the 61st, then a token refills within a few seconds", async () => {
     const { client } = await seedAdminSession(adminStack, {});
     const address = nextAddress();
-    const get = () => client.get("//api/admin/sources", { headers: { "X-Forwarded-For": address } });
+    const get = (options: { noCompare?: boolean } = {}) =>
+      client.get("//api/admin/sources", { headers: { "X-Forwarded-For": address }, ...options });
     for (let i = 0; i < 60; i++) expect((await get()).status).toBe(200);
     rateLimited(await get());
     // The bucket refills one token a second; the next GET that succeeds
     // proves the refill rather than a fixed sleep. Which probe attempt
-    // lands after the refill is timing-dependent: the assertion is that a
-    // GET eventually succeeds, not which attempt it was.
+    // lands after the refill is timing-dependent, so the transcript
+    // comparison skips the refill probes (noCompare): the assertion is
+    // that a GET eventually succeeds, not which attempt it was.
     const refilled = await adminStack.waitFor(async () => {
-      const result = await get();
+      const result = await get({ noCompare: true });
       return result.status === 200 ? result : null;
     }, { timeoutMs: 5000, what: "an admin token to refill" });
     expect(refilled?.status).toBe(200);

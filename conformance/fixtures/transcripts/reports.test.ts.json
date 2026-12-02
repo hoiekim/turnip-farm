@@ -1,0 +1,201 @@
+{
+  "exchanges": [
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8", "www-authenticate": "Bearer" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Missing session token" }
+      }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "ACCOUNT_BLOCKED", "details": {}, "message": "Account blocked" }
+      }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 201,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "id": "<uuid>" }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "allowed": ["source", "clip", "label"] },
+          "message": "target_type must be source, clip, or label"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "allowed": ["source", "clip", "label"] },
+          "message": "target_type must be source, clip, or label"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "target_id must be a 64-char lowercase hex video id for a source"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "target_id must be a 64-char lowercase hex video id for a source"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "target_id must be a UUID for a clip"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "target_id must be a UUID for a clip"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "target_id must be a UUID for a label"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "maxLength": 1000 },
+          "message": "reason must be a non-empty string"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "maxLength": 1000 },
+          "message": "reason must be a non-empty string"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "maxLength": 1000 },
+          "message": "reason must be a non-empty string"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "maxLength": 1000 },
+          "message": "reason must be a non-empty string"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "body must be a JSON object"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 201,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "id": "<uuid>" }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 201,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "id": "<uuid>" }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 201,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "id": "<uuid>" }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 201,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "id": "<uuid>" }
+    },
+    {
+      "request": "server 0 POST /api/reports",
+      "status": 201,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "id": "<uuid>" }
+    }
+  ],
+  "upstream": {}
+}

@@ -375,14 +375,15 @@ describe("clips", () => {
     // Fire all 11 at once: exactly one of them must be the 11th arrival and
     // answer 429, whichever it is. The 429 proves the queue was full, so
     // the gate may be released as soon as it is observed — no deadlock.
-    // Which of the 11 the server answers 429 to is racy (arrival order):
-    // the assertion is on the outcome — exactly one 429 and ten 200s — not
-    // on which request was refused.
+    // Which of the 11 the server answers 429 to is racy (arrival order),
+    // so the transcript comparison skips them (noCompare): the assertion
+    // is on the outcome — exactly one 429 and ten 200s — not on which
+    // request was refused.
     const settled: ApiResult[] = [];
     const submissions: Promise<void>[] = [];
     for (let i = 0; i < 11; i++) {
       submissions.push(
-        client.post("/clips", { clips: [clipBody(sourceId, key)] }).then(
+        client.post("/clips", { clips: [clipBody(sourceId, key)] }, { noCompare: true }).then(
           (r) => {
             settled.push(r);
           },
@@ -507,11 +508,12 @@ describe("clips", () => {
       const names = ["cork", "gainer", "hook", "scoot", "cartfull"];
       // One distinct single label per request, so no two replaces insert
       // the same (clip_id, trick_name): the unique index cannot fire.
-      // Which replace lands last is racy: the assertion is on the outcome,
-      // not on which set won.
+      // Which replace lands last is racy, so the transcript comparison
+      // skips these exchanges (noCompare) and the assertion is on the
+      // outcome, not on which set won.
       const results = await Promise.all(
         names.map((name) =>
-          client.post(`/clips/${clipId}/labels`, { source_key: key, labels: [{ name, origin: "typed" }] }),
+          client.post(`/clips/${clipId}/labels`, { source_key: key, labels: [{ name, origin: "typed" }] }, { noCompare: true }),
         ),
       );
       for (const [i, result] of results.entries()) {
@@ -542,7 +544,10 @@ describe("clips", () => {
       // 500. The server locks the clip row (SELECT ... FOR UPDATE) before
       // the DELETE, so the replaces serialize and every one answers 200
       // with the stored set exactly that one label, no dupes. Which
-      // replace lands last is racy: the assertion is on the outcome.
+      // replace lands last is racy, but the five requests are identical
+      // and so are their answers, so the transcript comparison keeps
+      // them: the fixture pins five 200s, never the 500s of an unlocked
+      // replace.
       const results = await Promise.all(
         Array.from({ length: 5 }, () =>
           client.post(

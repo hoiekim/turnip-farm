@@ -1,0 +1,41 @@
+{
+  "exchanges": [
+    {
+      "request": "server 0 GET /",
+      "status": 200,
+      "headers": { "content-type": "text/html;charset=utf-8" },
+      "body": "<client:index.html>"
+    },
+    {
+      "request": "server 0 GET /admin",
+      "status": 200,
+      "headers": { "content-type": "text/html;charset=utf-8" },
+      "body": "<client:index.html>"
+    },
+    {
+      "request": "server 0 GET /",
+      "status": 200,
+      "headers": { "content-type": "text/html;charset=utf-8" },
+      "body": "<client:index.html>"
+    },
+    {
+      "request": "server 0 GET /assets/index-<hash>.js",
+      "status": 200,
+      "headers": { "content-type": "text/javascript;charset=utf-8" },
+      "body": "<client:assets/index-<hash>.js>"
+    },
+    {
+      "request": "server 0 GET /api/admin",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 GET /auth/login",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    }
+  ],
+  "upstream": {}
+}

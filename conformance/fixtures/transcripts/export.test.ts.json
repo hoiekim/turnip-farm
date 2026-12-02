@@ -1,0 +1,753 @@
+{
+  "exchanges": [
+    {
+      "request": "server 0 GET /api/labels/export",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8", "www-authenticate": "Bearer" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Invalid pipeline key" }
+      }
+    },
+    {
+      "request": "server 0 GET /api/labels/export",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8", "www-authenticate": "Bearer" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Invalid pipeline key" }
+      }
+    },
+    {
+      "request": "server 0 GET /api/labels/export",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8", "www-authenticate": "Bearer" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Invalid pipeline key" }
+      }
+    },
+    {
+      "request": "server 1 GET /api/labels/export",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "contributor_minimum": 5,
+        "next_cursor": null,
+        "rows": [],
+        "taxonomy": [
+          { "canonical": "cartfull", "raw": "cartfull", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "cork", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "corkscrew", "taxonomy_version": 1 },
+          { "canonical": "gainer", "raw": "gainer", "taxonomy_version": 1 },
+          { "canonical": "hook", "raw": "hook", "taxonomy_version": 1 },
+          { "canonical": "scoot", "raw": "scoot", "taxonomy_version": 1 }
+        ],
+        "trick_contributors": []
+      }
+    },
+    { "request": "server 2 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 2 GET /api/labels/export",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "contributor_minimum": 5,
+        "next_cursor": "<token>",
+        "rows": [
+          {
+            "blob_sha256": "<token>",
+            "canonical": "cork",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "cork"
+          },
+          {
+            "blob_sha256": "<token>",
+            "canonical": "gainer",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "vocabulary",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "gainer"
+          }
+        ],
+        "taxonomy": [
+          { "canonical": "cartfull", "raw": "cartfull", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "cork", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "corkscrew", "taxonomy_version": 1 },
+          { "canonical": "gainer", "raw": "gainer", "taxonomy_version": 1 },
+          { "canonical": "hook", "raw": "hook", "taxonomy_version": 1 },
+          { "canonical": "scoot", "raw": "scoot", "taxonomy_version": 1 }
+        ],
+        "trick_contributors": [
+          { "canonical": "cork", "contributors": 1 },
+          { "canonical": "gainer", "contributors": 1 }
+        ]
+      }
+    },
+    { "request": "server 3 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 3 GET /api/labels/export",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "contributor_minimum": 5,
+        "next_cursor": "<token>",
+        "rows": [
+          {
+            "blob_sha256": "<token>",
+            "canonical": "cartfull",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "vocabulary",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "cartfull"
+          },
+          {
+            "blob_sha256": "<token>",
+            "canonical": "cork",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "CORK"
+          },
+          {
+            "blob_sha256": "<token>",
+            "canonical": "raiz flip",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "raiz  flip"
+          },
+          {
+            "blob_sha256": "<token>",
+            "canonical": "raiz flip",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "raiz"
+          },
+          {
+            "blob_sha256": "<token>",
+            "canonical": null,
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "double backflip"
+          }
+        ],
+        "taxonomy": [
+          { "canonical": "cartfull", "raw": "cartfull", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "cork", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "corkscrew", "taxonomy_version": 1 },
+          { "canonical": "gainer", "raw": "gainer", "taxonomy_version": 1 },
+          { "canonical": "hook", "raw": "hook", "taxonomy_version": 1 },
+          { "canonical": "raiz flip", "raw": "raiz", "taxonomy_version": 2 },
+          { "canonical": "scoot", "raw": "scoot", "taxonomy_version": 1 }
+        ],
+        "trick_contributors": [
+          { "canonical": "cartfull", "contributors": 1 },
+          { "canonical": "cork", "contributors": 1 },
+          { "canonical": "double backflip", "contributors": 1 },
+          { "canonical": "raiz flip", "contributors": 1 }
+        ]
+      }
+    },
+    { "request": "server 4 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    { "request": "server 4 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    { "request": "server 4 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 4 GET /api/labels/export",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "contributor_minimum": 5,
+        "next_cursor": "<token>",
+        "rows": [
+          {
+            "blob_sha256": "<token>",
+            "canonical": "cork",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "cork"
+          },
+          {
+            "blob_sha256": "<token>",
+            "canonical": "gainer",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "gainer"
+          },
+          {
+            "blob_sha256": "<token>",
+            "canonical": "hook",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "hook"
+          }
+        ],
+        "taxonomy": [
+          { "canonical": "cartfull", "raw": "cartfull", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "cork", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "corkscrew", "taxonomy_version": 1 },
+          { "canonical": "gainer", "raw": "gainer", "taxonomy_version": 1 },
+          { "canonical": "hook", "raw": "hook", "taxonomy_version": 1 },
+          { "canonical": "scoot", "raw": "scoot", "taxonomy_version": 1 }
+        ],
+        "trick_contributors": [
+          { "canonical": "cork", "contributors": 1 },
+          { "canonical": "gainer", "contributors": 1 },
+          { "canonical": "hook", "contributors": 1 }
+        ]
+      }
+    },
+    {
+      "request": "server 4 GET /api/labels/export?since=<token>",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "contributor_minimum": 5,
+        "next_cursor": null,
+        "rows": [],
+        "taxonomy": [
+          { "canonical": "cartfull", "raw": "cartfull", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "cork", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "corkscrew", "taxonomy_version": 1 },
+          { "canonical": "gainer", "raw": "gainer", "taxonomy_version": 1 },
+          { "canonical": "hook", "raw": "hook", "taxonomy_version": 1 },
+          { "canonical": "scoot", "raw": "scoot", "taxonomy_version": 1 }
+        ],
+        "trick_contributors": [
+          { "canonical": "cork", "contributors": 1 },
+          { "canonical": "gainer", "contributors": 1 },
+          { "canonical": "hook", "contributors": 1 }
+        ]
+      }
+    },
+    {
+      "request": "server 4 GET /api/labels/export?since=",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "contributor_minimum": 5,
+        "next_cursor": "<token>",
+        "rows": [
+          {
+            "blob_sha256": "<token>",
+            "canonical": "cork",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "cork"
+          },
+          {
+            "blob_sha256": "<token>",
+            "canonical": "gainer",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "gainer"
+          },
+          {
+            "blob_sha256": "<token>",
+            "canonical": "hook",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "hook"
+          }
+        ],
+        "taxonomy": [
+          { "canonical": "cartfull", "raw": "cartfull", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "cork", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "corkscrew", "taxonomy_version": 1 },
+          { "canonical": "gainer", "raw": "gainer", "taxonomy_version": 1 },
+          { "canonical": "hook", "raw": "hook", "taxonomy_version": 1 },
+          { "canonical": "scoot", "raw": "scoot", "taxonomy_version": 1 }
+        ],
+        "trick_contributors": [
+          { "canonical": "cork", "contributors": 1 },
+          { "canonical": "gainer", "contributors": 1 },
+          { "canonical": "hook", "contributors": 1 }
+        ]
+      }
+    },
+    { "request": "server 5 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    { "request": "server 5 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 5 GET /api/labels/export",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "contributor_minimum": 5,
+        "next_cursor": "<token>",
+        "rows": [
+          {
+            "blob_sha256": "<token>",
+            "canonical": "cork",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "cork"
+          },
+          {
+            "blob_sha256": "<token>",
+            "canonical": "gainer",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "gainer"
+          },
+          {
+            "blob_sha256": "<token>",
+            "canonical": "hook",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "hook"
+          }
+        ],
+        "taxonomy": [
+          { "canonical": "cartfull", "raw": "cartfull", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "cork", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "corkscrew", "taxonomy_version": 1 },
+          { "canonical": "gainer", "raw": "gainer", "taxonomy_version": 1 },
+          { "canonical": "hook", "raw": "hook", "taxonomy_version": 1 },
+          { "canonical": "scoot", "raw": "scoot", "taxonomy_version": 1 }
+        ],
+        "trick_contributors": [
+          { "canonical": "cork", "contributors": 1 },
+          { "canonical": "gainer", "contributors": 1 },
+          { "canonical": "hook", "contributors": 1 }
+        ]
+      }
+    },
+    {
+      "request": "server 6 GET /api/labels/export?since=not-a-cursor",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "since must be the opaque cursor from a previous next_cursor"
+        }
+      }
+    },
+    {
+      "request": "server 6 GET /api/labels/export?since=<token>",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "since must be the opaque cursor from a previous next_cursor"
+        }
+      }
+    },
+    {
+      "request": "server 6 GET /api/labels/export?since=<token>",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "since must be the opaque cursor from a previous next_cursor"
+        }
+      }
+    },
+    {
+      "request": "server 6 GET /api/labels/export?since=<token>",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "since must be the opaque cursor from a previous next_cursor"
+        }
+      }
+    },
+    {
+      "request": "server 6 GET /api/labels/export?since=<token>",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "since must be the opaque cursor from a previous next_cursor"
+        }
+      }
+    },
+    { "request": "server 7 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 7 GET /api/labels/export",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "contributor_minimum": 5,
+        "next_cursor": null,
+        "rows": [],
+        "taxonomy": [
+          { "canonical": "cartfull", "raw": "cartfull", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "cork", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "corkscrew", "taxonomy_version": 1 },
+          { "canonical": "gainer", "raw": "gainer", "taxonomy_version": 1 },
+          { "canonical": "hook", "raw": "hook", "taxonomy_version": 1 },
+          { "canonical": "scoot", "raw": "scoot", "taxonomy_version": 1 }
+        ],
+        "trick_contributors": []
+      }
+    },
+    {
+      "request": "server 7 GET /api/labels/export",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "contributor_minimum": 5,
+        "next_cursor": "<token>",
+        "rows": [
+          {
+            "blob_sha256": "<token>",
+            "canonical": "cork",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "cork"
+          }
+        ],
+        "taxonomy": [
+          { "canonical": "cartfull", "raw": "cartfull", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "cork", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "corkscrew", "taxonomy_version": 1 },
+          { "canonical": "gainer", "raw": "gainer", "taxonomy_version": 1 },
+          { "canonical": "hook", "raw": "hook", "taxonomy_version": 1 },
+          { "canonical": "scoot", "raw": "scoot", "taxonomy_version": 1 }
+        ],
+        "trick_contributors": [{ "canonical": "cork", "contributors": 1 }]
+      }
+    },
+    { "request": "server 8 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 8 GET /api/labels/export",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "contributor_minimum": 5,
+        "next_cursor": null,
+        "rows": [],
+        "taxonomy": [
+          { "canonical": "cartfull", "raw": "cartfull", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "cork", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "corkscrew", "taxonomy_version": 1 },
+          { "canonical": "gainer", "raw": "gainer", "taxonomy_version": 1 },
+          { "canonical": "hook", "raw": "hook", "taxonomy_version": 1 },
+          { "canonical": "scoot", "raw": "scoot", "taxonomy_version": 1 }
+        ],
+        "trick_contributors": []
+      }
+    },
+    { "request": "server 9 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    { "request": "server 9 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 9 GET /api/labels/export",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "contributor_minimum": 5,
+        "next_cursor": "<token>",
+        "rows": [
+          {
+            "blob_sha256": "<token>",
+            "canonical": "cork",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "cork"
+          },
+          {
+            "blob_sha256": "<token>",
+            "canonical": "cork",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": true,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "cork"
+          }
+        ],
+        "taxonomy": [
+          { "canonical": "cartfull", "raw": "cartfull", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "cork", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "corkscrew", "taxonomy_version": 1 },
+          { "canonical": "gainer", "raw": "gainer", "taxonomy_version": 1 },
+          { "canonical": "hook", "raw": "hook", "taxonomy_version": 1 },
+          { "canonical": "scoot", "raw": "scoot", "taxonomy_version": 1 }
+        ],
+        "trick_contributors": [{ "canonical": "cork", "contributors": 1 }]
+      }
+    },
+    { "request": "server 10 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    { "request": "server 10 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    { "request": "server 10 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    { "request": "server 10 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 10 GET /api/labels/export",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "contributor_minimum": 5,
+        "next_cursor": "<token>",
+        "rows": [
+          {
+            "blob_sha256": "<token>",
+            "canonical": "scoot",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "scoot"
+          },
+          {
+            "blob_sha256": "<token>",
+            "canonical": "scoot",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "scoot"
+          },
+          {
+            "blob_sha256": "<token>",
+            "canonical": "scoot",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "scoot"
+          },
+          {
+            "blob_sha256": "<token>",
+            "canonical": "scoot",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "scoot"
+          }
+        ],
+        "taxonomy": [
+          { "canonical": "cartfull", "raw": "cartfull", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "cork", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "corkscrew", "taxonomy_version": 1 },
+          { "canonical": "gainer", "raw": "gainer", "taxonomy_version": 1 },
+          { "canonical": "hook", "raw": "hook", "taxonomy_version": 1 },
+          { "canonical": "scoot", "raw": "scoot", "taxonomy_version": 1 }
+        ],
+        "trick_contributors": [{ "canonical": "scoot", "contributors": 2 }]
+      }
+    },
+    {
+      "request": "server 11 GET /api/labels/export",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "contributor_minimum": 5,
+        "next_cursor": null,
+        "rows": [],
+        "taxonomy": [
+          { "canonical": "cartfull", "raw": "cartfull", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "cork", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "corkscrew", "taxonomy_version": 1 },
+          { "canonical": "gainer", "raw": "gainer", "taxonomy_version": 1 },
+          { "canonical": "hook", "raw": "hook", "taxonomy_version": 1 },
+          { "canonical": "raiz flip", "raw": "raiz", "taxonomy_version": 2 },
+          { "canonical": "scoot", "raw": "scoot", "taxonomy_version": 1 }
+        ],
+        "trick_contributors": []
+      }
+    }
+  ],
+  "upstream": {}
+}

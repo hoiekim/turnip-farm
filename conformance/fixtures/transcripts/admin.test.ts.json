@@ -1,0 +1,825 @@
+{
+  "exchanges": [
+    {
+      "request": "server 1 GET /api/admin/sources",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 1 GET /api/admin/synonyms",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 1 GET /auth/login",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 1 GET /auth/callback",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 1 GET /auth/events",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 1 POST /auth/logout",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 GET /auth/login",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "https://auth.example.test/oauth/authorize?response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "set-cookie": ["__Host-login=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300"]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/login",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "https://auth.example.test/oauth/authorize?response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "set-cookie": ["__Host-login=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300"]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/callback?code=auth-code-1&state=<token>",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "/admin",
+        "set-cookie": [
+          "__Host-login=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
+          "__Host-turnip-admin=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=43200"
+        ]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/login",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "https://auth.example.test/oauth/authorize?response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "set-cookie": ["__Host-login=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300"]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/callback?code=auth-code-2&state=<token>",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "/admin",
+        "set-cookie": [
+          "__Host-login=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
+          "__Host-turnip-admin=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=43200"
+        ]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": { "next_cursor": null, "sources": [] }
+    },
+    {
+      "request": "server 0 GET /auth/login",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "https://auth.example.test/oauth/authorize?response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "set-cookie": ["__Host-login=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300"]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/callback?code=auth-code-3&state=tampered",
+      "status": 302,
+      "headers": { "cache-control": "no-store", "location": "/admin?signin=failed" },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/login",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "https://auth.example.test/oauth/authorize?response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "set-cookie": ["__Host-login=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300"]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/callback?state=<token>",
+      "status": 302,
+      "headers": { "cache-control": "no-store", "location": "/admin?signin=failed" },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/login",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "https://auth.example.test/oauth/authorize?response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "set-cookie": ["__Host-login=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300"]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/callback?code=auth-code-4&state=<token>",
+      "status": 302,
+      "headers": { "cache-control": "no-store", "location": "/admin?signin=forbidden" },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/login",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "https://auth.example.test/oauth/authorize?response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "set-cookie": ["__Host-login=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300"]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/callback?code=auth-code-5&state=<token>",
+      "status": 302,
+      "headers": { "cache-control": "no-store", "location": "/admin?signin=mfa_required" },
+      "body": ""
+    },
+    {
+      "request": "server 2 GET /auth/login",
+      "status": 302,
+      "headers": { "cache-control": "no-store", "location": "/admin?signin=unavailable" },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/login",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "https://auth.example.test/oauth/authorize?response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "set-cookie": ["__Host-login=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300"]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/callback?error=access_denied&state=<token>",
+      "status": 302,
+      "headers": { "cache-control": "no-store", "location": "/admin?signin=failed" },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/login",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "https://auth.example.test/oauth/authorize?response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "set-cookie": ["__Host-login=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300"]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/callback?code=auth-code-6&state=<token>",
+      "status": 302,
+      "headers": { "cache-control": "no-store", "location": "/admin?signin=failed" },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/session",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": { "role": "admin", "username": "maintainer" }
+    },
+    {
+      "request": "server 0 GET /api/admin/session",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/session",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    {
+      "request": "server 0 PUT /api/admin/sources/<token>/holdout",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "FORBIDDEN",
+          "details": {},
+          "message": "Admin writes must come from the farm's own pages"
+        }
+      }
+    },
+    {
+      "request": "server 0 PUT /api/admin/sources/<token>/holdout",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "FORBIDDEN",
+          "details": {},
+          "message": "Admin writes must come from the farm's own pages"
+        }
+      }
+    },
+    {
+      "request": "server 0 PUT /api/admin/sources/<token>/holdout",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "FORBIDDEN",
+          "details": {},
+          "message": "Admin writes must come from the farm's own pages"
+        }
+      }
+    },
+    {
+      "request": "server 0 PUT /api/admin/sources/<token>/holdout",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": { "next_cursor": null, "sources": [] }
+    },
+    {
+      "request": "server 0 POST /auth/logout",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "FORBIDDEN",
+          "details": {},
+          "message": "Sign out from the farm's own pages"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /auth/logout",
+      "status": 303,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "/admin",
+        "set-cookie": ["__Host-turnip-admin=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/login",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "https://auth.example.test/oauth/authorize?response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "set-cookie": ["__Host-login=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300"]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/callback?code=auth-code-7&state=<token>",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "/admin",
+        "set-cookie": [
+          "__Host-login=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
+          "__Host-turnip-admin=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=43200"
+        ]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 POST /auth/logout",
+      "status": 303,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "https://auth.example.test/logout?client_id=turnip-farm&post_logout_redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fadmin",
+        "set-cookie": ["__Host-turnip-admin=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    { "request": "server 0 POST /auth/events", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": { "next_cursor": null, "sources": [] }
+    },
+    { "request": "server 0 POST /auth/events", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": { "next_cursor": null, "sources": [] }
+    },
+    { "request": "server 0 POST /auth/events", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    { "request": "server 0 POST /auth/events", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": { "next_cursor": null, "sources": [] }
+    },
+    { "request": "server 0 POST /auth/events", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    { "request": "server 0 POST /auth/events", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /auth/events",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "VALIDATION_ERROR", "details": {}, "message": "Invalid event" } }
+    },
+    {
+      "request": "server 0 POST /auth/events",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "VALIDATION_ERROR", "details": {}, "message": "Event too large" }
+      }
+    },
+    { "request": "server 0 POST /auth/events", "status": 204, "headers": {}, "body": "" },
+    { "request": "server 0 POST /auth/events", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    {
+      "request": "server 3 POST /auth/events",
+      "status": 503,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "AUTH_UNAVAILABLE",
+          "details": {},
+          "message": "Can't verify the event yet"
+        }
+      }
+    },
+    {
+      "request": "server 0 GET /auth/login",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "https://auth.example.test/oauth/authorize?response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "set-cookie": ["__Host-login=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300"]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/callback?code=auth-code-8&state=<token>",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "/admin",
+        "set-cookie": [
+          "__Host-login=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
+          "__Host-turnip-admin=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=43200"
+        ]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": { "next_cursor": null, "sources": [] }
+    },
+    {
+      "request": "server 0 GET /auth/login",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "https://auth.example.test/oauth/authorize?response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "set-cookie": ["__Host-login=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300"]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/callback?code=auth-code-9&state=<token>",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "/admin",
+        "set-cookie": [
+          "__Host-login=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
+          "__Host-turnip-admin=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=43200"
+        ]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    {
+      "request": "server 0 GET /auth/login",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "https://auth.example.test/oauth/authorize?response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "set-cookie": ["__Host-login=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300"]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/callback?code=auth-code-10&state=<token>",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "/admin",
+        "set-cookie": [
+          "__Host-login=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
+          "__Host-turnip-admin=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=43200"
+        ]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    {
+      "request": "server 0 GET /auth/login",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "https://auth.example.test/oauth/authorize?response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "set-cookie": ["__Host-login=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300"]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /auth/callback?code=auth-code-11&state=<token>",
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "/admin",
+        "set-cookie": [
+          "__Host-login=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
+          "__Host-turnip-admin=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=43200"
+        ]
+      },
+      "body": ""
+    },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": { "next_cursor": null, "sources": [] }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 503,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "AUTH_UNAVAILABLE",
+          "details": {},
+          "message": "The sign-in service is unreachable; retry later"
+        }
+      }
+    }
+  ],
+  "upstream": {
+    "server 0 → auth": [
+      { "call": "GET /.well-known/openid-configuration", "search": "", "headers": {}, "body": "" },
+      {
+        "call": "GET /oauth/authorize",
+        "search": "response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "POST /oauth/token",
+        "search": "",
+        "headers": {
+          "authorization": "Basic <token>",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=authorization_code&code=auth-code-1&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&code_verifier=<token>"
+      },
+      { "call": "GET /jwks", "search": "", "headers": {}, "body": "" },
+      {
+        "call": "GET /oauth/authorize",
+        "search": "response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "POST /oauth/token",
+        "search": "",
+        "headers": {
+          "authorization": "Basic <token>",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=authorization_code&code=auth-code-2&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&code_verifier=<token>"
+      },
+      {
+        "call": "GET /oauth/authorize",
+        "search": "response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=tampered&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /oauth/authorize",
+        "search": "response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "POST /oauth/token",
+        "search": "",
+        "headers": {
+          "authorization": "Basic <token>",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=authorization_code&code=auth-code-4&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&code_verifier=<token>"
+      },
+      {
+        "call": "POST /oauth/revoke",
+        "search": "",
+        "headers": {
+          "authorization": "Basic <token>",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "token=fake-refresh-3&token_type_hint=refresh_token"
+      },
+      {
+        "call": "GET /oauth/authorize",
+        "search": "response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "POST /oauth/token",
+        "search": "",
+        "headers": {
+          "authorization": "Basic <token>",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=authorization_code&code=auth-code-5&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&code_verifier=<token>"
+      },
+      {
+        "call": "POST /oauth/revoke",
+        "search": "",
+        "headers": {
+          "authorization": "Basic <token>",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "token=fake-refresh-4&token_type_hint=refresh_token"
+      },
+      {
+        "call": "GET /oauth/authorize",
+        "search": "response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "POST /oauth/token",
+        "search": "",
+        "headers": {
+          "authorization": "Basic <token>",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=authorization_code&code=auth-code-6&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&code_verifier=<token>"
+      },
+      {
+        "call": "GET /oauth/authorize",
+        "search": "response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "POST /oauth/token",
+        "search": "",
+        "headers": {
+          "authorization": "Basic <token>",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=authorization_code&code=auth-code-7&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&code_verifier=<token>"
+      },
+      {
+        "call": "POST /oauth/revoke",
+        "search": "",
+        "headers": {
+          "authorization": "Basic <token>",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "token=fake-refresh-6&token_type_hint=refresh_token"
+      },
+      {
+        "call": "GET /oauth/authorize",
+        "search": "response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "POST /oauth/token",
+        "search": "",
+        "headers": {
+          "authorization": "Basic <token>",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=authorization_code&code=auth-code-8&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&code_verifier=<token>"
+      },
+      {
+        "call": "POST /oauth/token",
+        "search": "",
+        "headers": {
+          "authorization": "Basic <token>",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=refresh_token&refresh_token=fake-refresh-7"
+      },
+      {
+        "call": "GET /oauth/authorize",
+        "search": "response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "POST /oauth/token",
+        "search": "",
+        "headers": {
+          "authorization": "Basic <token>",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=authorization_code&code=auth-code-9&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&code_verifier=<token>"
+      },
+      {
+        "call": "POST /oauth/token",
+        "search": "",
+        "headers": {
+          "authorization": "Basic <token>",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=refresh_token&refresh_token=fake-refresh-9"
+      },
+      {
+        "call": "GET /oauth/authorize",
+        "search": "response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "POST /oauth/token",
+        "search": "",
+        "headers": {
+          "authorization": "Basic <token>",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=authorization_code&code=auth-code-10&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&code_verifier=<token>"
+      },
+      {
+        "call": "POST /oauth/token",
+        "search": "",
+        "headers": {
+          "authorization": "Basic <token>",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=refresh_token&refresh_token=no-such-token"
+      },
+      {
+        "call": "GET /oauth/authorize",
+        "search": "response_type=code&client_id=turnip-farm&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&scope=openid+profile+email&state=<token>&nonce=<token>&code_challenge=<token>&code_challenge_method=S256&max_age=86400",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "POST /oauth/token",
+        "search": "",
+        "headers": {
+          "authorization": "Basic <token>",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=authorization_code&code=auth-code-11&redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fauth%2Fcallback&code_verifier=<token>"
+      }
+    ]
+  }
+}

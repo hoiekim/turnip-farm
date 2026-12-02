@@ -7,9 +7,12 @@ service (Apple, R2, the admin auth service) replaced by a fake. The server
 has no test-only code: it is started the way production starts it.
 
 ```bash
-bun run test:conformance                 # builds the server and the client, then runs the suite
+bun run test:conformance                 # builds the server and the client, runs the suite, compares with the fixtures
 bun conformance/run.ts tests/sources.test.ts --tz America/Los_Angeles
-cd conformance && bun test --timeout 30000 tests/sources.test.ts   # one file, directly, against an existing build
+bun run test:conformance:update          # the same, then rewrites the fixtures from this run (see "Fixtures")
+bun conformance/run.ts tests/sources.test.ts --update-fixtures   # rewrites only that file's fixture
+bun conformance/compare.ts               # compares the last run's transcripts again, without running
+cd conformance && bun test --timeout 30000 tests/sources.test.ts   # one file, directly, against an existing build (no comparison)
 ```
 
 It needs a PostgreSQL the run may create databases in (default
@@ -18,7 +21,10 @@ It needs a PostgreSQL the run may create databases in (default
 since each started server keeps a pool, and the `openssl` command.
 `CONFORMANCE_VERBOSE=1` echoes each server's log, and
 `CONFORMANCE_SERVER_BIN` runs a server binary other than the debug build
-(`run.ts --release` builds and runs the release one).
+(`run.ts --release` builds and runs the release one). `run.ts --no-compare`
+skips the fixture comparison; any `bun test` argument other than test files
+(a name pattern, a directory) skips it too, since the run may then leave
+tests out.
 
 ## How it works
 
@@ -68,6 +74,13 @@ since each started server keeps a pool, and the `openssl` command.
   server's own database: seed what no endpoint creates, assert what a
   request stored. BIGINT columns come back as strings, TIMESTAMPTZ as
   `Date`.
+- **`harness/transcript.ts` and `compare.ts`** — every exchange, and every
+  upstream call, is recorded per test file into `conformance/.transcripts/`
+  (git-ignored). After the tests, `compare.ts` normalizes each transcript
+  and diffs it with the file's fixture in `fixtures/transcripts/` (see
+  "Fixtures"). The test code being the same, any difference is a
+  difference in what the server answered, including in fields no
+  assertion looked at.
 - **`harness/tkp1.ts`** — TKP1 fixtures, reimplemented from
   `docs/POSE_FORMAT.md` (not imported from `src/`): `encodeStagedTkp1`
   (gzip), `decodeTkp1`, `makeFrame`,
@@ -103,17 +116,100 @@ today's date — compute dates from `new Date()` with local-time methods.
 - Where the order of concurrent requests is racy, assert on the outcome
   (the set of answers, what was stored), not on which request won; say so
   in a comment.
+- Mark an exchange whose answer is inherently different per run with
+  `noCompare: true` so the transcript comparison skips it; say why in a
+  comment. Concurrent requests whose answers do not depend on which lands
+  first (the five identical replaces of the concurrent same-label test in
+  `clips.test.ts`) are compared.
+- Wrap a request whose upstream calls the server starts at once, and which
+  reach the upstream in no fixed order, in
+  `stack.upstream.hub.unordered(() => …)`: the comparison then compares the
+  calls that arrived meanwhile as a set, per host. Use it only where the
+  server's own order is racy, and say why in a comment.
+- The ingest poller's background calls are timing-dependent, so the
+  comparison (`compare.ts`) excludes them and compares the work they
+  trigger instead: the empty `GET /<bucket>?list-type=2&…&prefix=staging%2F`
+  LISTs (how many ticks fire depends on wall-clock time) and consecutive
+  duplicate GETs of the same staged blob (the poller re-attempts a blob
+  that failed ingest on every tick until the test deletes it). A LIST with
+  a different query, a blob the poller never attempts, and a re-ingest's
+  second GET (separated from the first by its PUT + DELETE) are all still
+  compared, so a broken poller is still caught.
 - Wait for background effects with `stack.waitFor(() => …)` or
   `stack.waitForLog(…)`, never with a fixed sleep. The one exception is the
   single refill wait in `ratelimit.test.ts`, which waits on a token
   refilling (about a second) through `waitFor`, not a sleep.
+- A new test file, or new requests in one, need their fixture: run them
+  with `--update-fixtures` and review the recorded answers as you would
+  the assertions.
 
-## Pinned behaviours
+## Fixtures
+
+`fixtures/transcripts/<test file>.json` holds, for each test file, every
+exchange it makes but those marked `noCompare`, in the order the test
+sends them: `server <n> <METHOD> <path>` (`n` counts the file's started
+servers), the status, the headers other than `date`, `content-length`,
+`transfer-encoding`, `connection`, `keep-alive` and `server`, and the
+body. It also holds every call the server makes to a faked upstream, per
+started server and host, in arrival order: method, path, query, the
+`authorization`, `content-type`, `x-amz-date` and `x-amz-content-sha256`
+headers, and the body. Request bodies are the test's own input and are not
+kept. Every run compares its transcripts with the fixtures; a difference,
+a test file with no fixture, or a fixture with no test file fails the run
+with a diff naming the request and the field.
+
+The fixtures were recorded from this server and checked against the Bun
+server it replaced: the Bun server's answers, normalized the same way, give
+the same fixtures except in the concurrent same-label replace test, where
+the Bun server answered some of the five replaces 500 and the fixture holds
+five 200s. So the fixtures carry the Bun server's behaviour forward, field
+by field, including what no test asserts.
+
+**A fixture change is a behaviour change.** Rewrite the fixtures only when
+the server's answers change on purpose, with `bun run
+test:conformance:update` (the whole suite; it also removes the fixture of
+a deleted test file) or `bun conformance/run.ts <test files>
+--update-fixtures` (only those files' fixtures). A failing run rewrites
+nothing. The fixture diff then goes in the same PR as the change and is
+reviewed as an API change: every changed answer is one a client sees.
+
+A fixture must not depend on when or where the run happens, so the
+transcripts are normalized first:
+
+- Generated values: UUIDs, ISO timestamps, JWTs, SigV4 dates (`X-Amz-Date`
+  and the credential scope, also percent-encoded in presigned URLs),
+  base64url/hex runs of 40 characters or more (tokens, SHA-256 digests,
+  signatures), Apple codes' and subjects' random parts, epoch milliseconds
+  within three days of the exchange.
+- Ports on `127.0.0.1` / `localhost`, also percent-encoded in a
+  `redirect_uri`.
+- Dates: a bare `YYYY-MM-DD` (the stats series) or epoch seconds within
+  120 days of the exchange becomes its distance from the exchange's UTC
+  day, `<today>`, `<today-3d>`, `<epoch-s:today+1d>`. Further away, a
+  bare date is kept and epoch seconds keep their absolute day
+  (`<epoch-s:day 20424>`). The day is UTC because the server buckets in
+  UTC, so the fixtures hold in every zone (CI runs UTC and
+  America/Los_Angeles).
+- The built client: a body that is exactly a file of `build/client` becomes
+  `<client:index.html>`, and a content-hashed asset name
+  `index-<hash>.js`, so a client change does not touch the server's
+  fixtures.
+- A body that is not text (a gzip blob, which the transcript keeps as its
+  first 20,000 characters decoded as UTF-8) becomes a digest of what was
+  kept, `<binary sha256:…>`.
+- Arrays of objects are sorted (digit runs as numbers), since rows keyed by
+  random ids come back in a different order each run; tests assert order
+  where it matters.
+
+A run that straddles UTC midnight between seeding a row and reading the
+stats can place the row a day off; run it again.
+
+### Pinned behaviours
 
 Where the server does something that looks like a bug, the suite pins what
 it does: clients already see it. Each test that pins one says so in a
-comment above it. Fixing one means changing the server and that test
-together.
+comment above it, and the fixtures hold the answers. Fixing one means
+changing the server, that test and its fixture together.
 
 | Behaviour | Pinned in |
 |---|---|

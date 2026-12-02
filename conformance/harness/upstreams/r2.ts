@@ -142,7 +142,7 @@ export class FakeR2 {
     return parsed.toString();
   }
 
-  /** The object at `key`, or undefined. Tests assert blob bytes through this, not the request log. */
+  /** The object at `key`, or undefined. Tests assert blob bytes through this, not the transcript. */
   get(key: string): StoredObject | undefined {
     return this.store.get(key);
   }

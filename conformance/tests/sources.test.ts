@@ -228,11 +228,12 @@ describe("sources", () => {
       keypoint_format: "tkp1",
       storefront_country: "USA",
     });
-    // Which request the server answers first is racy: the assertions below
+    // Which request the server answers first is racy, so the transcript
+    // comparison skips both exchanges (noCompare): the assertions below
     // are on the outcome set, not on which client won.
     const [a, b] = await Promise.all([
-      first.client.post("/sources", body(sourceKey(), 100)),
-      second.client.post("/sources", body(sourceKey(), 200)),
+      first.client.post("/sources", body(sourceKey(), 100), { noCompare: true }),
+      second.client.post("/sources", body(sourceKey(), 200), { noCompare: true }),
     ]);
     expect([a.status, b.status].sort()).toEqual([201, 409]);
     const loser = a.status === 409 ? a : b;

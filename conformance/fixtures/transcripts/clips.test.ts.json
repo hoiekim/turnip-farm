@@ -1,0 +1,821 @@
+{
+  "exchanges": [
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8", "www-authenticate": "Bearer" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Missing session token" }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "ACCOUNT_BLOCKED", "details": {}, "message": "Account blocked" }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "CONSENT_REQUIRED",
+          "details": { "disclosure_version": 3 },
+          "message": "Agree to the current contribution disclosure first"
+        }
+      }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "VALIDATION_ERROR", "details": {}, "message": "clips must be an array" }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "VALIDATION_ERROR", "details": {}, "message": "clips must be an array" }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "VALIDATION_ERROR", "details": {}, "message": "clips must be an array" }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "VALIDATION_ERROR", "details": {}, "message": "clips must be an array" }
+      }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "clip_id", "index": 0 },
+          "message": "clips[0].clip_id: must be a uuid"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "clip_id", "index": 0 },
+          "message": "clips[0].clip_id: must be a uuid"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "clip_id", "index": 0 },
+          "message": "clips[0].clip_id: must be a uuid"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "clip_id", "index": 0 },
+          "message": "clips[0].clip_id: must be a uuid"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "clip_id", "index": 0 },
+          "message": "clips[0].clip_id: must be a uuid"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "source_id", "index": 0 },
+          "message": "clips[0].source_id: must be 64-char lowercase hex"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "source_key", "index": 0 },
+          "message": "clips[0].source_key: must be 43-char base64url"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "start_frame", "index": 0 },
+          "message": "clips[0].start_frame: must be an integer >= 0"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "start_frame", "index": 0 },
+          "message": "clips[0].start_frame: must be an integer >= 0"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "start_frame", "index": 0 },
+          "message": "clips[0].start_frame: must be an integer >= 0"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "end_frame", "index": 0 },
+          "message": "clips[0].end_frame: must be an integer > start_frame"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "end_frame", "index": 0 },
+          "message": "clips[0].end_frame: must be an integer > start_frame"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "end_frame", "index": 0 },
+          "message": "clips[0].end_frame: must be an integer > start_frame"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "auto_detected", "index": 0 },
+          "message": "clips[0].auto_detected: must be a boolean"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "auto_detected", "index": 0 },
+          "message": "clips[0].auto_detected: must be a boolean"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "labels", "index": 0 },
+          "message": "clips[0].labels: must be an array of {name, origin} objects"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "labels[0]", "index": 0 },
+          "message": "clips[0].labels[0]: must be an object with a string name"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "labels[0].origin", "index": 0 },
+          "message": "clips[0].labels[0].origin: must be one of typed, vocabulary, model"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "proposal_model_version", "index": 0 },
+          "message": "clips[0].proposal_model_version: must be a non-empty string or null"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "suggested_names", "index": 0 },
+          "message": "clips[0].suggested_names: must be an array of strings"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "suggested_names", "index": 0 },
+          "message": "clips[0].suggested_names: must be an array of strings"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "suggestions_withheld", "index": 0 },
+          "message": "clips[0].suggestions_withheld: must be a boolean"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "start_frame", "index": 1 },
+          "message": "clips[1].start_frame: must be an integer >= 0"
+        }
+      }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "suggested_names", "index": 0 },
+          "message": "clips[0].suggested_names: needs a proposal_model_version"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "suggestions_withheld", "index": 0 },
+          "message": "clips[0].suggestions_withheld: needs a proposal_model_version"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "labels", "index": 0 },
+          "message": "clips[0].labels: origin \"model\" needs a proposal_model_version"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "labels", "index": 0 },
+          "message": "clips[0].labels: origin \"model\" is impossible on a clip whose suggestions were withheld"
+        }
+      }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "UNKNOWN_LABEL",
+          "details": { "field": "labels", "index": 1, "names": ["double backflip"] },
+          "message": "Not in the vocabulary: double backflip"
+        }
+      }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "end_frame", "index": 0 },
+          "message": "clips[0]: end_frame must be > start_frame and <= source frame_count (100)"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "clips": [{ "clip_id": "<uuid>", "labels": [], "taxonomy_version": 1 }] }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "BLOB_MISSING",
+          "details": {},
+          "message": "source <token>: blob not ingested yet"
+        }
+      }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "BLOB_DIGEST_MISMATCH",
+          "details": {},
+          "message": "source <token>: stored blob digest mismatch"
+        }
+      }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "BLOB_MISSING",
+          "details": {},
+          "message": "source <token>: blob not found at poses/<token>.tkp1.gz"
+        }
+      }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "BLOB_TOO_LARGE",
+          "details": {},
+          "message": "source <token>: blob exceeds 67108864 bytes"
+        }
+      }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    { "request": "server 0 POST /api/clips", "status": 413, "headers": {}, "body": "" },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "start_frame", "index": 1 },
+          "message": "clips[1].start_frame: must be an integer >= 0"
+        }
+      }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "BLOB_MISSING",
+          "details": {},
+          "message": "source <token>: blob not ingested yet"
+        }
+      }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "clips": [
+          {
+            "clip_id": "<uuid>",
+            "labels": [
+              { "name": "CORK", "origin": "model" },
+              { "name": "gainer", "origin": "vocabulary" }
+            ],
+            "taxonomy_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "clips": [
+          {
+            "clip_id": "<uuid>",
+            "labels": [{ "name": "hook", "origin": "typed" }],
+            "taxonomy_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "clips": [{ "clip_id": "<uuid>", "labels": [], "taxonomy_version": 1 }] }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips/<uuid>/labels",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8", "www-authenticate": "Bearer" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Missing session token" }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips/not-a-uuid/labels",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 POST /api/clips/<uuid>/labels",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 POST /api/clips/<uuid>/labels",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips/<uuid>/labels",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "source_key must be 43-char base64url"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips/<uuid>/labels",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "labels[0].origin" },
+          "message": "labels[0].origin: must be one of typed, vocabulary, model"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips/<uuid>/labels",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "UNKNOWN_LABEL",
+          "details": { "field": "labels", "names": ["double backflip"] },
+          "message": "Not in the vocabulary: double backflip"
+        }
+      }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips/<uuid>/labels",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "labels" },
+          "message": "labels: origin \"model\" needs a proposal_model_version"
+        }
+      }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips/<uuid>/labels",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "clip_id": "<uuid>",
+        "labels": [{ "name": "cork", "origin": "model" }],
+        "taxonomy_version": 1
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips/<uuid>/labels",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "clip_id": "<uuid>", "labels": [], "taxonomy_version": 1 }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/clips/<uuid>/labels",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "clip_id": "<uuid>",
+        "labels": [{ "name": "cork", "origin": "typed" }],
+        "taxonomy_version": 1
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips/<uuid>/labels",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "clip_id": "<uuid>",
+        "labels": [{ "name": "cork", "origin": "typed" }],
+        "taxonomy_version": 1
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips/<uuid>/labels",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "clip_id": "<uuid>",
+        "labels": [{ "name": "cork", "origin": "typed" }],
+        "taxonomy_version": 1
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips/<uuid>/labels",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "clip_id": "<uuid>",
+        "labels": [{ "name": "cork", "origin": "typed" }],
+        "taxonomy_version": 1
+      }
+    },
+    {
+      "request": "server 0 POST /api/clips/<uuid>/labels",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "clip_id": "<uuid>",
+        "labels": [{ "name": "cork", "origin": "typed" }],
+        "taxonomy_version": 1
+      }
+    }
+  ],
+  "upstream": {
+    "server 0 → turnip-conformance.conformance-account.r2.cloudflarestorage.com": [
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      }
+    ]
+  }
+}

@@ -1,0 +1,677 @@
+{
+  "exchanges": [
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8", "www-authenticate": "Bearer" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Missing session token" }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_missing" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_missing" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_missing" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "REGION_UNAVAILABLE",
+          "details": { "reason": "storefront_blocked" },
+          "message": "Contribution is not available in this region"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "disclosure_version" },
+          "message": "disclosure_version must be a positive integer"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "disclosure_version" },
+          "message": "disclosure_version must be a positive integer"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "disclosure_version" },
+          "message": "disclosure_version must be a positive integer"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "disclosure_version" },
+          "message": "disclosure_version must be a positive integer"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "disclosure_version" },
+          "message": "disclosure_version must be a positive integer"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "disclosure_version" },
+          "message": "disclosure_version must be a positive integer"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "age_confirmed" },
+          "message": "age_confirmed must be true"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "age_confirmed" },
+          "message": "age_confirmed must be true"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "age_confirmed" },
+          "message": "age_confirmed must be true"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "age_confirmed" },
+          "message": "age_confirmed must be true"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "storefront_country" },
+          "message": "storefront_country must be an ISO 3166-1 alpha-3 code"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "storefront_country" },
+          "message": "storefront_country must be an ISO 3166-1 alpha-3 code"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "storefront_country" },
+          "message": "storefront_country must be an ISO 3166-1 alpha-3 code"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "storefront_country" },
+          "message": "storefront_country must be an ISO 3166-1 alpha-3 code"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "storefront_country" },
+          "message": "storefront_country must be an ISO 3166-1 alpha-3 code"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "disclosure_version" },
+          "message": "disclosure_version must be a positive integer"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/consent",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "age_confirmed" },
+          "message": "age_confirmed must be true"
+        }
+      }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/sources",
+      "status": 201,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "blob_present": false,
+        "r2_key": "poses/<token>.tkp1.gz",
+        "source_id": "<token>",
+        "upload_expires_at": "<timestamp>",
+        "upload_url": "https://turnip-conformance.conformance-account.r2.cloudflarestorage.com/staging/<token>.tkp1.gz?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>"
+      }
+    },
+    {
+      "request": "server 1 POST /api/sources",
+      "status": 403,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "CONSENT_REQUIRED",
+          "details": { "disclosure_version": 4 },
+          "message": "Agree to the current contribution disclosure first"
+        }
+      }
+    },
+    { "request": "server 1 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 1 POST /api/sources",
+      "status": 201,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "blob_present": false,
+        "r2_key": "poses/<token>.tkp1.gz",
+        "source_id": "<token>",
+        "upload_expires_at": "<timestamp>",
+        "upload_url": "https://turnip-conformance.conformance-account.r2.cloudflarestorage.com/staging/<token>.tkp1.gz?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>"
+      }
+    }
+  ],
+  "upstream": {}
+}

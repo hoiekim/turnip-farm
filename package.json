@@ -28,6 +28,7 @@
     "segments:purge-blobs": "bun scripts/purge-segment-blobs.ts",
     "sources:holdout": "bun scripts/source-holdout.ts",
     "test:conformance": "bun conformance/run.ts",
+    "test:conformance:update": "bun conformance/run.ts --update-fixtures",
     "typecheck:conformance": "tsc --noEmit -p conformance"
   },
   "devDependencies": {

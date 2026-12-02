@@ -1,0 +1,2151 @@
+{
+  "exchanges": [
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources?holdout=yes",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "holdout" },
+          "message": "holdout must be all, true or false"
+        }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources?cursor=garbage",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "cursor" },
+          "message": "cursor must be a next_cursor from a previous page"
+        }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources?holdout=all",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "next_cursor": null,
+        "sources": [
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": false,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": true,
+            "sample_rate": 10
+          },
+          {
+            "clips": [
+              { "end_frame": 10, "id": "<uuid>", "names": ["cork", "gainer"], "start_frame": 0 }
+            ],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": "<timestamp>",
+            "quarantined": false,
+            "sample_rate": 10
+          }
+        ]
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources?holdout=true",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "next_cursor": null,
+        "sources": [
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": true,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          }
+        ]
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources?holdout=false",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "next_cursor": null,
+        "sources": [
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": false,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": true,
+            "sample_rate": 10
+          },
+          {
+            "clips": [
+              { "end_frame": 10, "id": "<uuid>", "names": ["cork", "gainer"], "start_frame": 0 }
+            ],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": "<timestamp>",
+            "quarantined": false,
+            "sample_rate": 10
+          }
+        ]
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources?holdout=all",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "next_cursor": null,
+        "sources": [
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": false,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": true,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": true,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [
+              { "end_frame": 10, "id": "<uuid>", "names": ["cork", "gainer"], "start_frame": 0 }
+            ],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": "<timestamp>",
+            "quarantined": false,
+            "sample_rate": 10
+          }
+        ]
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "next_cursor": "<token>",
+        "sources": [
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          }
+        ]
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources?cursor=<token>",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "next_cursor": null,
+        "sources": [
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": false,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": true,
+            "sample_rate": 10
+          },
+          {
+            "clips": [],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": true,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": null,
+            "quarantined": false,
+            "sample_rate": 10
+          },
+          {
+            "clips": [
+              { "end_frame": 10, "id": "<uuid>", "names": ["cork", "gainer"], "start_frame": 0 }
+            ],
+            "created_at": "<timestamp>",
+            "frame_count": 100,
+            "holdout": false,
+            "id": "<token>",
+            "ingested": true,
+            "ingested_at": "<timestamp>",
+            "quarantined": false,
+            "sample_rate": 10
+          }
+        ]
+      }
+    },
+    {
+      "request": "server 0 PUT /api/admin/sources/not-an-id/holdout",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 PUT /api/admin/sources/<token>/holdout",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 DELETE /api/admin/sources/<token>/holdout",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 GET /api/labels/export",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "contributor_minimum": 5,
+        "next_cursor": "<token>",
+        "rows": [
+          {
+            "blob_sha256": "<token>",
+            "canonical": "cork",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "cork"
+          },
+          {
+            "blob_sha256": "<token>",
+            "canonical": "cork",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "cork"
+          },
+          {
+            "blob_sha256": "<token>",
+            "canonical": "gainer",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": false,
+            "origin": "vocabulary",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "gainer"
+          }
+        ],
+        "taxonomy": [
+          { "canonical": "cartfull", "raw": "cartfull", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "cork", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "corkscrew", "taxonomy_version": 1 },
+          { "canonical": "gainer", "raw": "gainer", "taxonomy_version": 1 },
+          { "canonical": "hook", "raw": "hook", "taxonomy_version": 1 },
+          { "canonical": "scoot", "raw": "scoot", "taxonomy_version": 1 }
+        ],
+        "trick_contributors": [
+          { "canonical": "cork", "contributors": 2 },
+          { "canonical": "gainer", "contributors": 1 }
+        ]
+      }
+    },
+    {
+      "request": "server 0 PUT /api/admin/sources/<token>/holdout",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": { "changed": true, "holdout": true, "source_id": "<token>" }
+    },
+    {
+      "request": "server 0 GET /api/labels/export?since=<token>",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "contributor_minimum": 5,
+        "next_cursor": "<token>",
+        "rows": [
+          {
+            "blob_sha256": "<token>",
+            "canonical": "cork",
+            "clip_id": "<uuid>",
+            "end_frame": 10,
+            "holdout": true,
+            "origin": "typed",
+            "proposal_model_version": null,
+            "r2_key": "poses/<token>.tkp1.gz",
+            "source_id": "<token>",
+            "start_frame": 0,
+            "suggested_names": [],
+            "suggestions_withheld": false,
+            "taxonomy_version": 1,
+            "trick_name": "cork"
+          }
+        ],
+        "taxonomy": [
+          { "canonical": "cartfull", "raw": "cartfull", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "cork", "taxonomy_version": 1 },
+          { "canonical": "cork", "raw": "corkscrew", "taxonomy_version": 1 },
+          { "canonical": "gainer", "raw": "gainer", "taxonomy_version": 1 },
+          { "canonical": "hook", "raw": "hook", "taxonomy_version": 1 },
+          { "canonical": "scoot", "raw": "scoot", "taxonomy_version": 1 }
+        ],
+        "trick_contributors": [
+          { "canonical": "cork", "contributors": 1 },
+          { "canonical": "gainer", "contributors": 1 }
+        ]
+      }
+    },
+    {
+      "request": "server 0 PUT /api/admin/sources/<token>/holdout",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": { "changed": false, "holdout": true, "source_id": "<token>" }
+    },
+    {
+      "request": "server 0 DELETE /api/admin/sources/<token>/holdout",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": { "changed": true, "holdout": false, "source_id": "<token>" }
+    },
+    {
+      "request": "server 0 DELETE /api/admin/sources/<token>/holdout",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": { "changed": false, "holdout": false, "source_id": "<token>" }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources/<token>/pose",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources/not-an-id/pose",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources/<token>/pose",
+      "status": 404,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "NOT_FOUND", "details": {}, "message": "Not found" } }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources/<token>/pose",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "BLOB_MISSING",
+          "details": {},
+          "message": "The pose blob is not ingested yet"
+        }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/sources/<token>/pose",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "BLOB_MISSING",
+          "details": {},
+          "message": "The pose blob is not in storage"
+        }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/synonyms",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/synonyms?min=0",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "min" },
+          "message": "min must be a whole number from 1"
+        }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/synonyms?min=-1",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "min" },
+          "message": "min must be a whole number from 1"
+        }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/synonyms?min=abc",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "min" },
+          "message": "min must be a whole number from 1"
+        }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/synonyms?min=1.5",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "min" },
+          "message": "min must be a whole number from 1"
+        }
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/synonyms",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "synonyms": [
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "raiz flip",
+            "name_canonical": null,
+            "same_as": "raiz",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 2,
+            "first_submitted_at": "<timestamp>",
+            "name": "cartwheel full twist",
+            "name_canonical": null,
+            "same_as": "cartfull",
+            "same_as_canonical": "cartfull"
+          },
+          {
+            "accounts": 3,
+            "first_submitted_at": "<timestamp>",
+            "name": "double backflip",
+            "name_canonical": null,
+            "same_as": "gainer",
+            "same_as_canonical": "gainer"
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/synonyms?min=2",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "synonyms": [
+          {
+            "accounts": 2,
+            "first_submitted_at": "<timestamp>",
+            "name": "cartwheel full twist",
+            "name_canonical": null,
+            "same_as": "cartfull",
+            "same_as_canonical": "cartfull"
+          },
+          {
+            "accounts": 3,
+            "first_submitted_at": "<timestamp>",
+            "name": "double backflip",
+            "name_canonical": null,
+            "same_as": "gainer",
+            "same_as_canonical": "gainer"
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "request": "server 0 GET /api/admin/synonyms?min=4",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": { "synonyms": [], "truncated": false }
+    },
+    {
+      "request": "server 0 GET /api/admin/synonyms",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "synonyms": [
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "raiz flip",
+            "name_canonical": null,
+            "same_as": "raiz",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-0",
+            "name_canonical": null,
+            "same_as": "canonical-0",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-1",
+            "name_canonical": null,
+            "same_as": "canonical-1",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-2",
+            "name_canonical": null,
+            "same_as": "canonical-2",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-3",
+            "name_canonical": null,
+            "same_as": "canonical-3",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-4",
+            "name_canonical": null,
+            "same_as": "canonical-4",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-5",
+            "name_canonical": null,
+            "same_as": "canonical-5",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-6",
+            "name_canonical": null,
+            "same_as": "canonical-6",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-7",
+            "name_canonical": null,
+            "same_as": "canonical-7",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-8",
+            "name_canonical": null,
+            "same_as": "canonical-8",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-9",
+            "name_canonical": null,
+            "same_as": "canonical-9",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-10",
+            "name_canonical": null,
+            "same_as": "canonical-10",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-11",
+            "name_canonical": null,
+            "same_as": "canonical-11",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-12",
+            "name_canonical": null,
+            "same_as": "canonical-12",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-13",
+            "name_canonical": null,
+            "same_as": "canonical-13",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-14",
+            "name_canonical": null,
+            "same_as": "canonical-14",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-15",
+            "name_canonical": null,
+            "same_as": "canonical-15",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-16",
+            "name_canonical": null,
+            "same_as": "canonical-16",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-17",
+            "name_canonical": null,
+            "same_as": "canonical-17",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-18",
+            "name_canonical": null,
+            "same_as": "canonical-18",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-19",
+            "name_canonical": null,
+            "same_as": "canonical-19",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-20",
+            "name_canonical": null,
+            "same_as": "canonical-20",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-21",
+            "name_canonical": null,
+            "same_as": "canonical-21",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-22",
+            "name_canonical": null,
+            "same_as": "canonical-22",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-23",
+            "name_canonical": null,
+            "same_as": "canonical-23",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-24",
+            "name_canonical": null,
+            "same_as": "canonical-24",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-25",
+            "name_canonical": null,
+            "same_as": "canonical-25",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-26",
+            "name_canonical": null,
+            "same_as": "canonical-26",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-27",
+            "name_canonical": null,
+            "same_as": "canonical-27",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-28",
+            "name_canonical": null,
+            "same_as": "canonical-28",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-29",
+            "name_canonical": null,
+            "same_as": "canonical-29",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-30",
+            "name_canonical": null,
+            "same_as": "canonical-30",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-31",
+            "name_canonical": null,
+            "same_as": "canonical-31",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-32",
+            "name_canonical": null,
+            "same_as": "canonical-32",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-33",
+            "name_canonical": null,
+            "same_as": "canonical-33",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-34",
+            "name_canonical": null,
+            "same_as": "canonical-34",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-35",
+            "name_canonical": null,
+            "same_as": "canonical-35",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-36",
+            "name_canonical": null,
+            "same_as": "canonical-36",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-37",
+            "name_canonical": null,
+            "same_as": "canonical-37",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-38",
+            "name_canonical": null,
+            "same_as": "canonical-38",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-39",
+            "name_canonical": null,
+            "same_as": "canonical-39",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-40",
+            "name_canonical": null,
+            "same_as": "canonical-40",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-41",
+            "name_canonical": null,
+            "same_as": "canonical-41",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-42",
+            "name_canonical": null,
+            "same_as": "canonical-42",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-43",
+            "name_canonical": null,
+            "same_as": "canonical-43",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-44",
+            "name_canonical": null,
+            "same_as": "canonical-44",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-45",
+            "name_canonical": null,
+            "same_as": "canonical-45",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-46",
+            "name_canonical": null,
+            "same_as": "canonical-46",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-47",
+            "name_canonical": null,
+            "same_as": "canonical-47",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-48",
+            "name_canonical": null,
+            "same_as": "canonical-48",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-49",
+            "name_canonical": null,
+            "same_as": "canonical-49",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-50",
+            "name_canonical": null,
+            "same_as": "canonical-50",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-51",
+            "name_canonical": null,
+            "same_as": "canonical-51",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-52",
+            "name_canonical": null,
+            "same_as": "canonical-52",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-53",
+            "name_canonical": null,
+            "same_as": "canonical-53",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-54",
+            "name_canonical": null,
+            "same_as": "canonical-54",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-55",
+            "name_canonical": null,
+            "same_as": "canonical-55",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-56",
+            "name_canonical": null,
+            "same_as": "canonical-56",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-57",
+            "name_canonical": null,
+            "same_as": "canonical-57",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-58",
+            "name_canonical": null,
+            "same_as": "canonical-58",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-59",
+            "name_canonical": null,
+            "same_as": "canonical-59",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-60",
+            "name_canonical": null,
+            "same_as": "canonical-60",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-61",
+            "name_canonical": null,
+            "same_as": "canonical-61",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-62",
+            "name_canonical": null,
+            "same_as": "canonical-62",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-63",
+            "name_canonical": null,
+            "same_as": "canonical-63",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-64",
+            "name_canonical": null,
+            "same_as": "canonical-64",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-65",
+            "name_canonical": null,
+            "same_as": "canonical-65",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-66",
+            "name_canonical": null,
+            "same_as": "canonical-66",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-67",
+            "name_canonical": null,
+            "same_as": "canonical-67",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-68",
+            "name_canonical": null,
+            "same_as": "canonical-68",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-69",
+            "name_canonical": null,
+            "same_as": "canonical-69",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-70",
+            "name_canonical": null,
+            "same_as": "canonical-70",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-71",
+            "name_canonical": null,
+            "same_as": "canonical-71",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-72",
+            "name_canonical": null,
+            "same_as": "canonical-72",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-73",
+            "name_canonical": null,
+            "same_as": "canonical-73",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-74",
+            "name_canonical": null,
+            "same_as": "canonical-74",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-75",
+            "name_canonical": null,
+            "same_as": "canonical-75",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-76",
+            "name_canonical": null,
+            "same_as": "canonical-76",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-77",
+            "name_canonical": null,
+            "same_as": "canonical-77",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-78",
+            "name_canonical": null,
+            "same_as": "canonical-78",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-79",
+            "name_canonical": null,
+            "same_as": "canonical-79",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-80",
+            "name_canonical": null,
+            "same_as": "canonical-80",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-81",
+            "name_canonical": null,
+            "same_as": "canonical-81",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-82",
+            "name_canonical": null,
+            "same_as": "canonical-82",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-83",
+            "name_canonical": null,
+            "same_as": "canonical-83",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-84",
+            "name_canonical": null,
+            "same_as": "canonical-84",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-85",
+            "name_canonical": null,
+            "same_as": "canonical-85",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-86",
+            "name_canonical": null,
+            "same_as": "canonical-86",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-87",
+            "name_canonical": null,
+            "same_as": "canonical-87",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-88",
+            "name_canonical": null,
+            "same_as": "canonical-88",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-89",
+            "name_canonical": null,
+            "same_as": "canonical-89",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-90",
+            "name_canonical": null,
+            "same_as": "canonical-90",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-91",
+            "name_canonical": null,
+            "same_as": "canonical-91",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-92",
+            "name_canonical": null,
+            "same_as": "canonical-92",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-93",
+            "name_canonical": null,
+            "same_as": "canonical-93",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-94",
+            "name_canonical": null,
+            "same_as": "canonical-94",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-95",
+            "name_canonical": null,
+            "same_as": "canonical-95",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 1,
+            "first_submitted_at": "<timestamp>",
+            "name": "trick-100",
+            "name_canonical": null,
+            "same_as": "canonical-100",
+            "same_as_canonical": null
+          },
+          {
+            "accounts": 2,
+            "first_submitted_at": "<timestamp>",
+            "name": "cartwheel full twist",
+            "name_canonical": null,
+            "same_as": "cartfull",
+            "same_as_canonical": "cartfull"
+          },
+          {
+            "accounts": 3,
+            "first_submitted_at": "<timestamp>",
+            "name": "double backflip",
+            "name_canonical": null,
+            "same_as": "gainer",
+            "same_as_canonical": "gainer"
+          }
+        ],
+        "truncated": true
+      }
+    },
+    {
+      "request": "server 0 POST /api/admin/merges",
+      "status": 401,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": { "code": "UNAUTHENTICATED", "details": {}, "message": "Sign in at /auth/login" }
+      }
+    },
+    {
+      "request": "server 0 POST /api/admin/merges",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "name" },
+          "message": "name and same_as must be two different names of 1 to 64 characters"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/admin/merges",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "name" },
+          "message": "name and same_as must be two different names of 1 to 64 characters"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/admin/merges",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "name" },
+          "message": "name and same_as must be two different names of 1 to 64 characters"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/admin/merges",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "same_as" },
+          "message": "name and same_as must be two different names of 1 to 64 characters"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/admin/merges",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "same_as" },
+          "message": "name and same_as must be two different names of 1 to 64 characters"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/admin/merges",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "same_as" },
+          "message": "name and same_as must be two different names of 1 to 64 characters"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/admin/merges",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "same_as" },
+          "message": "name and same_as must be two different names of 1 to 64 characters"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/admin/merges",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": { "field": "same_as" },
+          "message": "name and same_as must be two different names of 1 to 64 characters"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/admin/merges",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": { "canonical": "cork", "merged": false, "name": "cork" }
+    },
+    {
+      "request": "server 0 POST /api/admin/merges",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "candidates_dropped": 1,
+        "canonical": "side flip",
+        "merged": true,
+        "name": "sideflip",
+        "remapped": 1,
+        "synonyms_dropped": 2,
+        "taxonomy_version": 2
+      }
+    },
+    {
+      "request": "server 0 POST /api/admin/merges",
+      "status": 200,
+      "headers": { "cache-control": "no-store", "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "candidates_dropped": 0,
+        "canonical": "gainer",
+        "merged": true,
+        "name": "cork",
+        "remapped": 2,
+        "synonyms_dropped": 0,
+        "taxonomy_version": 3
+      }
+    }
+  ],
+  "upstream": {
+    "server 0 → turnip-conformance.conformance-account.r2.cloudflarestorage.com": [
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "GET /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      }
+    ]
+  }
+}

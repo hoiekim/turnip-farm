@@ -1,0 +1,411 @@
+{
+  "exchanges": [
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "payload must be a non-empty string"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "payload must be a non-empty string"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "payload must be a non-empty string"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 422,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "details": {},
+          "message": "payload must be a non-empty string"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "UNAUTHENTICATED",
+          "details": {},
+          "message": "Invalid notification signature"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "UNAUTHENTICATED",
+          "details": {},
+          "message": "Invalid notification signature"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "UNAUTHENTICATED",
+          "details": {},
+          "message": "Invalid notification signature"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "UNAUTHENTICATED",
+          "details": {},
+          "message": "Invalid notification signature"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 200,
+      "headers": {},
+      "body": ""
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 200,
+      "headers": {},
+      "body": ""
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 200,
+      "headers": {},
+      "body": ""
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 200,
+      "headers": {},
+      "body": ""
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 200,
+      "headers": {},
+      "body": ""
+    },
+    {
+      "request": "server 0 POST /api/auth/apple",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "expires_at": "<timestamp>", "session_token": "<token>" }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 200,
+      "headers": {},
+      "body": ""
+    },
+    {
+      "request": "server 0 POST /api/auth/apple",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "expires_at": "<timestamp>", "session_token": "<token>" }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 200,
+      "headers": {},
+      "body": ""
+    },
+    {
+      "request": "server 0 POST /api/auth/apple",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "expires_at": "<timestamp>", "session_token": "<token>" }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 200,
+      "headers": {},
+      "body": ""
+    },
+    {
+      "request": "server 0 POST /api/auth/apple",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "expires_at": "<timestamp>", "session_token": "<token>" }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 200,
+      "headers": {},
+      "body": ""
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 200,
+      "headers": {},
+      "body": ""
+    },
+    {
+      "request": "server 0 POST /api/auth/apple",
+      "status": 200,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "expires_at": "<timestamp>", "session_token": "<token>" }
+    },
+    { "request": "server 0 POST /api/consent", "status": 204, "headers": {}, "body": "" },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 500,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "INTERNAL",
+          "details": {},
+          "message": "Could not delete the account data; retry later"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 200,
+      "headers": {},
+      "body": ""
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "UNAUTHENTICATED",
+          "details": {},
+          "message": "Invalid notification signature"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "UNAUTHENTICATED",
+          "details": {},
+          "message": "Invalid notification signature"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "UNAUTHENTICATED",
+          "details": {},
+          "message": "Invalid notification signature"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "UNAUTHENTICATED",
+          "details": {},
+          "message": "Invalid notification signature"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "UNAUTHENTICATED",
+          "details": {},
+          "message": "Invalid notification signature"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "UNAUTHENTICATED",
+          "details": {},
+          "message": "Invalid notification signature"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "UNAUTHENTICATED",
+          "details": {},
+          "message": "Invalid notification signature"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "UNAUTHENTICATED",
+          "details": {},
+          "message": "Invalid notification signature"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "UNAUTHENTICATED",
+          "details": {},
+          "message": "Invalid notification signature"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 401,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": {
+        "error": {
+          "code": "UNAUTHENTICATED",
+          "details": {},
+          "message": "Invalid notification signature"
+        }
+      }
+    },
+    {
+      "request": "server 0 POST /api/auth/apple/notifications",
+      "status": 429,
+      "headers": { "content-type": "application/json;charset=utf-8", "retry-after": "6" },
+      "body": { "error": { "code": "RATE_LIMITED", "details": {}, "message": "Too many requests" } }
+    },
+    {
+      "request": "server 1 POST /api/auth/apple/notifications",
+      "status": 500,
+      "headers": { "content-type": "application/json;charset=utf-8" },
+      "body": { "error": { "code": "INTERNAL", "details": {}, "message": "Internal server error" } }
+    }
+  ],
+  "upstream": {
+    "server 0 → appleid.apple.com": [
+      { "call": "GET /auth/keys", "search": "", "headers": {}, "body": "" },
+      { "call": "GET /auth/keys", "search": "", "headers": {}, "body": "" },
+      {
+        "call": "POST /auth/token",
+        "search": "",
+        "headers": { "content-type": "application/x-www-form-urlencoded;charset=UTF-8" },
+        "body": "client_id=kim.hoie.turnip.conformance&client_secret=<jwt>&code=code-8-<code-hex>&grant_type=authorization_code"
+      },
+      {
+        "call": "POST /auth/token",
+        "search": "",
+        "headers": { "content-type": "application/x-www-form-urlencoded;charset=UTF-8" },
+        "body": "client_id=kim.hoie.turnip.conformance&client_secret=<jwt>&code=code-11-<code-hex>&grant_type=authorization_code"
+      },
+      {
+        "call": "POST /auth/token",
+        "search": "",
+        "headers": { "content-type": "application/x-www-form-urlencoded;charset=UTF-8" },
+        "body": "client_id=kim.hoie.turnip.conformance&client_secret=<jwt>&code=code-14-<code-hex>&grant_type=authorization_code"
+      },
+      {
+        "call": "POST /auth/token",
+        "search": "",
+        "headers": { "content-type": "application/x-www-form-urlencoded;charset=UTF-8" },
+        "body": "client_id=kim.hoie.turnip.conformance&client_secret=<jwt>&code=code-17-<code-hex>&grant_type=authorization_code"
+      },
+      {
+        "call": "POST /auth/token",
+        "search": "",
+        "headers": { "content-type": "application/x-www-form-urlencoded;charset=UTF-8" },
+        "body": "client_id=kim.hoie.turnip.conformance&client_secret=<jwt>&code=code-21-<code-hex>&grant_type=authorization_code"
+      }
+    ],
+    "server 0 → turnip-conformance.conformance-account.r2.cloudflarestorage.com": [
+      {
+        "call": "DELETE /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "DELETE /staging/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "DELETE /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "DELETE /poses/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      },
+      {
+        "call": "DELETE /staging/<token>.tkp1.gz",
+        "search": "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=conformance-access%2F<amz-date>%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=<amz-date>&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=<token>",
+        "headers": {},
+        "body": ""
+      }
+    ]
+  }
+}

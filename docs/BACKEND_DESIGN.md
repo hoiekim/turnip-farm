@@ -397,7 +397,9 @@ Two departures from the master plan's label draft follow from this:
     The server was ported from Bun + TypeScript to Rust (`src/server`),
     serving the same HTTP API against the same schema, and replaced the
     Bun server. The conformance suite (`conformance/`) proved the port
-    against the Bun server and now pins the HTTP behaviour on its own.
+    against the Bun server and now pins the HTTP behaviour on its own:
+    every exchange it makes is compared with committed fixtures that
+    hold the Bun server's answers (`conformance/README.md`, "Fixtures").
     The server's memory budget
     is 64 MiB for realistic workloads: the machine-driven jobs that
     each hold tens of MiB at their caps — an export page and one
