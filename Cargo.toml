@@ -3,21 +3,21 @@ name = "turnip-farm-server"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
-description = "The turnip farm's backend, in Rust. Serves the same API as src/."
+description = "The turnip farm's backend: the HTTP API, ingest and retention jobs, and the web client's server."
 publish = false
 
 [[bin]]
 name = "turnip-farm-server"
-path = "src/server-rust/src/main.rs"
+path = "src/server/src/main.rs"
 
 # The Docker image's health check (Dockerfile).
 [[bin]]
 name = "turnip-farm-healthcheck"
-path = "src/server-rust/src/bin/healthcheck.rs"
+path = "src/server/src/bin/healthcheck.rs"
 
 [lib]
 name = "turnip_farm_server"
-path = "src/server-rust/src/lib.rs"
+path = "src/server/src/lib.rs"
 
 [dependencies]
 aes-gcm = "0.10.3"

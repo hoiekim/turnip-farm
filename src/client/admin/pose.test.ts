@@ -1,9 +1,34 @@
 // The admin player's decoding and playback math (pose.ts), against blobs
-// built with the farm's own encoder.
+// built with the TKP1 encoder below (POSE_FORMAT.md).
 
 import { describe, expect, test } from "bun:test";
-import { TKP1_FRAME_BYTES, Tkp1Error, encodeTkp1 } from "../../ingest/tkp1";
 import { CONFIDENCE_FLOOR, PoseError, advance, decodePose, formatSeconds, gapRuns, gunzipCapped, skeletonAt } from "./pose";
+import {
+  CANONICAL_HZ,
+  type DecodedTkp1,
+  TKP1_FRAME_BYTES,
+  TKP1_HEADER_BYTES,
+  TKP1_KEYPOINT_COUNT,
+  TKP1_VERSION,
+  Tkp1Error,
+} from "./tkp1-codec";
+
+// The 24-byte header and the frames, as the farm writes a canonical blob.
+function encodeTkp1(decoded: DecodedTkp1): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(TKP1_HEADER_BYTES + TKP1_FRAME_BYTES * decoded.frameCount);
+  const view = new DataView(out.buffer);
+  out[0] = 0x54; out[1] = 0x4b; out[2] = 0x50; out[3] = 0x31; // "TKP1"
+  view.setUint16(4, TKP1_VERSION, true);
+  view.setUint16(6, TKP1_KEYPOINT_COUNT, true);
+  view.setUint32(8, decoded.frameCount, true);
+  view.setFloat32(12, CANONICAL_HZ, true);
+  view.setFloat32(16, decoded.sourceSampleRateHz, true);
+  view.setUint32(20, 0, true);
+  for (let i = 0; i < decoded.frameCount; i++) {
+    out.set(decoded.frames[i]!, TKP1_HEADER_BYTES + i * TKP1_FRAME_BYTES);
+  }
+  return out;
+}
 
 // One frame with the given keypoints set to (x, y, confidence).
 function frame(points: Record<number, [number, number, number]>): Uint8Array<ArrayBuffer> {

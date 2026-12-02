@@ -1,8 +1,8 @@
 // Pose decoding and playback math for the admin player. The blob is the
-// canonical .tkp1.gz the farm stores (POSE_FORMAT.md), decoded with the
-// farm's own TKP1 codec. No DOM here, so the tests run under bun test.
+// canonical .tkp1.gz the farm stores (POSE_FORMAT.md), decoded with
+// tkp1-codec.ts. No DOM here, so the tests run under bun test.
 
-import { CANONICAL_HZ, TKP1_KEYPOINT_COUNT, decodeTkp1, isGapFrame } from "../../ingest/tkp1-codec";
+import { CANONICAL_HZ, TKP1_KEYPOINT_COUNT, decodeTkp1, isGapFrame } from "./tkp1-codec";
 
 export { CANONICAL_HZ };
 

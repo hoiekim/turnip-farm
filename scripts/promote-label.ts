@@ -5,7 +5,7 @@
 //
 //   bun run labels:promote <name> [<canonical>]
 
-import { promoteLabelCli } from "../src/labels";
+import { promoteLabelCli } from "./lib/labels";
 import { runCli } from "./run";
 
 await runCli(promoteLabelCli);

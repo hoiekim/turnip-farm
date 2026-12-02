@@ -4,15 +4,13 @@
   "workspaces": {
     "": {
       "name": "turnip-farm",
-      "dependencies": {
-        "jose": "^6.2.12",
-      },
       "devDependencies": {
         "@types/bun": "^1.4.2",
         "@types/react": "^18.0.9",
         "@types/react-dom": "^18.0.4",
         "@vitejs/plugin-react": "^4.2.0",
         "dbmate": "2.36.0",
+        "jose": "^6.2.12",
         "react": "^18.1.0",
         "react-dom": "^18.1.0",
         "typescript": "^7.0.2",

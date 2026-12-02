@@ -65,20 +65,18 @@ jobs:
       - name: Test
         run: bun run test
 
-      - name: Build
-        run: bun run build
+      # The server is built in the `conformance` job (debug) and the
+      # `image` job (release).
+      - name: Build the client
+        run: bun run build-client
 
-  # The HTTP conformance suite (conformance/README.md): the same tests
-  # against the Bun backend and the Rust backend.
-  # The Rust leg is gated on the Rust server being present (see run.ts):
-  # with no Cargo.toml the suite runs Bun-only, and the cargo steps below
-  # are skipped, so this job stays green on a branch without the Rust
-  # server.
+  # The HTTP conformance suite against the server (conformance/README.md),
+  # plus the server's Clippy and unit tests.
   conformance:
     runs-on: ubuntu-latest
     # Dates are read and written in the server's local time: run in a zone
     # with daylight saving as well as in UTC. (The farm buckets stats in
-    # UTC explicitly, but the Rust port must prove it everywhere else.)
+    # UTC explicitly; the second zone proves nothing else depends on it.)
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -112,8 +110,7 @@ jobs:
       - name: Install
         run: bun install --frozen-lockfile
 
-      # Every started server keeps a pool, and the two backends are tested
-      # at the same time.
+      # Every started server keeps a pool.
       - name: Raise the Postgres connection limit
         run: |
           docker exec ${{ job.services.postgres.id }} psql -U postgres -c "ALTER SYSTEM SET max_connections = 400"
@@ -126,18 +123,14 @@ jobs:
         if: matrix.tz == 'UTC'
         run: bun run typecheck:conformance
 
-      # Gated on the Rust server being present: without Cargo.toml there
-      # is nothing to lint or test, and the job must stay green.
       - name: Setup Rust
-        if: hashFiles('Cargo.toml') != ''
         run: rustup toolchain install
 
       - name: Clippy
-        if: matrix.tz == 'UTC' && hashFiles('Cargo.toml') != ''
+        if: matrix.tz == 'UTC'
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Rust unit tests
-        if: hashFiles('Cargo.toml') != ''
         run: |
           # The database-backed tests (db.rs pool checkout, clips.rs
           # lock test, worker.rs ingest test) run against the Postgres
@@ -150,8 +143,8 @@ jobs:
             exit 1
           fi
 
-      # run.ts builds the Bun bundle + client itself, so no separate build
-      # step is needed. `bun install --frozen-lockfile` provides the
+      # run.ts builds the server and the client itself, so no separate
+      # build step is needed. `bun install --frozen-lockfile` provides the
       # `dbmate` binary the harness invokes.
       - name: Conformance suite
         run: bun conformance/run.ts --tz "$TZ"

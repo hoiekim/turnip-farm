@@ -8,9 +8,9 @@ semantics, the training-data export pattern, and the full REST API, at a
 level of detail intended to be implementable without guessing. Companion
 documents: the pose wire-format specification (`POSE_FORMAT.md`); the iOS
 contribution design and the ML training design are specified separately.
-Stack: Bun + TypeScript + Postgres + R2, per the master plan — with the
-server ported to Rust (`src/server-rust`), proven against the Bun
-server by the conformance suite (`conformance/README.md`).
+Stack: a Rust server (`src/server`) + Postgres + R2, with the web client
+and the maintainer scripts in TypeScript on Bun; the conformance suite
+(`conformance/README.md`) pins the server's HTTP behaviour.
 
 ## 1. Design decisions
 
@@ -272,7 +272,7 @@ Two departures from the master plan's label draft follow from this:
     `422 UNKNOWN_LABEL` with the unknown names otherwise. The rule is
     shared with the app (turnip-ios #314): a name is known when its
     normalized form (trimmed, runs of whitespace collapsed to one space,
-    lowercased; `normalizeName` in `src/labels.ts`) equals the
+    lowercased; `normalize_name` in `src/server/src/contrib/validate.rs`) equals the
     normalized form of any `label_taxonomy` **raw or canonical**, at any
     taxonomy version (versions are append-only). A canonical counts even
     with no raw row of its own, as `labels:promote raiz "raiz flip"`
@@ -301,14 +301,14 @@ Two departures from the master plan's label draft follow from this:
       which adds the name to `label_taxonomy` at a new version and drops
       its candidates. There is no HTTP admin route.
     The 30-day expiry is a judgment call (`LABEL_CANDIDATE_TTL_DAYS` in
-    `src/labels.ts`). Labels already stored keep their names.
+    `src/server/src/contrib/labels.rs`). Labels already stored keep their names.
 26. **Public counts are coarse.** *Added 2026-11 by the privacy plan*
     (§8.1). `GET /api/stats` is public and refreshed every minute, so an
     exact count lets anyone who knows a person just joined or labeled
     confirm it, from a day with one signup or from the totals ticking
     up by one. Every published count, the daily series and the totals
     alike, is rounded down to a multiple of 5 (`STATS_COUNT_STEP` in
-    `src/stats.ts`, a judgment call): a day with 1–4 reads 0, and the
+    `src/server/src/pipeline/stats.rs`, a judgment call): a day with 1–4 reads 0, and the
     totals move in steps of 5.
 27. **The export counts contributors per trick, for the hold-back.**
     *Added 2026-11 by the privacy plan* (§8.1, §9 Q8). A model can
@@ -326,7 +326,7 @@ Two departures from the master plan's label draft follow from this:
     match (only labels from before §1.2.25) counts as its normalized
     self. A trick absent from the list has no known contributor.
     The export also carries `contributor_minimum`, the hold-back
-    threshold (`HOLD_BACK_MIN_CONTRIBUTORS` in `src/export.ts`, 5, a
+    threshold (`HOLD_BACK_MIN_CONTRIBUTORS` in `src/server/src/contrib/labels.rs`, 5, a
     judgment call), so the pipeline and the farm read one value. Counts
     only: no account id leaves the farm. Holdout sources (§1.2.28) are
     not counted: they are never trained on.
@@ -341,7 +341,8 @@ Two departures from the master plan's label draft follow from this:
     `bun run sources:holdout <video_id> [--clear]` or from the web
     client's `/admin` page, whose admin endpoints (§7.3,
     `PUT`/`DELETE /api/admin/sources/:id/holdout`) run the same write
-    (`setHoldout` in `src/holdout.ts`). A contributor can't set it: the
+    (`set_holdout` in `src/server/src/pipeline/holdout.rs`; `setHoldout`
+    in `scripts/lib/holdout.ts` for the script). A contributor can't set it: the
     endpoints take an admin session from a sign-in through the auth
     service (§7.1 "Admin"), never an app session or a source key. The page also lists sources and plays their pose blobs, so
     the maintainer can check the footage before flagging it. Changing it moves the
@@ -393,11 +394,11 @@ Two departures from the master plan's label draft follow from this:
     pose. *(Judgment calls: maintainer-applied rather than automatic at
     a threshold of accounts, and the candidates' 30 days.)*
 30. **Rust backend, conformance-first, with a 64 MiB memory budget.**
-    The server is ported to Rust (`src/server-rust`), serving the same
-    HTTP API against the same schema as the Bun server. The port is
-    proven by the conformance suite (`conformance/`), which runs the
-    same tests against both backends and compares the transcripts; the
-    Bun server stays as the reference. The Rust server's memory budget
+    The server was ported from Bun + TypeScript to Rust (`src/server`),
+    serving the same HTTP API against the same schema, and replaced the
+    Bun server. The conformance suite (`conformance/`) proved the port
+    against the Bun server and now pins the HTTP behaviour on its own.
+    The server's memory budget
     is 64 MiB for realistic workloads: the machine-driven jobs that
     each hold tens of MiB at their caps — an export page and one
     source's ingest — take turns through a single slot so their peaks
@@ -405,7 +406,7 @@ Two departures from the master plan's label draft follow from this:
     allocates with mimalloc, which hands freed memory back to the
     system. Known exception: a 200,000-frame ingest still exceeds the
     budget (about 90–105 MiB measured, against about 350 MiB before the
-    streaming rewrite; Bun measures about 125–170 MiB there) because
+    streaming rewrite) because
     the staged bytes (27 MB) and the canonical gzip (27 MB) are both
     held whole. `canonicalize_staged` streams the transform itself —
     gunzipping one frame at a time and emitting canonical plain bytes
@@ -853,8 +854,8 @@ ON CONFLICT (source_id) DO UPDATE SET
 ```
 
 The row lasts until the account is deleted (§1.2.17). The farm process
-runs its retention jobs at startup and every `RETENTION_INTERVAL_MS` (default hourly) (`src/contrib/purge.ts`,
-`src/auth/account.ts`). Reports are deleted 30 days after they are
+runs its retention jobs at startup and every `RETENTION_INTERVAL_MS` (default hourly)
+(`src/server/src/pipeline/retention.rs`). Reports are deleted 30 days after they are
 filed, and so is the attribution of accounts that only ever agreed to
 the 30-day disclosure (versions before 3):
 
@@ -1155,8 +1156,8 @@ service key, `Authorization: Bearer <TURNIP_PIPELINE_KEY>`.
 in to the `/admin` page through the auth service (`hoiekim/auth`), as a
 web app of that service's: a confidential OpenID Connect client, by the
 contract in auth's `docs/DESIGN.md` §7.1, §7.6 and §12.1. auth's client
-library does the protocol; the farm vendors it unmodified at a pinned
-commit (`src/auth/auth-client.ts`). Neither the pipeline key nor an app
+library does the protocol; the farm ports it at a pinned commit
+(`src/server/src/auth/auth_client.rs`). Neither the pipeline key nor an app
 session opens an admin route, and an admin session opens nothing else.
 - **Off unless configured:** with the `AUTH_*` variables unset, every
   admin route answers `404 NOT_FOUND`, as an unknown path does. Set,
@@ -1339,7 +1340,7 @@ for `users.apple_refresh_token`).
   `403 REGION_UNAVAILABLE` and `details.reason = "storefront_blocked"`
   when it is one of `AUT BEL BGR HRV CYP CZE DNK EST FIN FRA DEU GRC HUN
   IRL ITA LVA LTU LUX MLT NLD POL PRT ROU SVK SVN ESP SWE`, `ISL LIE
-  NOR` or `GBR` (`src/region.ts`; the same list as the app's). The
+  NOR` or `GBR` (`src/server/src/contrib/region.rs`; the same list as the app's). The
   storefront, not the connection's country, decides, so a user
   traveling abroad with the same phone can still contribute.
   - **Order:** the refusal runs before authentication (which can

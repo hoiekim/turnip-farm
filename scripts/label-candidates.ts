@@ -4,7 +4,7 @@
 //
 //   bun run labels:candidates [--min N]
 
-import { labelCandidatesCli } from "../src/labels";
+import { labelCandidatesCli } from "./lib/labels";
 import { runCli } from "./run";
 
 await runCli(labelCandidatesCli);

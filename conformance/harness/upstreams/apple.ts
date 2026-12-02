@@ -3,9 +3,9 @@
  * farm's Apple hosts are hardcoded, so interception is the only way to
  * fake them without touching production code.
  *
- * Modelled on the farm's own unit mock (src/auth/testing.ts) but over the
- * hub instead of a local server: an RS256 JWKS, a code exchange, and a
- * revocation endpoint, with the client secret verified on every call.
+ * Served over the hub instead of a local server: an RS256 JWKS, a code
+ * exchange, and a revocation endpoint, with the client secret verified on
+ * every call.
  */
 import { createHash } from "node:crypto";
 import { exportJWK, generateKeyPair, jwtVerify, SignJWT } from "jose";
@@ -102,7 +102,7 @@ export class FakeApple {
       if (protectedHeader.kid !== APPLE_KEY_ID) return false;
       if (payload.sub !== APP_BUNDLE_ID) return false;
       if (typeof payload.iat !== "number" || typeof payload.exp !== "number") return false;
-      // The farm mints a 5-minute secret (src/auth/apple.ts).
+      // The farm mints a 5-minute secret (src/server/src/auth/apple.rs).
       if (payload.exp - payload.iat > 301) return false;
       return true;
     } catch {

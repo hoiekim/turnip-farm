@@ -11,7 +11,7 @@ import type { Stack } from "../stack";
 import { sha256Hex } from "../tkp1";
 import { sourceKey as newSourceKey } from "../apple";
 
-/** The HMAC-SHA-256 account hash for label/synonym candidates, recomputed from the harness refresh-token key (src/labels.ts). */
+/** The HMAC-SHA-256 account hash for label/synonym candidates, recomputed from the harness refresh-token key (BACKEND_DESIGN.md §1.2.25). */
 let candidateKeyPromise: Promise<CryptoKey> | undefined;
 export const candidateHash = async (userId: string): Promise<string> => {
   candidateKeyPromise ??= (async () => {

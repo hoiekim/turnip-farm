@@ -51,9 +51,9 @@ describe("static", () => {
   };
 
   test("dot-segment escapes are normalized by the HTTP layer and fall through to the SPA shell", async () => {
-    // Bun normalizes `..` (and `%2e%2e`) in the request target before the
-    // handler sees it, so these answer exactly like /package.json: the SPA
-    // shell, never the file. The Rust target must reproduce this.
+    // The server normalizes `..` (and `%2e%2e`) in the request target before
+    // the handler sees it, so these answer exactly like /package.json: the
+    // SPA shell, never the file.
     const shell = await rawGet("/package.json");
     expect(shell.status).toBe(200);
     for (const path of ["/../package.json", "/%2e%2e/package.json"]) {

@@ -5,7 +5,7 @@
 //
 //   bun run labels:merge <name> <same_as>
 
-import { mergeLabelsCli } from "../src/labels";
+import { mergeLabelsCli } from "./lib/labels";
 import { runCli } from "./run";
 
 await runCli(mergeLabelsCli);

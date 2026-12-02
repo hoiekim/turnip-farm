@@ -5,7 +5,7 @@
 //   bun run sources:holdout <video_id>
 //   bun run sources:holdout <video_id> --clear
 
-import { sourceHoldoutCli } from "../src/holdout";
+import { sourceHoldoutCli } from "./lib/holdout";
 import { runCli } from "./run";
 
 await runCli(sourceHoldoutCli);

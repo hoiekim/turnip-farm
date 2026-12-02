@@ -1,10 +1,10 @@
 /**
- * The servers' view of the internet during a conformance run.
+ * The server's view of the internet during a conformance run.
  *
- * Both servers reach their upstreams (Apple, R2, the auth service) over
- * HTTPS at fixed host names. Rather than teach either server a test-only
- * base URL, each is started with `HTTPS_PROXY` pointing at the proxy below
- * and with the test certificate authority trusted. The proxy accepts
+ * The server reaches its upstreams (Apple, R2, the auth service) over
+ * HTTPS at fixed host names. Rather than teach it a test-only base URL,
+ * each started server gets `HTTPS_PROXY` pointing at the proxy below and
+ * trusts the test certificate authority. The proxy accepts
  * `CONNECT host:443` for any host and hands the connection to one local TLS
  * server, which answers from the handlers registered per host.
  *
@@ -31,8 +31,6 @@ export interface UpstreamRequest {
   form: URLSearchParams;
   /** Milliseconds since the epoch when it arrived. */
   at: number;
-  /** The `unordered` window it arrived in, if any. */
-  unordered?: number;
 }
 
 export type UpstreamHandler = (
@@ -60,8 +58,6 @@ export class UpstreamHub {
   readonly unhandled: UpstreamRequest[] = [];
   private readonly handlers = new Map<string, UpstreamHandler[]>();
   private readonly down = new Set<string>();
-  private windows = 0;
-  private openWindow: number | undefined;
   private readonly sockets = new Set<net.Socket>();
   private readonly tls: ReturnType<typeof Bun.serve>;
   private readonly proxy: net.Server;
@@ -128,8 +124,8 @@ export class UpstreamHub {
   async answer(request: Request, host: string): Promise<Response> {
     const url = new URL(request.url);
     // Read bytes, not text: R2 PUTs carry gzip blobs, and decoding them as
-    // UTF-8 would corrupt them. The recorded body is capped (below) so a
-    // blob does not flood the transcript; the bytes live on for the fake.
+    // UTF-8 would corrupt them. The logged body is capped (below); the
+    // bytes live on for the fake.
     const bytes =
       request.method === "GET" || request.method === "HEAD"
         ? new Uint8Array(0)
@@ -146,15 +142,13 @@ export class UpstreamHub {
       search: url.search.replace(/^\?/, ""),
       query: Object.fromEntries(url.searchParams),
       headers,
-      // Cap the recorded body: an ingest PUT carries a gzip blob, and the
-      // transcript must stay readable. Blob bytes are asserted through the
-      // fake R2's store instead.
+      // Cap the logged body: an ingest PUT carries a gzip blob. Blob bytes
+      // are asserted through the fake R2's store instead.
       body: body.slice(0, 20_000),
       bytes,
       json: parseJson(body),
       form: new URLSearchParams(body),
       at: Date.now(),
-      unordered: this.openWindow,
     };
     this.requests.push(seen);
     if (this.down.has(host)) return new Response(null, { status: 503 });
@@ -180,23 +174,6 @@ export class UpstreamHub {
       const at = list.indexOf(handler);
       if (at !== -1) list.splice(at, 1);
     };
-  }
-
-  /**
-   * Runs `run`, marking the requests that arrive meanwhile as one window whose
-   * order the transcript comparison ignores (it compares them as a set, per
-   * host). For a request the reference server answers with upstream calls it
-   * starts at once and that reach the upstream in no fixed order; every call
-   * must have arrived by the time `run` resolves.
-   */
-  async unordered<T>(run: () => Promise<T>): Promise<T> {
-    this.windows += 1;
-    this.openWindow = this.windows;
-    try {
-      return await run();
-    } finally {
-      this.openWindow = undefined;
-    }
   }
 
   /** Makes `host` unreachable (connections are dropped) until set back. */

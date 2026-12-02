@@ -8,7 +8,7 @@
 // to source ids either: not into alerts, issues, or notes that outlive the
 // attribution.
 
-import { sourceAccountCli } from "../src/moderation";
+import { sourceAccountCli } from "./lib/moderation";
 import { runCli } from "./run";
 
 await runCli(sourceAccountCli);

@@ -1,5 +1,5 @@
-# Builds the farm's image: the Rust server (src/server-rust) and the
-# client, served from build/. CI builds it (see the `image` job in
+# Builds the farm's image: the server (src/server) and the client, served
+# from build/. CI builds it (see the `image` job in
 # .github/workflows/ci.yml) and CD publishes it as turnip-farm (see
 # .github/workflows/cd.yml), the image production runs (docs/DEPLOYMENT.md).
 # The maintainer scripts are not in it: they run with Bun from a checkout
@@ -42,7 +42,7 @@ RUN apt-get update \
 
 # rust-toolchain.toml names the image's Rust version, and adds Clippy to it.
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
-COPY src/server-rust src/server-rust
+COPY src/server src/server
 
 # Build the release binaries. Clippy and the unit tests run in CI's
 # `conformance` job (which has a database); they do not run here, so
@@ -66,7 +66,7 @@ WORKDIR /app
 COPY --from=client-builder /usr/local/bin/dbmate /usr/local/bin/dbmate
 COPY --from=client-builder /app/build/client ./build/client
 COPY --from=client-builder /app/db/migrations ./db/migrations
-COPY --from=server-builder /app/target/release/turnip-farm-server /app/target/release/turnip-farm-healthcheck ./build/server-rust/
+COPY --from=server-builder /app/target/release/turnip-farm-server /app/target/release/turnip-farm-healthcheck ./build/server/
 
 USER turnip
 
@@ -75,9 +75,9 @@ ENV CLIENT_DIR=/app/build/client
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
-  CMD ["/app/build/server-rust/turnip-farm-healthcheck"]
+  CMD ["/app/build/server/turnip-farm-healthcheck"]
 
 # Migrations are additive and re-runnable (BACKEND_DESIGN.md §2), so applying
 # them on every start is safe. --wait rides out a database that is still
 # starting.
-CMD ["sh", "-c", "dbmate --wait --no-dump-schema migrate && exec /app/build/server-rust/turnip-farm-server"]
+CMD ["sh", "-c", "dbmate --wait --no-dump-schema migrate && exec /app/build/server/turnip-farm-server"]

@@ -1,9 +1,9 @@
 // Runs a maintainer CLI against DATABASE_URL (Bun loads .env) and exits
-// with its status. Only the database is needed, so this skips loadConfig,
-// which requires every R2 and Apple variable.
+// with its status. Only the database is needed, so unlike the server it
+// does not require every R2 and Apple variable.
 
 import { SQL } from "bun";
-import type { Output } from "../src/moderation";
+import type { Output } from "./lib/moderation";
 
 export async function runCli(cli: (args: string[], sql: SQL, io: Output) => Promise<number>): Promise<never> {
   const url = process.env.DATABASE_URL;

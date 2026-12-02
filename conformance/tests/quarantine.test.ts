@@ -67,12 +67,12 @@ describe("quarantine", () => {
     });
   });
 
-  test("a body over 1 MiB is Bun's bare 413, not the route's 422", async () => {
-    // The quarantine cap (1 MiB) equals Bun.serve's maxRequestBodySize, so
-    // a body over it never reaches the handler's declared-length check:
-    // Bun answers 413 first. The 422 path only fires for routes whose cap
-    // sits below Bun's max (sources 64 KiB, models 128 KiB). The exact
-    // 413 status and body are pinned in http.test.ts.
+  test("a body over 1 MiB is a bare 413, not the route's 422", async () => {
+    // The quarantine cap (1 MiB) equals the server's global body cap, so a
+    // body over it never reaches the handler's declared-length check: the
+    // server answers 413 first. The 422 path only fires for routes whose
+    // cap sits below the global one (sources 64 KiB, models 128 KiB). The
+    // exact 413 status and body are pinned in http.test.ts.
     const result = await stack.pipeline().request("POST", "/quarantine", {
       rawBody: `{"source_ids": ["${"a".repeat(64)}"], "reason": "${"x".repeat(1048500)}"}`,
       headers: { "Content-Type": "application/json" },

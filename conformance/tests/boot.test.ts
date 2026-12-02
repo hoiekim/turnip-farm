@@ -4,7 +4,8 @@ import { REPO_ROOT, serverCommand } from "../harness/config";
 import { serverPort } from "../harness/ports";
 import { validFarmEnv } from "../harness/stack";
 
-// The 11 required variables, as listed in src/config.ts REQUIRED_ENV.
+// The 11 required variables, as listed in REQUIRED_ENV in
+// src/server/src/config.rs.
 // Hardcoded here on purpose: the test pins the contract, it does not read
 // it back from the implementation.
 const REQUIRED_ENV = [

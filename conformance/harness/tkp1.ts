@@ -1,8 +1,7 @@
 /**
  * Minimal staged-blob builder for TKP1 fixtures, reimplemented from
- * POSE_FORMAT.md and src/ingest/tkp1-codec.ts — not imported from src/,
- * so the suite tests the wire format, not the Bun implementation's
- * encoder.
+ * POSE_FORMAT.md — not imported from src/, so the suite tests the wire
+ * format, not an implementation's encoder.
  *
  * Header (24 bytes, little-endian): magic "TKP1", version u16 = 1,
  * keypoint_count u16 = 17, frame_count u32, sample_rate_hz f32 = 10,

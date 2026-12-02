@@ -7,14 +7,14 @@
   "scripts": {
     "build": "bun run build-server && bun run build-client",
     "build-client": "vite build",
-    "build-server": "bun ./src/pack.ts",
+    "build-server": "cargo build --release --bin turnip-farm-server && mkdir -p build/server && cp target/release/turnip-farm-server build/server/turnip-farm-server",
     "dev": "bun run dev-client & bun run dev-server",
     "dev-client": "vite",
-    "dev-server": "bun --watch src/index.ts",
+    "dev-server": "bun --env-file=.env exec 'cargo run --bin turnip-farm-server'",
     "start": "bun run build && bun run start-server",
-    "start-server": "bun ./build/server/bundle.js",
+    "start-server": "bun --env-file=.env exec 'CLIENT_DIR=build/client ./build/server/turnip-farm-server'",
     "typecheck": "tsc --noEmit",
-    "test": "bun test src db",
+    "test": "bun test src db scripts",
     "db:migrate": "dbmate --no-dump-schema migrate",
     "db:rollback": "dbmate --no-dump-schema rollback",
     "db:status": "dbmate status",
@@ -28,10 +28,6 @@
     "segments:purge-blobs": "bun scripts/purge-segment-blobs.ts",
     "sources:holdout": "bun scripts/source-holdout.ts",
     "test:conformance": "bun conformance/run.ts",
-    "test:conformance:bun": "bun conformance/run.ts --target bun",
-    "test:conformance:rust": "bun conformance/run.ts --target rust",
-    "build-server-rust": "cargo build --release --bin turnip-farm-server && mkdir -p build/server-rust && cp target/release/turnip-farm-server build/server-rust/turnip-farm-server",
-    "start-server-rust": "CLIENT_DIR=build/client ./build/server-rust/turnip-farm-server",
     "typecheck:conformance": "tsc --noEmit -p conformance"
   },
   "devDependencies": {
@@ -40,12 +36,10 @@
     "@types/react-dom": "^18.0.4",
     "@vitejs/plugin-react": "^4.2.0",
     "dbmate": "2.36.0",
+    "jose": "^6.2.12",
     "react": "^18.1.0",
     "react-dom": "^18.1.0",
     "typescript": "^7.0.2",
     "vite": "^5.0.0"
-  },
-  "dependencies": {
-    "jose": "^6.2.12"
   }
 }

@@ -252,11 +252,11 @@ describe("clips", () => {
     });
   });
 
-  test("a body over 1 MiB is Bun's bare 413, not the route's 422", async () => {
-    // The clips cap (1 MiB) equals Bun.serve's maxRequestBodySize, so a
-    // body over it never reaches the handler's declared-length check: Bun
-    // answers 413 first. The exact 413 status and body are pinned in
-    // http.test.ts.
+  test("a body over 1 MiB is a bare 413, not the route's 422", async () => {
+    // The clips cap (1 MiB) equals the server's global body cap, so a body
+    // over it never reaches the handler's declared-length check: the
+    // server answers 413 first. The exact 413 status and body are pinned
+    // in http.test.ts.
     const { client, sourceId, key } = await setup();
     const big = "x".repeat(1024 * 1024 + 100);
     const result = await client.request("POST", "/clips", {
@@ -375,15 +375,14 @@ describe("clips", () => {
     // Fire all 11 at once: exactly one of them must be the 11th arrival and
     // answer 429, whichever it is. The 429 proves the queue was full, so
     // the gate may be released as soon as it is observed — no deadlock.
-    // Which of the 11 the server answers 429 to is racy (arrival order),
-    // so the transcript comparison skips them (noCompare): the assertion
-    // is on the outcome — exactly one 429 and ten 200s — not on which
-    // request was refused.
+    // Which of the 11 the server answers 429 to is racy (arrival order):
+    // the assertion is on the outcome — exactly one 429 and ten 200s — not
+    // on which request was refused.
     const settled: ApiResult[] = [];
     const submissions: Promise<void>[] = [];
     for (let i = 0; i < 11; i++) {
       submissions.push(
-        client.post("/clips", { clips: [clipBody(sourceId, key)] }, { noCompare: true }).then(
+        client.post("/clips", { clips: [clipBody(sourceId, key)] }).then(
           (r) => {
             settled.push(r);
           },
@@ -508,12 +507,11 @@ describe("clips", () => {
       const names = ["cork", "gainer", "hook", "scoot", "cartfull"];
       // One distinct single label per request, so no two replaces insert
       // the same (clip_id, trick_name): the unique index cannot fire.
-      // Which replace lands last is racy, so the transcript comparison
-      // skips these exchanges (noCompare) and the assertion is on the
-      // outcome, not on which set won.
+      // Which replace lands last is racy: the assertion is on the outcome,
+      // not on which set won.
       const results = await Promise.all(
         names.map((name) =>
-          client.post(`/clips/${clipId}/labels`, { source_key: key, labels: [{ name, origin: "typed" }] }, { noCompare: true }),
+          client.post(`/clips/${clipId}/labels`, { source_key: key, labels: [{ name, origin: "typed" }] }),
         ),
       );
       for (const [i, result] of results.entries()) {
@@ -524,11 +522,9 @@ describe("clips", () => {
           taxonomy_version: 1,
         });
       }
-      // A replace is DELETE + INSERT with no clip-row lock, so a replace
-      // whose DELETE lands after another's INSERT drops that label: the
-      // stored set is whichever inserts survived the last DELETE — a
-      // non-empty subset of the submitted names, never a duplicate, never
-      // a label nobody sent.
+      // Replaces of one clip serialize on the clip row, so the stored set
+      // is what the last one wrote: a non-empty subset of the submitted
+      // names, never a duplicate, never a label nobody sent.
       const rows = await stack.db.query<{ trick_name: string }>(
         `SELECT trick_name FROM labels WHERE clip_id = $1 ORDER BY trick_name`,
         [clipId],
@@ -541,20 +537,17 @@ describe("clips", () => {
 
     test("concurrent same-label replaces all succeed (issue #97): five parallel replaces with the same label set", async () => {
       const { client, key, clipId } = await setupClip();
-      // #97: the Bun server answers 500 for the losers of concurrent
-      // identical label replaces — replaceLabelSet does DELETE + INSERT
-      // with no clip-row lock and collides on labels_clip_trick_uniq.
-      // The Rust server locks the clip row (SELECT ... FOR UPDATE) before
+      // Without a clip-row lock, concurrent identical replaces (DELETE +
+      // INSERT) collide on labels_clip_trick_uniq and the losers answer
+      // 500. The server locks the clip row (SELECT ... FOR UPDATE) before
       // the DELETE, so the replaces serialize and every one answers 200
       // with the stored set exactly that one label, no dupes. Which
-      // replace lands last is racy, so the transcript comparison skips
-      // these exchanges (noCompare) and the assertion is on the outcome.
+      // replace lands last is racy: the assertion is on the outcome.
       const results = await Promise.all(
         Array.from({ length: 5 }, () =>
           client.post(
             `/clips/${clipId}/labels`,
             { source_key: key, labels: [{ name: "cork", origin: "typed" }] },
-            { noCompare: true },
           ),
         ),
       );

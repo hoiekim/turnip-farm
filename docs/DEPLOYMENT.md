@@ -1,7 +1,7 @@
 # Deployment runbook
 
 Covers turnip-farm#12. The first production farm: one DigitalOcean Basic
-droplet (Ubuntu 24.04) running the Bun service under systemd, self-hosted
+droplet (Ubuntu 24.04) running the farm's server under systemd, self-hosted
 Postgres 16, Caddy as the TLS reverse proxy, Cloudflare DNS, and R2 for pose
 blobs and model artifacts only — never video (`docs/MASTER_PLAN.md` §1).
 The API is stateless in the deployment sense (`docs/BACKEND_DESIGN.md`
@@ -10,8 +10,8 @@ $15–30/month, including a later cutover to managed Postgres by swapping
 `DATABASE_URL`.
 
 Production runs the farm's Docker image (`Dockerfile`), which CD
-publishes as `turnip-farm`: the Rust server (`src/server-rust`) plus the
-client in the `build/` layout. The maintainer scripts run with Bun from
+publishes as `turnip-farm`: the server (`src/server`) plus the client in
+the `build/` layout. The maintainer scripts run with Bun from
 a checkout (§5).
 
 ## 0. Before the first deployment — blockers
@@ -46,12 +46,21 @@ These are decisions, not tasks. They land **before** the first deploy:
    `useradd --system --shell /usr/sbin/nologin turnip-farm`
    `mkdir -p /opt/turnip-farm /etc/turnip-farm`
    `chown turnip-farm:turnip-farm /opt/turnip-farm /etc/turnip-farm`
-5. Install the runtime dependencies:
+5. Install the runtime and build dependencies:
    - Bun, installed system-wide: `BUN_INSTALL=/usr/local bash` on the
      bun.sh installer gives `/usr/local/bin/bun` (see `packageManager`
      in `package.json` for the pinned version). Do NOT install as root into
      `/root/.bun` — `/root` is mode `0700`, so the service user gets
-     EACCES on the binary itself.
+     EACCES on the binary itself. Bun builds the client and runs dbmate
+     and the maintainer scripts.
+   - Rust, owned by the service user, which builds the server (§5): as
+     root `install -d -o turnip-farm -g turnip-farm /opt/rust`, then as
+     `turnip-farm` run the rustup.rs installer with
+     `RUSTUP_HOME=/opt/rust/rustup CARGO_HOME=/opt/rust/cargo` and
+     `-y --no-modify-path --default-toolchain none`. The first build
+     installs the version `rust-toolchain.toml` pins. The native
+     dependencies also need `build-essential` and `cmake` (as the
+     `Dockerfile`'s server stage installs them).
    - Postgres 16 (`postgresql-16`), `postgresql-client-16` for `pg_dump`.
    - Caddy.
    - `dbmate` is a devDependency (`bun run db:migrate`); no separate
@@ -59,8 +68,9 @@ These are decisions, not tasks. They land **before** the first deploy:
 
 ## 2. Environment
 
-`src/config.ts` fails fast at startup: every variable in `REQUIRED_ENV`
-must be present and non-empty, and all problems are reported together.
+The server fails fast at startup (`src/server/src/config.rs`): every
+variable in `REQUIRED_ENV` must be present and non-empty, and all
+problems are reported together.
 Keep them in a systemd `EnvironmentFile` (e.g.
 `/etc/turnip-farm/env`), owned by the service user, mode `600`.
 
@@ -70,7 +80,7 @@ Keep them in a systemd `EnvironmentFile` (e.g.
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | Cloudflare R2; one bucket for pose blobs and model artifacts |
 | `APP_BUNDLE_ID` | The iOS app's bundle id — the Sign in with Apple `aud` claim (`BACKEND_DESIGN.md` §7.1) |
 | `APPLE_TEAM_ID`, `APPLE_KEY_ID` | Apple Developer account |
-| `APPLE_PRIVATE_KEY` | PKCS#8 PEM of the `.p8` key, on one line with newlines as `\n` (`src/config.ts` decodes them). A literal multiline PEM does NOT work: systemd's `EnvironmentFile` ignores lines without `=`, so only the first line would load — it passes the PKCS#8-header shape check, then `importApplePrivateKey` fails at startup and the service exits 1 |
+| `APPLE_PRIVATE_KEY` | PKCS#8 PEM of the `.p8` key, on one line with newlines as `\n` (the server decodes them). A literal multiline PEM does NOT work: systemd's `EnvironmentFile` ignores lines without `=`, so only the first line would load — it passes the PKCS#8-header shape check, then fails the ES256 key check at startup and the service exits 1 |
 | `APPLE_REFRESH_TOKEN_KEY` | 32 random bytes (base64) — the AES-256-GCM key for `users.apple_refresh_token`. Generate with `openssl rand -base64 32` |
 | `TURNIP_PIPELINE_KEY` | Random service key for the pipeline endpoints (`BACKEND_DESIGN.md` §7.1). See §9 for rotation |
 | `AUTH_ISSUER`, `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET`, `AUTH_REDIRECT_URI` | Optional, all or none: the `/admin` holdout page's sign-in through the auth service (`BACKEND_DESIGN.md` §7.1 "Admin"). `AUTH_REDIRECT_URI` is `https://<farm host>/auth/callback`. Unset, the admin routes answer 404. See §9 |
@@ -79,7 +89,7 @@ Keep them in a systemd `EnvironmentFile` (e.g.
 | `INGEST_POLL_INTERVAL_MS` | Optional; ingest poll interval, defaults to `30000`. `0` disables the poller (e.g. when R2 event notifications drive ingest instead). Values above `2147483647` (~24.8 days, the timer cap) fall back to the default |
 | `RETENTION_INTERVAL_MS` | Optional; retention interval, defaults to `3600000` (1 hour). `0` disables the repeat — the startup run still happens. Values above `2147483647` (~24.8 days, the timer cap) fall back to the default |
 | `CURRENT_DISCLOSURE_VERSION` | Optional; defaults to `3`. The contribution disclosure version an account must have agreed to (`POST /api/consent`) before contributing (`BACKEND_DESIGN.md` §7.3). Raise it only after the app release with the new wording is live: every account is then asked again on its next contribution |
-| `TRUSTED_PROXIES` | Optional; trusted proxy addresses and CIDRs, comma-separated (`src/config.ts` validates the entries, `src/index.ts` feeds them to the rate-limit client-address walk). Set it to the proxy's subnet when the service sits behind a proxy on a non-loopback network (e.g. the Docker/CD image path) — otherwise every client looks like the proxy's address. Harmless to omit behind Caddy on loopback (`BACKEND_DESIGN.md` §7.2) |
+| `TRUSTED_PROXIES` | Optional; trusted proxy addresses and CIDRs, comma-separated (the server validates the entries at startup and feeds them to the rate-limit client-address walk). Set it to the proxy's subnet when the service sits behind a proxy on a non-loopback network (e.g. the Docker/CD image path) — otherwise every client looks like the proxy's address. Harmless to omit behind Caddy on loopback (`BACKEND_DESIGN.md` §7.2) |
 
 ## 3. Postgres
 
@@ -95,12 +105,13 @@ Keep them in a systemd `EnvironmentFile` (e.g.
    A backup older than 30 days still holds deleted accounts and their
    contributions: a privacy defect, not an ops nicety.
 
-## 4. The Bun service
+## 4. The service
 
 Build once per deploy: `bun install --frozen-lockfile && bun run build`
-produces `build/` (the server bundle in `build/server/` and the web
+produces `build/` (the server binary in `build/server/` and the web
 client in `build/client/`). Start with `bun run start`
-(`bun build/server/bundle.js`).
+(`build/server/turnip-farm-server`, serving the client from
+`CLIENT_DIR`).
 
 systemd unit (`/etc/systemd/system/turnip-farm.service`):
 
@@ -113,7 +124,8 @@ After=network.target postgresql.service
 User=turnip-farm
 WorkingDirectory=/opt/turnip-farm
 EnvironmentFile=/etc/turnip-farm/env
-ExecStart=/usr/local/bin/bun build/server/bundle.js
+Environment=CLIENT_DIR=/opt/turnip-farm/build/client
+ExecStart=/opt/turnip-farm/build/server/turnip-farm-server
 Restart=always
 RestartSec=5
 
@@ -133,7 +145,9 @@ chowns `/opt/turnip-farm` to `turnip-farm:turnip-farm`, so running them
 as the deploy user fails with EACCES. Step 4 needs root/sudo (systemd).
 
 1. `git pull` the release ref.
-2. `bun install --frozen-lockfile && bun run build`.
+2. `bun install --frozen-lockfile && bun run build`, with Rust from §1 on
+   the path:
+   `export RUSTUP_HOME=/opt/rust/rustup CARGO_HOME=/opt/rust/cargo PATH=/opt/rust/cargo/bin:$PATH`.
 3. `bun run db:migrate` (with `DATABASE_URL` set).
 4. `systemctl restart turnip-farm`, then `curl localhost:3000/healthz`.
 
@@ -145,16 +159,13 @@ written additive, so most rollbacks don't touch the database.
 With Docker, roll back by pinning the deployment to an earlier
 `turnip-farm:sha-<7>`: CD pushes one for every build, and the start
 command's migrations are additive, so an older server runs on the newer
-schema. The last build of the Bun server is `turnip-farm:sha-5e87f2b`,
-from before the image became the Rust server's. Nothing the Rust server
-writes is unreadable to it (#100), so it is the fallback if the Rust
-server itself has to go.
+schema.
 
 ### Maintainer scripts
 
 The scripts run with Bun from a checkout of this repository, never
 from the Docker image: the image holds only dbmate, the client, the
-migrations and the Rust binaries (`Dockerfile`), so
+migrations and the server binaries (`Dockerfile`), so
 `docker exec <container> bun run ...` does not work on it. From the
 droplet's checkout, as the service user, with the runbook's env file:
 
@@ -178,12 +189,13 @@ This covers all eight scripts: `moderation:block`,
 `segments:purge-blobs`. Holdout and synonym merge also have admin-page
 equivalents, so they can be done without a checkout; blocking an
 account does not, so the checkout is required for those. (The
-alternative — a Rust CLI for the scripts — was not built; the Rust
-moderation code exists but is not wired to any binary.)
+alternative — a CLI in the server's binary for the scripts — was not
+built; the server's moderation code exists but is not wired to any
+binary.)
 
 ## 6. Caddy
 
-Reverse-proxy to the Bun service with automatic TLS:
+Reverse-proxy to the service with automatic TLS:
 
 ```
 farm.example.com {
@@ -206,7 +218,7 @@ log line ever does, that's a code bug, not a log-config problem.
   in a key identifies a person or a device (§8).
 - Presigned URLs are per-request, single-blob, short-lived. The design
   doc assumes 15-minute TTLs (`BACKEND_DESIGN.md` §9 Q4); the TTL is
-  fixed in code at `PRESIGN_TTL_SEC = 15 * 60` (`src/r2/presign.ts`) —
+  fixed in code at `PRESIGN_TTL_SEC = 15 * 60` (`src/server/src/r2/presign.rs`) —
   changing it is a code change, not an operator knob.
 - The client uploads staged blobs (`staging/<video_id>.tkp1.gz`) with a
   presigned PUT; the ingest worker canonicalizes them (see §8 below).

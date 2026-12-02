@@ -5,7 +5,7 @@
 //   bun run moderation:block <account_id>
 //   bun run moderation:block --clear <account_id>
 
-import { blockAccountCli } from "../src/moderation";
+import { blockAccountCli } from "./lib/moderation";
 import { runCli } from "./run";
 
 await runCli(blockAccountCli);

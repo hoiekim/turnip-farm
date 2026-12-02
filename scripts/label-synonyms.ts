@@ -4,7 +4,7 @@
 //
 //   bun run labels:synonyms [--min N]
 
-import { labelSynonymsCli } from "../src/labels";
+import { labelSynonymsCli } from "./lib/labels";
 import { runCli } from "./run";
 
 await runCli(labelSynonymsCli);

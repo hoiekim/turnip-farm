@@ -9,7 +9,7 @@
  * with an unreachable database still starts and answers /healthz, so this
  * helper can only test config validation, never DB reachability.
  */
-import { REPO_ROOT, TARGET, VERBOSE, serverCommand } from "./config";
+import { REPO_ROOT, VERBOSE, serverCommand } from "./config";
 import { serverPort } from "./ports";
 import { validFarmEnv } from "./stack";
 
@@ -48,9 +48,9 @@ export const startExpectingFailure = async (
   clearTimeout(timer);
   const [out, err] = await output;
   const text = stripColors(out + err);
-  if (VERBOSE) console.log(`[${TARGET}: expected not to start]\n${text}`);
+  if (VERBOSE) console.log(`[expected not to start]\n${text}`);
   if (child.signalCode !== null) {
-    throw new Error(`the ${TARGET} server did not exit within ${timeoutMs} ms; it printed:\n${text}`);
+    throw new Error(`the server did not exit within ${timeoutMs} ms; it printed:\n${text}`);
   }
   return { exitCode, output: text };
 };

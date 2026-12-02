@@ -6,8 +6,8 @@
 //
 // Needs only the R2_* variables (Bun loads .env), not the database.
 
-import { R2BlobStore } from "../src/ingest/store";
-import { purgeSegmentBlobs } from "../src/ingest/segment-blobs";
+import { R2BlobStore } from "./lib/store";
+import { purgeSegmentBlobs } from "./lib/segment-blobs";
 
 const names = ["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"] as const;
 const missing = names.filter((n) => !process.env[n]);

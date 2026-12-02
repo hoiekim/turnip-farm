@@ -22,11 +22,10 @@ reopen triggers. Rev 6 (2026-11, the privacy plan) reverses the 30-day
 unlink: the account link lasts until the account is deleted, by the
 user or after 24 months idle, and consent is recorded on the farm.
 Rev 7 (2026-11, the Rust rewrite) ports the farm backend to Rust,
-conformance-first: the suite in `conformance/` pins the Bun server's
-HTTP behaviour, then the Rust server must answer identically. The Bun
-server stays as the reference implementation, run by the conformance
-suite; the one Docker image (`Dockerfile`) is the Rust server's, and
-the Bun server's last image (`turnip-farm:sha-5e87f2b`) is the fallback.*
+conformance-first: the suite in `conformance/` pinned the Bun server's
+HTTP behaviour, then the Rust server had to answer identically. The Rust
+server has replaced the Bun server; the suite now runs against it alone,
+and the one Docker image (`Dockerfile`) is its.*
 
 This document is the master plan for `turnip-farm` (backend + dataset) and
 `turnip-ml` (training), and the contract they hold with `turnip-ios`.
@@ -348,11 +347,10 @@ session is ~122 KB.
 
 ## 4. API (farm)
 
-Bun + TypeScript + Postgres, with the server ported to Rust
-(`src/server-rust`): the Rust server serves the same HTTP API against
-the same schema, proven by the conformance suite (`conformance/`),
-which runs the same tests against both backends and compares the
-transcripts. Auth via Sign in with Apple (unchanged contract). `sources.id` is the §1 SHA-256 hex digest;
+A Rust server (`src/server`) + Postgres, ported from Bun + TypeScript
+with the same HTTP API against the same schema; the conformance suite
+(`conformance/`) pins its HTTP behaviour. Auth via Sign in with Apple
+(unchanged contract). `sources.id` is the §1 SHA-256 hex digest;
 `clip_id`s are client-minted UUIDs; every write is an upsert on ID
 match.
 

@@ -15,9 +15,10 @@
  *
  * SigV4 is verified on the server-side paths (header signature on store
  * requests, query signature on presigned GET/DELETE), recomputing the
- * canonical request per src/r2/presign.ts and src/ingest/store.ts with
- * the known test credentials; a mismatch answers 403. That pins the Rust
- * port's signing, which no HTTP assertion would otherwise cover.
+ * canonical request per src/server/src/r2/presign.rs and
+ * src/server/src/ingest/store.rs with the known test credentials; a
+ * mismatch answers 403. That pins the server's signing, which no HTTP
+ * assertion would otherwise cover.
  */
 import { createHash, createHmac } from "node:crypto";
 import { R2_ACCESS_KEY_ID, R2_BUCKET, R2_ACCOUNT_ID, R2_PATH_HOST, R2_SECRET_ACCESS_KEY, R2_VIRTUAL_HOST } from "../config";
@@ -141,7 +142,7 @@ export class FakeR2 {
     return parsed.toString();
   }
 
-  /** The object at `key`, or undefined. Tests assert blob bytes through this, not the transcript. */
+  /** The object at `key`, or undefined. Tests assert blob bytes through this, not the request log. */
   get(key: string): StoredObject | undefined {
     return this.store.get(key);
   }
@@ -180,8 +181,9 @@ export class FakeR2 {
    * the bytes as they pass and rejects past 64 MiB without the test moving
    * a real 64 MiB blob into the store. No Content-Length is set — Bun.serve
    * rewrites it to the actual body length, so a fake cannot lie about the
-   * declared length through it; the header-check branch of `cappedBody`
-   * is unit-level, and this exercises the counted-bytes branch.
+   * declared length through it; the header-check branch
+   * (`check_declared_length` in src/server/src/r2/client.rs) is
+   * unit-level, and this exercises the counted-bytes branch.
    */
   lieAboutLength(key: string, declaredBytes: number): void {
     this.lies.set(key, declaredBytes);

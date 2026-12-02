@@ -12,8 +12,9 @@ How it fits with the other repos:
 - [`turnip-ios`](https://github.com/hoiekim/turnip-ios) captures video, runs
   pose detection on-device, and lets the user confirm clips and trick names.
   On confirm it contributes keypoints and labels to the farm.
-- **`turnip-farm`** (this repo) is a Bun + TypeScript API over Postgres
-  (metadata and labels) and Cloudflare R2 (pose blobs and model artifacts).
+- **`turnip-farm`** (this repo) is a Rust API over Postgres (metadata and
+  labels) and Cloudflare R2 (pose blobs and model artifacts), with a
+  TypeScript web client and maintainer scripts run with Bun.
 - [`turnip-ml`](https://github.com/hoiekim/turnip-ml) pulls the labeled
   dataset from the farm each night, trains the trick-detection model, and
   publishes the champion back through the farm. The iOS app downloads it
@@ -64,7 +65,7 @@ in place as dbmate migrations.
 
 The server also serves a public website at `/`, built from `src/client`
 (Vite + React) with the same build split as the budget repo — `vite build`
-into `build/client`, the server bundled into `build/server/bundle.js`.
+into `build/client`, the server binary into `build/server/`.
 The site is the marketing home page, the support and privacy pages
 (ported from the turnip-ios repo's `site/`), and the read-only status
 page at `/status`, showing service health, the current champion model,
@@ -86,9 +87,27 @@ the site.
 
 ```
 src/
-  index.ts         entry point: loads config; starts the server, purge, and ingest poller;
-                   shuts them down gracefully on SIGTERM
-  pack.ts          server bundler (bun build): src/index.ts → build/server/bundle.js
+  server/          the server (Rust; Cargo.toml at the root): the API, the ingest
+                   poller and the retention jobs, and the built client at `/`;
+                   see src/server/README.md
+    src/
+      main.rs        entry point (server::run)
+      server.rs      routing, rate limits, body caps, startup and SIGTERM shutdown
+      config.rs      env-based configuration; fails fast on missing variables
+      errors.rs      the API error shape (BACKEND_DESIGN.md §7.2)
+      ratelimit.rs   per-user and per-IP token buckets, and the client address they key on (§7.2)
+      static_files.rs  the built client at `/`
+      db.rs          the Postgres pool
+      auth/          Sign in with Apple, sessions, account deletion, Apple notifications,
+                     and the maintainer's /admin sign-in through the auth service (§7.1)
+      contrib/       sources, clips, labels and candidates, consent, region, reports,
+                     and the training export (§6, §7.3)
+      ingest/        staged upload → canonical TKP1 blob (POSE_FORMAT.md), and its poller
+      pipeline/      pipeline-key auth, models, quarantine, the public reads (taxonomy,
+                     stats), the /admin endpoints, and the retention jobs (§1.2.17)
+      r2/            R2 client, presigned URLs, key conventions
+      bin/healthcheck.rs  the image's health check
+    tests/fixtures/  canonical-gzip fixtures the ingest unit tests compare against
   client/          the web client (Vite + React): the public site — the
                    marketing home at `/`, support and privacy pages, and
                    the read-only status page at `/status` — and the
@@ -96,50 +115,20 @@ src/
                    `/admin/synonyms`; builds into build/client
     pages/         Home, Support, Privacy, Status, Admin; App.tsx is the
                    shell (header/footer) and pathname router
-    admin/         the admin pages' API calls, the pose player and the synonyms view
-  app.ts           HTTP routing
-  errors.ts        the API error shape (BACKEND_DESIGN.md §7.2)
-  ratelimit.ts     per-user and per-IP token buckets, and the client address they key on (§7.2)
-  region.ts        the country backstop on contribution, by App Store storefront (§7.2)
-  db.ts            transaction helper
-  config.ts        env-based configuration; fails fast on missing variables
-  auth/
-    apple.ts         Apple JWT verification, client secret, code exchange, revocation
-    sessions.ts      sign-in, sign-out, and session authentication (§7.1)
-    account.ts       DELETE /api/account and the 24-month idle-account deletion (§1.2.17)
-    notifications.ts Apple server-to-server notifications
-    tokens.ts        session tokens and refresh-token encryption
-    testing.ts       stand-in Apple endpoints for tests
-    admin.ts         the maintainer's /admin sign-in through the auth service (§7.1)
-    auth-client.ts   the auth service's client library, vendored at a pinned commit
-  contrib/
-    sources.ts     source registration, read, pose download, delete
-    clips.ts       clip upserts and label-set replacement (§4, §5)
-    validate.ts    request validation shared by the contribution endpoints
-    purge.ts       the 30-day report purge (and legacy attribution purge) (§1.2.17)
-  ingest/          staged upload → canonical TKP1 blob (POSE_FORMAT.md), and the
-                   one-off purge of the removed training segments' blobs (§1.2.24)
-  r2/              R2 client, presigned URLs, key conventions
-  pipeline.ts      service-key auth for the pipeline endpoints (§7.1)
-  export.ts        GET /api/labels/export (§6)
-  quarantine.ts    the quarantine flow: report, release, purge
-  taxonomy.ts      GET /api/taxonomy/current
-  models.ts        the model registry: POST /api/models, GET /api/models/current
-  reports.ts       POST /api/reports
-  consent.ts       POST /api/consent and the consent gate on contribution writes (§7.3)
-  labels.ts        vocabulary-only labels, POST /api/labels/candidates and /synonyms, and their scripts (§1.2.25, §1.2.29)
-  moderation.ts    attribution lookup and blocking, for the scripts below
-  holdout.ts       the curated-holdout flag on sources, for sources:holdout and admin.ts (§1.2.28)
-  admin.ts         the /admin pages' endpoints: sources, holdout flag, pose blob, synonyms, merges (§7.3)
-  *.test.ts        tests (bun test), next to the code they cover
+    admin/         the admin pages' API calls, the pose player (with its TKP1 decoder)
+                   and the synonyms view
 scripts/           maintainer scripts, run with bun run (see Moderation)
+  lib/             what they run: moderation, vocabulary candidates and merges, the
+                   holdout flag, the segment-blob purge (§1.2.24); tests next to the code
+conformance/       the HTTP test suite, run against the server (conformance/README.md)
 db/
   migrations/      dbmate migrations, additive only (BACKEND_DESIGN.md §2)
   schema.test.ts   checks a migrated database against BACKEND_DESIGN.md §3
   testing.ts       helpers for tests that need a database
 docs/              design documents (see above)
-Dockerfile         the production image, the Rust server (see Deployment)
-.github/workflows/ CI: install, migrate, re-run newest migration, typecheck, test, build,
+Dockerfile         the production image (see Deployment)
+.github/workflows/ CI: install, migrate, re-run newest migration, typecheck, test, build
+                   the client; the server's Clippy, unit tests and the conformance suite;
                    and build the image; CD: publish the image and deploy it once CI
                    passes on main
 ```
@@ -147,28 +136,33 @@ Dockerfile         the production image, the Rust server (see Deployment)
 ## Development
 
 Requires [Bun](https://bun.sh) 1.4.4, the version pinned by `packageManager`
-in `package.json` and installed by CI.
+in `package.json` and installed by CI, for the client, the scripts and the
+tests; and Rust (`rustup`), whose version `rust-toolchain.toml` pins, for
+the server.
 
 ```sh
 bun install
 cp .env.example .env   # then fill in the values
-bun run dev            # API in watch mode on :3000 + Vite dev server on :5173
+bun run dev            # API on :3000 + Vite dev server on :5173
 curl -i localhost:3000/healthz
 ```
 
-`bun run dev` runs the API and the Vite dev server together; Vite proxies
-`/api` to the API, and the site is at http://localhost:5173 (the status
-page at /status). In
-production `bun run build` produces `build/server/bundle.js` and
+`bun run dev` runs the API (`cargo run`, with `.env` loaded) and the Vite
+dev server together; Vite proxies `/api` to the API, and the site is at
+http://localhost:5173 (the status page at /status). In production
+`bun run build` produces `build/server/turnip-farm-server` and
 `build/client/`, and the server serves the built client at `/` itself.
 
 | Command               | What it does                                  |
 | --------------------- | --------------------------------------------- |
-| `bun test`            | Run the test suite                            |
+| `bun run test`        | Run the client, script and database tests     |
 | `bun run typecheck`   | Type-check with `tsc --noEmit`                |
-| `bun run build`       | Build the server bundle and the web client into `build/` |
-| `bun run start`       | Build, then run `build/server/bundle.js` (serves the client at `/`) |
-| `bun run dev`         | API in watch mode + Vite dev server on :5173 (proxies `/api`) |
+| `cargo clippy --all-targets -- -D warnings` | Lint the server, as CI does |
+| `cargo test`          | Run the server's unit tests (see src/server/README.md) |
+| `bun run test:conformance` | Run the HTTP suite against the server (conformance/README.md) |
+| `bun run build`       | Build the server (release) and the web client into `build/` |
+| `bun run start`       | Build, then run `build/server/turnip-farm-server` (serves the client at `/`) |
+| `bun run dev`         | API + Vite dev server on :5173 (proxies `/api`) |
 | `bun run db:migrate`  | Apply pending migrations to `DATABASE_URL`    |
 | `bun run db:rollback` | Unrecord the newest migration (down is empty) |
 | `bun run db:status`   | List applied and pending migrations           |
@@ -190,8 +184,8 @@ bun run db:migrate
 dbmate refuses a server without TLS unless the URL ends in
 `?sslmode=disable`, as the one in `.env.example` does.
 
-Tests that need a database (`db/schema.test.ts` and most handler tests)
-run only when `TEST_DATABASE_URL` names a migrated database. They never
+Tests that need a database (`db/schema.test.ts` and the maintainer
+scripts' tests) run only when `TEST_DATABASE_URL` names a migrated database. They never
 read `DATABASE_URL`, and every test rolls its transaction back, so
 pointing them at the local database above is safe. CI sets it, and the
 tests fail rather than skip when it is missing there.
@@ -257,9 +251,10 @@ count toward a trick's contributors.
 
 ### Configuration
 
-All configuration comes from environment variables. Bun loads `.env`
-automatically. When anything required is missing or invalid, the server
-exits with status 1 and lists every problem at once.
+All configuration comes from environment variables. `bun run dev` and
+`bun run start` load `.env` for the server, and Bun loads it for the
+scripts. When anything required is missing or invalid, the server exits
+with status 1 and lists every problem at once.
 
 | Variable                  | Required | Purpose                                                       |
 | ------------------------- | -------- | ------------------------------------------------------------- |
@@ -284,8 +279,8 @@ exits with status 1 and lists every problem at once.
 
 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) is the production runbook. The
 farm also ships as a Docker image, `turnip-farm`, built from the
-`Dockerfile`: the Rust server (`src/server-rust`) and the client in the
-`build/` layout.
+`Dockerfile`: the server (`src/server`) and the client in the `build/`
+layout.
 
 - On start it applies pending migrations with dbmate, waiting for a
   database that is still starting, then runs the server. Migrations are

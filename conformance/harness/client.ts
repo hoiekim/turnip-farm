@@ -6,8 +6,6 @@
  * optional `Authorization: Bearer <token>`, set by the Apple sign-in
  * helper or by seeded-session helpers.
  */
-import { nextSeq, record, type HttpRecord } from "./transcript";
-
 export interface RequestOptions {
   headers?: Record<string, string>;
   query?: Record<string, string | number | boolean | Array<string | number>>;
@@ -19,8 +17,6 @@ export interface RequestOptions {
   noCookies?: boolean;
   /** Leave the bearer token out of this request. */
   noBearer?: boolean;
-  /** Keep this exchange out of the cross-server comparison (its answer is not deterministic). */
-  noCompare?: boolean;
   signal?: AbortSignal;
 }
 
@@ -41,21 +37,15 @@ export interface ApiResult<T = any> {
   setCookies: string[];
 }
 
-const HEADERS_NOT_COMPARED = new Set(["date", "content-length", "transfer-encoding", "connection", "keep-alive", "server"]);
-
 export class ApiClient {
   readonly cookies = new Map<string, string>();
   bearer: string | undefined;
 
-  constructor(
-    readonly origin: string,
-    private readonly file: string,
-    private readonly stackIndex: number,
-  ) {}
+  constructor(readonly origin: string) {}
 
   /** A client on the same server with no cookies and no bearer token: another browser. */
   fresh(): ApiClient {
-    return new ApiClient(this.origin, this.file, this.stackIndex);
+    return new ApiClient(this.origin);
   }
 
   /** A client on the same server carrying `Authorization: Bearer <token>`. */
@@ -96,7 +86,6 @@ export class ApiClient {
   }
 
   async request<T = any>(method: string, path: string, options: RequestOptions = {}): Promise<ApiResult<T>> {
-    const seq = nextSeq(this.file);
     const headers: Record<string, string> = { ...options.headers };
     let body: string | Uint8Array | undefined;
     if (options.rawBody !== undefined) body = options.rawBody;
@@ -127,25 +116,6 @@ export class ApiClient {
     }
     const setCookies = response.headers.getSetCookie();
     if (!options.noCookies) this.storeCookies(setCookies);
-
-    if (!options.noCompare) {
-      const recorded: HttpRecord["headers"] = {};
-      response.headers.forEach((value, key) => {
-        if (!HEADERS_NOT_COMPARED.has(key) && key !== "set-cookie") recorded[key] = value;
-      });
-      if (setCookies.length > 0) recorded["set-cookie"] = setCookies;
-      record(this.file, {
-        kind: "http",
-        seq,
-        stack: this.stackIndex,
-        method,
-        path: this.url(path, options.query).slice(this.origin.length),
-        requestBody: options.rawBody !== undefined ? String(options.rawBody).slice(0, 2000) : options.body,
-        status: response.status,
-        headers: recorded,
-        body: json === undefined ? text.slice(0, 20000) : json,
-      });
-    }
 
     return {
       status: response.status,
