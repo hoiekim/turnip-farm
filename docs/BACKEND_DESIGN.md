@@ -398,8 +398,10 @@ Two departures from the master plan's label draft follow from this:
     serving the same HTTP API against the same schema, and replaced the
     Bun server. The conformance suite (`conformance/`) proved the port
     against the Bun server and now pins the HTTP behaviour on its own:
-    every exchange it makes is compared with committed fixtures that
-    hold the Bun server's answers (`conformance/README.md`, "Fixtures").
+    every exchange it makes is compared with committed fixtures, recorded
+    from the Rust server and checked against the Bun server's answers when
+    they were recorded (`conformance/README.md`, "Fixtures", names the one
+    test where the two differ).
     The server's memory budget
     is 64 MiB for realistic workloads: the machine-driven jobs that
     each hold tens of MiB at their caps — an export page and one
