@@ -203,9 +203,9 @@ mod tests {
 
     #[test]
     fn signature_is_stable_for_fixed_inputs_regression_pin() {
-        // Golden value produced by an independent implementation (the
-        // farm's first, TypeScript signer), whose SigV4 construction was
-        // verified against AWS's documented query-string example.
+        // Golden value produced by an independent implementation, whose
+        // SigV4 construction was verified against AWS's documented
+        // query-string example.
         let PresignedUrl { url, .. } = presign_get(&cfg(), "poses/abcd.tkp1.gz", now());
         assert_eq!(
             query_param(&url, "X-Amz-Signature").as_deref(),

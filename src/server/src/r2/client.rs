@@ -116,16 +116,15 @@ impl Stream for CappedStream {
 /// Reject before reading when the declared `content-length` is already
 /// over the cap. Headers can lie, so the bytes are still counted as they
 /// pass (`CappedStream`); this is only the fast path. An unparseable
-/// declared length is ignored, with JavaScript's `Number(declared) >
-/// maxBytes` semantics (NaN compares false).
+/// declared length is ignored (the counted cap still applies), and a
+/// fractional one is compared as a real number.
 pub fn check_declared_length(
     content_length: Option<&str>,
     key: &str,
     max_bytes: u64,
 ) -> Result<(), R2Error> {
     if let Some(declared) = content_length {
-        // `Number(declared)` semantics: non-numeric is NaN and compares
-        // false; fractional values compare as reals.
+        // Non-numeric never rejects; fractional values compare as reals.
         if let Ok(n) = declared.trim().parse::<f64>() {
             if n > max_bytes as f64 {
                 return Err(R2Error::blob_too_large(key, max_bytes));

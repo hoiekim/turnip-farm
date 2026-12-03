@@ -229,8 +229,8 @@ fn interpolate_frame(a: &[u8], b: &[u8], frac: f64) -> Vec<u8> {
         let va = f32::from_le_bytes(a[c * 4..c * 4 + 4].try_into().unwrap());
         let vb = f32::from_le_bytes(b[c * 4..c * 4 + 4].try_into().unwrap());
         let v = (1.0 - frac) * va as f64 + frac * vb as f64;
-        // setFloat32 may write any NaN encoding, and two reads of one upload got
-        // different ones; one fixed NaN keeps the canonical bytes reproducible.
+        // A NaN is written as one fixed encoding, whatever payload its inputs
+        // carried, so the canonical bytes are reproducible.
         let bits = if v.is_nan() {
             CANONICAL_NAN_BITS
         } else {
@@ -767,9 +767,8 @@ mod tests {
     }
 
     // Canonical-gzip fixtures over fixed inputs, produced once by an
-    // independent implementation (the farm's first, TypeScript
-    // canonicalizer) and now the spec for the canonical bytes: never
-    // regenerate them from this code.
+    // independent implementation and now the spec for the canonical
+    // bytes: never regenerate them from this code.
     // - small: POSE_FORMAT.md §11.1, 3 frames @10 Hz (636 plain bytes).
     // - big10: 1000 frames @10 Hz, sin/cos motion (204024 plain bytes —
     //   4 deflate blocks, so the blocked framing is exercised).

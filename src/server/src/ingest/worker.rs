@@ -151,7 +151,7 @@ async fn read_staged(
 }
 
 // An oversized or invalid staged upload is a failed ingest, not a crash:
-// keep it in the worker's failure contract so pollStagingOnce records it
+// keep it in the worker's failure contract so poll_staging_once records it
 // and moves on to the next source instead of stalling the poll.
 fn ingest_failure(error: R2Error, source_id: &str) -> IngestFailure {
     match &error {

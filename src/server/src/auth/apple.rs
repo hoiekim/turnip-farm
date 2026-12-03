@@ -4,10 +4,10 @@
 //! The JWKS lives in `AppState`, one cache per verifier: `jwks_cache` for
 //! identity tokens, `notification_jwks_cache` for server-to-server
 //! notifications. Each cache is fetched on first use, refetched
-//! (rate-limited to one refetch per 30 s, the `jose` cooldown) when a token
-//! names a `kid` the cache doesn't have, and trusted for at most 10 minutes
-//! — past that age the cached keys are not used, and a refetch replaces
-//! the whole set, so Apple's key rotation (and withdrawal) is picked up.
+//! (rate-limited to one refetch per 30 s) when a token names a `kid` the
+//! cache doesn't have, and trusted for at most 10 minutes — past that age
+//! the cached keys are not used, and a refetch replaces the whole set, so
+//! Apple's key rotation (and withdrawal) is picked up.
 //! A JWKS fetch failure is the farm's fault (500), never the token's (401):
 //! a 401 would send every client back to sign-in during an outage.
 
@@ -30,14 +30,13 @@ pub const APPLE_REVOKE_URL: &str = "https://appleid.apple.com/auth/revoke";
 /// "exp within a 60-second clock-skew leeway" (§7.1).
 pub const CLOCK_TOLERANCE_SECONDS: u64 = 60;
 
-/// How long a JWKS refetch is suppressed after the last successful fetch
-/// (`jose`'s `createRemoteJWKSet` cooldown).
+/// How long a JWKS refetch is suppressed after the last successful fetch.
 pub const JWKS_REFETCH_COOLDOWN_MS: u64 = 30_000;
 
-/// How long a cached JWKS set is trusted (`jose`'s `createRemoteJWKSet`
-/// reloads after 10 minutes and replaces the whole set): past this age
-/// the keys are not used, so a key Apple withdrew stops being accepted
-/// even when the fetch that would replace it hasn't run yet.
+/// How long a cached JWKS set is trusted (a refetch replaces the whole
+/// set): past this age the keys are not used, so a key Apple withdrew
+/// stops being accepted even when the fetch that would replace it hasn't
+/// run yet.
 pub const JWKS_MAX_AGE_MS: u64 = 10 * 60 * 1000;
 
 /// The client-secret JWT lives at most 5 minutes past its issue time.

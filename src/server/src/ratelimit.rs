@@ -70,7 +70,7 @@ impl Ip {
 
     fn is_loopback(&self) -> bool {
         match self {
-            // `startsWith("127.")`, as in the TypeScript.
+            // The whole 127.0.0.0/8 block.
             Ip::V4(bytes) => bytes[0] == 127,
             Ip::V6(bytes) => bytes[..15].iter().all(|b| *b == 0) && bytes[15] == 1,
         }
@@ -98,7 +98,7 @@ impl Ip {
 }
 
 fn parse_ip(addr: &str) -> Option<Ip> {
-    // A zone id (`fe80::1%eth0`) is stripped, as Node's parser does.
+    // A zone id (`fe80::1%eth0`) is stripped.
     let addr = addr.split('%').next().unwrap_or("");
     if let Ok(v4) = Ipv4Addr::from_str(addr) {
         return Some(Ip::V4(v4.octets()));
@@ -174,7 +174,7 @@ pub fn client_address(
     client.bucket_key()
 }
 
-/// Milliseconds since the Unix epoch, the way `Date.now()` reads.
+/// Milliseconds since the Unix epoch.
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

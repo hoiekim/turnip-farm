@@ -91,8 +91,8 @@ async fn get_taxonomy_current(state: Arc<AppState>) -> Result<Response<Body>, Ap
         .collect();
     // The seed migration defines version 1, so the table is never empty
     // (§7.3). Over no rows the version is null with an ETag of
-    // "-Infinity" (the first server's `Math.max()` over nothing); keep that
-    // shape rather than inventing a version.
+    // "-Infinity", kept as is (conformance/harness/header-policy.ts pins
+    // it) rather than inventing a version.
     let version = rows.iter().map(|row| row.taxonomy_version).max();
     let (version_json, etag) = match version {
         Some(version) => (
