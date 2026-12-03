@@ -6,6 +6,7 @@ import { seedQuarantine } from "../harness/seed/pipeline";
 import { startStack, type Stack } from "../harness/stack";
 import { encodeStagedTkp1, sha256Hex } from "../harness/tkp1";
 import type { ApiClient } from "../harness/client";
+import { enforceHeaderPolicyOnResponse } from "../harness/header-policy";
 
 describe("admin sources", () => {
   let stack: Stack;
@@ -253,6 +254,8 @@ describe("admin sources", () => {
       });
       expect(res.status).toBe(200);
       expect(res.headers.get("content-type")).toBe("application/gzip");
+      // Read with raw fetch to see the stream fail, so the client's header check is run here.
+      enforceHeaderPolicyOnResponse("GET", `/api/admin/sources/${sourceId}/pose`, res, "(streamed)");
       const reader = res.body!.getReader();
       let total = 0;
       let errored = false;
@@ -278,7 +281,10 @@ describe("admin sources", () => {
       expect(res.headers.get("content-type")).toBe("application/gzip");
       expect(res.headers.get("x-content-type-options")).toBe("nosniff");
       expect(res.headers.get("cache-control")).toBe("no-store");
-      expect(Buffer.from(await res.arrayBuffer()).equals(staged)).toBe(true);
+      const body = Buffer.from(await res.arrayBuffer());
+      expect(body.equals(staged)).toBe(true);
+      // Read with raw fetch for the exact bytes, so the client's header check is run here.
+      enforceHeaderPolicyOnResponse("GET", `/api/admin/sources/${sourceId}/pose`, res, body.length > 0 ? "(binary)" : "");
     });
   });
 

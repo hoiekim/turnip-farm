@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { startExpectingFailure } from "../harness/boot";
+import { enforceHeaderPolicyOnResponse } from "../harness/header-policy";
 import { REPO_ROOT, serverCommand } from "../harness/config";
 import { serverPort } from "../harness/ports";
 import { validFarmEnv } from "../harness/stack";
@@ -162,7 +163,10 @@ describe("boot", () => {
       await waitHealthy(port);
       const res = await fetch(`http://127.0.0.1:${port}/healthz`);
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ status: "ok" });
+      const text = await res.text();
+      expect(JSON.parse(text)).toEqual({ status: "ok" });
+      // A server started outside a stack has no test client, so its check is run here.
+      enforceHeaderPolicyOnResponse("GET", "/healthz", res, text);
       child.kill("SIGTERM");
       expect(await child.exited).toBe(0);
       // The startup retention only logs the unreachable database; the

@@ -371,5 +371,21 @@ export const enforceHeaderPolicy = (answer: Answer): void => {
   throw new Error(message);
 };
 
+/**
+ * The same check for an answer a test reads with raw `fetch` (a body it
+ * streams itself): `body` is a stand-in for the body's text, which decides
+ * only whether the answer counts as empty.
+ */
+export const enforceHeaderPolicyOnResponse = (method: string, path: string, response: Response, body: string): void =>
+  enforceHeaderPolicy({
+    method,
+    path,
+    status: response.status,
+    headers: response.headers,
+    text: body,
+    json: undefined,
+    setCookies: response.headers.getSetCookie(),
+  });
+
 /** The recorded violations, forgotten as they are returned. */
 export const takeHeaderPolicyViolations = (): string[] => violations.splice(0);
