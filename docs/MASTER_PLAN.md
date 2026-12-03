@@ -25,9 +25,12 @@ Rev 7 (2026-11, the Rust rewrite) ports the farm backend to Rust,
 conformance-first: the suite in `conformance/` pinned the Bun server's
 HTTP behaviour, then the Rust server had to answer identically. The Rust
 server has replaced the Bun server; the suite now runs against it alone,
-comparing every answer with fixtures checked against the Bun server's
-answers when they were recorded (`conformance/README.md`, "Fixtures",
-names the one exception), and the one Docker image (`Dockerfile`) is its.*
+and the one Docker image (`Dockerfile`) is its. The suite first compared
+every answer with fixtures checked against the Bun server's answers when
+they were recorded; since December 2026 whole-body assertions, a header
+policy the test client enforces and fakes that refuse what the real
+services refuse replace them, after a mutation sample showed the checks
+catch what the fixtures caught (`BACKEND_DESIGN.md` §30).*
 
 This document is the master plan for `turnip-farm` (backend + dataset) and
 `turnip-ml` (training), and the contract they hold with `turnip-ios`.

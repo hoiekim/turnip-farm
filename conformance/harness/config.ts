@@ -26,14 +26,6 @@ export const POSTGRES = {
 /** Echo the server's output while tests run. */
 export const VERBOSE = process.env.CONFORMANCE_VERBOSE === "1";
 
-/** Where this run's request/response transcripts are written, one file per test file. */
-export const TRANSCRIPT_DIR = process.env.CONFORMANCE_TRANSCRIPT_DIR
-  ? path.resolve(process.env.CONFORMANCE_TRANSCRIPT_DIR)
-  : path.join(REPO_ROOT, "conformance", ".transcripts");
-
-/** The committed transcripts each run is compared against, one file per test file. */
-export const FIXTURE_DIR = path.join(REPO_ROOT, "conformance", "fixtures", "transcripts");
-
 /** Fixed test constants for the fake upstreams (see conformance/README.md). */
 export const APP_BUNDLE_ID = "kim.hoie.turnip.conformance";
 export const APPLE_TEAM_ID = "TEAM123456";

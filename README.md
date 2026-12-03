@@ -121,7 +121,6 @@ scripts/           maintainer scripts, run with bun run (see Moderation)
   lib/             what they run: moderation, vocabulary candidates and merges, the
                    holdout flag, the segment-blob purge (§1.2.24); tests next to the code
 conformance/       the HTTP test suite, run against the server (conformance/README.md)
-  fixtures/        the answers every exchange of the suite must get, compared on each run
 db/
   migrations/      dbmate migrations, additive only (BACKEND_DESIGN.md §2)
   schema.test.ts   checks a migrated database against BACKEND_DESIGN.md §3
@@ -160,8 +159,7 @@ http://localhost:5173 (the status page at /status). In production
 | `bun run typecheck`   | Type-check with `tsc --noEmit`                |
 | `cargo clippy --all-targets -- -D warnings` | Lint the server, as CI does |
 | `cargo test`          | Run the server's unit tests (see src/server/README.md) |
-| `bun run test:conformance` | Run the HTTP suite against the server and compare every answer with its fixtures (conformance/README.md) |
-| `bun run test:conformance:update` | Run the HTTP suite and rewrite the fixtures from it, after an intended behaviour change |
+| `bun run test:conformance` | Run the HTTP suite against the server (conformance/README.md) |
 | `bun run build`       | Build the server (release) and the web client into `build/` |
 | `bun run start`       | Build, then run `build/server/turnip-farm-server` (serves the client at `/`) |
 | `bun run dev`         | API + Vite dev server on :5173 (proxies `/api`) |

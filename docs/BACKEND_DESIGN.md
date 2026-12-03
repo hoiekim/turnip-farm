@@ -397,11 +397,25 @@ Two departures from the master plan's label draft follow from this:
     The server was ported from Bun + TypeScript to Rust (`src/server`),
     serving the same HTTP API against the same schema, and replaced the
     Bun server. The conformance suite (`conformance/`) proved the port
-    against the Bun server and now pins the HTTP behaviour on its own:
-    every exchange it makes is compared with committed fixtures, recorded
-    from the Rust server and checked against the Bun server's answers when
-    they were recorded (`conformance/README.md`, "Fixtures", names the one
-    test where the two differ).
+    against the Bun server and now pins the HTTP behaviour on its own.
+    Until December 2026 it did so by comparing every exchange with
+    committed transcript fixtures, recorded from the Rust server and
+    checked against the Bun server's answers when they were recorded (the
+    two differed in one test: of five concurrent identical label
+    replaces, the Bun server answered some 500). The fixtures were then
+    replaced by whole-body assertions plus two checks in the harness: the
+    test client holds every answer to the server's header policy
+    (`conformance/harness/header-policy.ts`), and every fake of an
+    outside service checks each request the way that service does and
+    fails the test on one it would refuse. The reason was a measurement:
+    on a sample of mutations to the server's answers and calls, the
+    assertions alone caught 38 of 40 removed response fields, 5 of 12
+    removed headers and 14 of 16 broken outbound calls, where the fixtures
+    caught all 68; with the two checks the suite catches all 12 and all
+    16, and the two fields are now asserted. Beyond that the fixtures only
+    cost a rewrite and review on every intended change and normalization
+    of every generated value and date (`conformance/README.md`, "How
+    answers are checked").
     The server's memory budget
     is 64 MiB for realistic workloads: the machine-driven jobs that
     each hold tens of MiB at their caps — an export page and one

@@ -33,7 +33,6 @@ import {
 } from "./config";
 import { ApiClient } from "./client";
 import { Database } from "./postgres";
-import { callerTestFile, flush, record } from "./transcript";
 import { describeViolations, UpstreamHub } from "./upstreams/hub";
 import { FakeApple } from "./upstreams/apple";
 import { FakeR2 } from "./upstreams/r2";
@@ -56,10 +55,12 @@ export interface StackOptions {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const fileStackCounts = new Map<string, number>();
-
-/** Request headers of the server's upstream calls that the transcript keeps. */
-const UPSTREAM_HEADERS = ["authorization", "content-type", "x-amz-date", "x-amz-content-sha256"];
+/** The test file a call came from, from the stack; its database is named after it. */
+const callerTestFile = (): string => {
+  const stack = new Error().stack ?? "";
+  const match = /\/conformance\/tests\/([^\s:)]+\.test\.ts)/.exec(stack);
+  return match ? match[1] : "unknown";
+};
 
 /**
  * The full valid farm environment for `dbName`, minus PORT and the
@@ -118,7 +119,6 @@ export class Stack {
   private process: ReturnType<typeof Bun.spawn> | null = null;
   private env: Record<string, string> = {};
   private stopped = false;
-  private upstreamRecorded = 0;
 
   private constructor(
     readonly db: Database,
@@ -126,21 +126,17 @@ export class Stack {
     apple: FakeApple,
     r2: FakeR2,
     auth: FakeAuth,
-    private readonly file: string,
-    private readonly index: number,
   ) {
     this.upstream = { hub, apple, r2, auth };
   }
 
   static async start(options: StackOptions = {}, file = callerTestFile()): Promise<Stack> {
-    const index = fileStackCounts.get(file) ?? 0;
-    fileStackCounts.set(file, index + 1);
     const [db, hub] = await Promise.all([Database.create(file.replace(/\.test\.ts$/, "")), UpstreamHub.start()]);
     const appleKey = await getFarmAppleKey();
     const apple = await FakeApple.create(hub, appleKey.publicKey);
     const r2 = new FakeR2(hub);
     const auth = new FakeAuth(hub);
-    const stack = new Stack(db, hub, apple, r2, auth, file, index);
+    const stack = new Stack(db, hub, apple, r2, auth);
     try {
       stack.port = await serverPort();
       stack.env = await stack.buildEnv(options);
@@ -264,7 +260,7 @@ export class Stack {
 
   /** A client with no session. */
   anonymous(): ApiClient {
-    return new ApiClient(this.origin, this.file, this.index);
+    return new ApiClient(this.origin);
   }
 
   /** A client carrying the pipeline key (never a user session token). */
@@ -298,27 +294,6 @@ export class Stack {
     }
   }
 
-  /** Copies the upstream calls made since the last call into the transcript. */
-  private recordUpstream(): void {
-    const { requests } = this.upstream.hub;
-    for (const request of requests.slice(this.upstreamRecorded)) {
-      const headers: Record<string, string> = {};
-      for (const name of UPSTREAM_HEADERS) if (request.headers[name] !== undefined) headers[name] = request.headers[name];
-      record(this.file, {
-        kind: "upstream",
-        stack: this.index,
-        host: request.host,
-        method: request.method,
-        path: request.path,
-        search: request.search,
-        body: { headers, body: request.json ?? request.body },
-        ...(request.unordered === undefined ? {} : { unordered: request.unordered }),
-        at: request.at,
-      });
-    }
-    this.upstreamRecorded = requests.length;
-  }
-
   /**
    * Stops the server and everything around it. Throws, once all is stopped,
    * if the server broke an upstream's contract after the last test's
@@ -328,8 +303,6 @@ export class Stack {
     if (this.stopped) return;
     this.stopped = true;
     await this.kill();
-    this.recordUpstream();
-    flush(this.file);
     const violations = this.upstream.hub.takeViolations();
     this.upstream.auth.stop();
     this.upstream.r2.stop();

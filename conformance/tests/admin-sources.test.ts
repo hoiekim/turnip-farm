@@ -69,7 +69,7 @@ describe("admin sources", () => {
 
     test("row shape: fields, clips with sorted distinct names, ingested and quarantined flags", async () => {
       const ingestedAt = new Date("2026-01-02T03:04:05.123456Z");
-      const { sourceId } = await setupSource({
+      const { sourceId, clipId } = await setupSource({
         ingestedAt,
         labels: [
           { name: "gainer", origin: "vocabulary" },
@@ -84,22 +84,37 @@ describe("admin sources", () => {
       expect(result.status).toBe(200);
       expect(result.headers.get("cache-control")).toBe("no-store");
       const sources = result.body.sources as Record<string, unknown>[];
-      const row = sources.find((s) => s.id === sourceId)!;
-      expect(row.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/);
-      expect(row.ingested_at).toBe("2026-01-02T03:04:05.123000Z");
-      expect(row.frame_count).toBe(100);
-      expect(row.sample_rate).toBe(10);
-      expect(row.ingested).toBe(true);
-      expect(row.holdout).toBe(false);
-      expect(row.quarantined).toBe(false);
-      const clips = row.clips as { id: string; start_frame: number; end_frame: number; names: string[] }[];
-      expect(clips).toHaveLength(1);
-      expect(clips[0]!.names).toEqual(["cork", "gainer"]);
-      const quarantinedRow = sources.find((s) => s.id === quarantined.sourceId)!;
-      expect(quarantinedRow.quarantined).toBe(true);
-      const un_ingestedRow = sources.find((s) => s.id === un_ingested.sourceId)!;
-      expect(un_ingestedRow.ingested).toBe(false);
-      expect(un_ingestedRow.ingested_at).toBeNull();
+      // Whole rows: every field the endpoint answers, and nothing else.
+      const seeded = {
+        created_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/),
+        frame_count: 100,
+        sample_rate: 10,
+        holdout: false,
+      };
+      expect(sources.find((s) => s.id === sourceId)).toEqual({
+        id: sourceId,
+        ...seeded,
+        ingested: true,
+        ingested_at: "2026-01-02T03:04:05.123000Z",
+        quarantined: false,
+        clips: [{ id: clipId, start_frame: 0, end_frame: 10, names: ["cork", "gainer"] }],
+      });
+      expect(sources.find((s) => s.id === quarantined.sourceId)).toEqual({
+        id: quarantined.sourceId,
+        ...seeded,
+        ingested: true,
+        ingested_at: null,
+        quarantined: true,
+        clips: [],
+      });
+      expect(sources.find((s) => s.id === un_ingested.sourceId)).toEqual({
+        id: un_ingested.sourceId,
+        ...seeded,
+        ingested: false,
+        ingested_at: null,
+        quarantined: false,
+        clips: [],
+      });
     });
 
     test("holdout filter: true, false, and all", async () => {

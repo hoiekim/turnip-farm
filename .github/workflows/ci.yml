@@ -144,10 +144,8 @@ jobs:
           fi
 
       # run.ts builds the server and the client itself, so no separate
-      # build step is needed, and compares every exchange with the
-      # committed fixtures (conformance/fixtures/), in each zone of the
-      # matrix. `bun install --frozen-lockfile` provides the `dbmate`
-      # binary the harness invokes.
+      # build step is needed. `bun install --frozen-lockfile` provides the
+      # `dbmate` binary the harness invokes.
       - name: Conformance suite
         run: bun conformance/run.ts --tz "$TZ"
 
