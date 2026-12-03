@@ -341,8 +341,8 @@ describe("auth-apple", () => {
 
   describe("JWKS down on a fresh stack", () => {
     test("a JWKS outage is the farm's fault: 500 INTERNAL", async () => {
-      // A fresh stack (a fresh server process): jose has no cached key set,
-      // so the JWKS fetch failure surfaces as 500, not 401.
+      // A fresh stack (a fresh server process) has no cached key set, so
+      // the JWKS fetch failure surfaces as 500, not 401.
       const fresh = await startStack();
       try {
         fresh.upstream.hub.setDown("appleid.apple.com", true);

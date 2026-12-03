@@ -219,7 +219,8 @@ decoded-content equality.
   by the 10,000-row page limit) before serializing, and answers
   `Content-Type: application/json;charset=utf-8`. The `since` cursor
   decode accepts padded base64url too. Report `reason` trimming uses
-  Rust's Unicode `trim`, the same as JS `trim`.
+  `js_trim` (`contrib/validate.rs`), JavaScript's `trim` whitespace set,
+  not Rust's `str::trim`.
 - **Pipeline:** pose streaming buffers, then sends — the body type
   cannot carry a stream error, so the capped R2 stream (≤64 MiB,
   admin-only) is collected first and sent as a single chunk. Model
@@ -237,6 +238,6 @@ decoded-content equality.
 
 The variables in `.env.example` and `docs/DEPLOYMENT.md` §2, including
 the two background-job intervals, plus `CLIENT_DIR` (the built client's
-directory). The timer cap: `INGEST_POLL_INTERVAL_MS` and
+directory). The interval cap: `INGEST_POLL_INTERVAL_MS` and
 `RETENTION_INTERVAL_MS` above 2147483647 fall back to their defaults
-(30000 / 3600000) instead of firing every millisecond.
+(30000 / 3600000), as `docs/DEPLOYMENT.md` §2 documents.

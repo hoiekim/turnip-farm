@@ -374,10 +374,10 @@ pub async fn handle_post_label_synonyms(state: Arc<AppState>, mut req: Request) 
 // ---------------------------------------------------------------------------
 
 /// Opaque cursor: base64url of the JSON triple. The pipeline treats it as
-/// opaque. rowCursor is row_cursor_iso, formatted by Postgres at full
-/// microsecond precision: updated_at comes from now(), and a JS Date
-/// (milliseconds) would truncate it, so the keyset predicate would match
-/// the page's last row again.
+/// opaque. `row_cursor` is row_cursor_iso, formatted by Postgres at full
+/// microsecond precision: updated_at comes from now(), and a millisecond
+/// timestamp would truncate it, so the keyset predicate would match the
+/// page's last row again.
 pub fn encode_cursor(row_cursor: &str, clip_id: &str, trick_name: &str) -> String {
     let text = serde_json::to_string(&[row_cursor, clip_id, trick_name])
         .expect("a cursor triple serializes");
@@ -422,9 +422,9 @@ fn decode_cursor(since: &str) -> Option<Cursor> {
     })
 }
 
-/// Whether `s` parses as a date the way `Date.parse` would accept it, for
-/// the cursor's ISO string. The cursors the server mints are RFC 3339
-/// with microseconds; anything else is rejected.
+/// Whether `s` parses as an ISO 8601 date or date-time, for the cursor's
+/// ISO string. The cursors the server mints are RFC 3339 with
+/// microseconds; anything else is rejected.
 fn is_parseable_date(s: &str) -> bool {
     if DateTime::parse_from_rfc3339(s).is_ok() {
         return true;
@@ -748,7 +748,7 @@ mod tests {
 
     #[test]
     fn candidate_hmac_matches_the_harness() {
-        // Golden values computed with the harness's own deriveCandidateKey
+        // Golden values computed with the harness's own HKDF derivation
         // over the fixed conformance key (32 bytes of 0x07) — see
         // conformance/harness/seed/contrib.ts candidateHash.
         let key = derive_candidate_key(&[7u8; 32]);

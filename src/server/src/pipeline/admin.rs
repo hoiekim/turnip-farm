@@ -1084,7 +1084,7 @@ mod tests {
 
     #[test]
     fn min_parameter_validation_matches_the_regex() {
-        // /^[1-9]\d{0,5}$/ — reimplemented inline in list_admin_synonyms;
+        // /^[1-9]\d{0,5}$/ — implemented inline in list_admin_synonyms;
         // pin the boundary cases here through the same predicate shape.
         let valid = |raw: &str| {
             !raw.is_empty()

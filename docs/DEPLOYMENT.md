@@ -239,12 +239,12 @@ log line ever does, that's a code bug, not a log-config problem.
 
 ## 8. Ingest trigger: poller vs. R2 event notifications
 
-Today ingest is an **in-process poller**: `startIngestPoller` sweeps the
-`staging/` prefix every `INGEST_POLL_INTERVAL_MS` (default 30 s),
-canonicalizes each staged blob to `poses/<video_id>.tkp1.gz`, and deletes
-the staged object. Re-ingest is byte-identical, hence idempotent, and a
-failed ingest leaves `sources.sha256` NULL with no partial blob at the
-canonical key.
+Today ingest is an **in-process poller**: `start_ingest_poller`
+(`src/server/src/ingest/worker.rs`) sweeps the `staging/` prefix every
+`INGEST_POLL_INTERVAL_MS` (default 30 s), canonicalizes each staged blob
+to `poses/<video_id>.tkp1.gz`, and deletes the staged object. Re-ingest
+is byte-identical, hence idempotent, and a failed ingest leaves
+`sources.sha256` NULL with no partial blob at the canonical key.
 
 R2 event notifications are the alternative: lower ingest latency, but a
 new webhook surface to authenticate and operate. The code already

@@ -352,8 +352,7 @@ session is ~122 KB.
 
 ## 4. API (farm)
 
-A Rust server (`src/server`) + Postgres, ported from Bun + TypeScript
-with the same HTTP API against the same schema; the conformance suite
+A Rust server (`src/server`) + Postgres; the conformance suite
 (`conformance/`) pins its HTTP behaviour. Auth via Sign in with Apple
 (unchanged contract). `sources.id` is the §1 SHA-256 hex digest;
 `clip_id`s are client-minted UUIDs; every write is an upsert on ID

@@ -110,7 +110,7 @@ impl RateLimits {
 pub struct JwksCache {
     /// The keys, as decoded JSON, in the order the JWKS listed them.
     pub keys: Vec<Value>,
-    /// `Date.now()` milliseconds of the last successful fetch; 0 when never.
+    /// Unix-epoch milliseconds of the last successful fetch; 0 when never.
     pub fetched_at_ms: u64,
 }
 
@@ -486,9 +486,9 @@ pub fn normalize_path(raw_path: &str) -> String {
     format!("/{}", out.join("/"))
 }
 
-/// The body cap for a route (`readJsonObject`'s `maxBytes`): 1 MiB on
-/// `POST /api/clips` and `POST /api/quarantine`, 128 KiB on
-/// `POST /api/models*`, 64 KiB everywhere else.
+/// The body cap for a route: 1 MiB on `POST /api/clips` and
+/// `POST /api/quarantine`, 128 KiB on `POST /api/models*`, 64 KiB
+/// everywhere else.
 pub fn body_cap_for(method: &Method, path: &str) -> usize {
     if *method != Method::POST {
         return MAX_JSON_BODY_BYTES;

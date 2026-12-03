@@ -36,8 +36,8 @@ pub const DEFAULT_INGEST_INTERVAL_MS: u64 = 30_000;
 /// Default `RETENTION_INTERVAL_MS`.
 pub const DEFAULT_RETENTION_INTERVAL_MS: u64 = 60 * 60 * 1000;
 
-/// Timers cap at 2^31-1 ms (~24.8 days); anything larger is treated as the
-/// default, so a monthly interval does not fire every millisecond.
+/// The interval cap, 2^31-1 ms (~24.8 days): anything larger falls back to
+/// the default, as `docs/DEPLOYMENT.md` §2 documents for both intervals.
 pub const MAX_TIMER_MS: u64 = 2_147_483_647;
 
 /// The farm's own callback route; `AUTH_REDIRECT_URI` must point at it.
@@ -744,8 +744,8 @@ mod tests {
 
     #[test]
     fn interval_values_above_the_timer_cap_fall_back_to_the_default() {
-        // A value above 2^31-1 ms would fire every millisecond
-        // as a timer, so it falls back instead of being honoured.
+        // The documented cap (DEPLOYMENT.md §2): a value above 2^31-1 ms
+        // falls back to the default instead of being honoured.
         assert_eq!(parse_interval_ms(Some("2147483647"), 30_000), 2_147_483_647);
         assert_eq!(parse_interval_ms(Some("2147483648"), 30_000), 30_000);
         assert_eq!(parse_interval_ms(Some("99999999999"), 3_600_000), 3_600_000);

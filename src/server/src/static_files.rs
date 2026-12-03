@@ -81,8 +81,7 @@ async fn file_response(path: &Path) -> Option<Response<Body>> {
 /// (the caller answers 404). `normalized_path` is the router-normalized
 /// request path, still percent-encoded.
 pub async fn serve_client_file(client_dir: &Path, normalized_path: &str) -> Option<Response<Body>> {
-    // `decodeURIComponent` throws on a malformed escape (`%zz`, `%2`) and
-    // on invalid UTF-8, so either 404s here too.
+    // A malformed escape (`%zz`, `%2`) or invalid UTF-8 404s.
     if !valid_percent_escapes(normalized_path) {
         return None;
     }

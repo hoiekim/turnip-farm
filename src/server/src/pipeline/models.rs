@@ -433,7 +433,7 @@ async fn get_models_current(state: Arc<AppState>) -> Result<Response<Body>, ApiE
     let taxonomy_version: i32 = model.get("taxonomy_version");
     // The vocabulary the model trained on: each raw resolves through its
     // greatest mapping at or below the model's taxonomy_version — the same
-    // buildVocabulary assembly as GET /api/taxonomy/current (§7.3), scoped
+    // build_vocabulary assembly as GET /api/taxonomy/current (§7.3), scoped
     // to the model's version rather than the farm's current one.
     let rows = client
         .query(
