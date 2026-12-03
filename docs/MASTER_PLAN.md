@@ -30,7 +30,7 @@ every answer with fixtures checked against the Bun server's answers when
 they were recorded; since December 2026 whole-body assertions, a header
 policy the test client enforces and fakes that refuse what the real
 services refuse replace them, after a mutation sample showed the checks
-catch what the fixtures caught (`BACKEND_DESIGN.md` §30).*
+catch what the fixtures caught (`BACKEND_DESIGN.md` §1.2.30).*
 
 This document is the master plan for `turnip-farm` (backend + dataset) and
 `turnip-ml` (training), and the contract they hold with `turnip-ios`.

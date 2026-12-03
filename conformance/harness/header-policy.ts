@@ -6,7 +6,9 @@
  * The policy is read off the server code, not off what the server answers
  * today: each rule names the code that sets the header. Every header in
  * MANAGED is checked both ways, on every answer: present with the value a
- * rule gives where one applies, absent everywhere else. So a change to this
+ * rule gives where one applies, absent everywhere else. Any other header
+ * fails the check unless it is one of the TRANSPORT headers hyper adds on its
+ * own, so a header the server starts sending fails too. So a change to this
  * table is a change to the server's header contract, made on purpose and
  * reviewed as one (docs/agents/turnip-farm-reviewer.md).
  *
@@ -36,7 +38,16 @@ export interface Answer {
   setCookies: string[];
 }
 
-/** The headers this policy owns. Any other header is not checked. */
+/**
+ * Headers outside the policy that any answer may carry: the ones hyper adds
+ * to an HTTP/1.1 answer on its own (`date`, framing and connection
+ * management). The server sets none of these itself. Any header that is in
+ * neither this list nor MANAGED fails the check, so a header the server
+ * starts sending (CORS, `Vary`, framing options, …) needs a rule first.
+ */
+export const TRANSPORT = ["date", "content-length", "transfer-encoding", "connection", "keep-alive", "server"] as const;
+
+/** The headers this policy owns: each is checked both ways on every answer. */
 export const MANAGED = [
   "content-type",
   "cache-control",
@@ -304,6 +315,10 @@ const COOKIE = /^(__Host-[A-Za-z0-9-]+)=([^;]*); Path=\/; Secure; HttpOnly; Same
 export const headerPolicyProblems = (answer: Answer): string[] => {
   const { headers, cookies } = expectedHeaders(answer);
   const problems: string[] = [];
+  const known = new Set<string>([...MANAGED, ...TRANSPORT]);
+  for (const [name, value] of answer.headers) {
+    if (!known.has(name)) problems.push(`${name} is not in the header policy, got ${JSON.stringify(value)}: add a rule for it first`);
+  }
   for (const name of MANAGED) {
     if (name === "set-cookie") continue;
     const expected = headers[name];

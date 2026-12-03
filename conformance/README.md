@@ -162,8 +162,10 @@ caught that error.
 
 - **A new header, or a header on a new route**: add the rule to `KINDS`
   (what kind of answer it is) or `RULES` (what a route or status adds),
-  naming the server code that sets it. The server sends nothing the policy
-  does not name, so a header added without a rule fails the suite.
+  naming the server code that sets it. Any header that is neither managed
+  nor one of the `TRANSPORT` headers hyper adds on its own (`date`, framing
+  and connection management) fails the check, so a header added without a
+  rule fails the suite.
 - **Where the server departs from its own contract** (the design doc or the
   HTTP RFCs): an entry in `SERVER_GAPS`, with the code and the document it
   departs from. Fixing the server means deleting the entry.
