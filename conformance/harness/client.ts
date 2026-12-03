@@ -5,7 +5,11 @@
  * Farm sessions are bearer tokens, not cookies: the client holds an
  * optional `Authorization: Bearer <token>`, set by the Apple sign-in
  * helper or by seeded-session helpers.
+ *
+ * Every answer is checked against the server's header policy
+ * (harness/header-policy.ts): one that breaks it fails the request.
  */
+import { enforceHeaderPolicy } from "./header-policy";
 import { nextSeq, record, type HttpRecord } from "./transcript";
 
 export interface RequestOptions {
@@ -21,6 +25,11 @@ export interface RequestOptions {
   noBearer?: boolean;
   /** Keep this exchange out of the transcript comparison (its answer is not deterministic). */
   noCompare?: boolean;
+  /**
+   * Skip the header-policy check for this answer, saying why: only for a
+   * test that checks an exception to the policy on purpose. Keep these rare.
+   */
+  headerPolicyException?: string;
   signal?: AbortSignal;
 }
 
@@ -127,6 +136,17 @@ export class ApiClient {
     }
     const setCookies = response.headers.getSetCookie();
     if (!options.noCookies) this.storeCookies(setCookies);
+    if (options.headerPolicyException === undefined) {
+      enforceHeaderPolicy({
+        method,
+        path: new URL(this.url(path, options.query)).pathname,
+        status: response.status,
+        headers: response.headers,
+        text,
+        json,
+        setCookies,
+      });
+    }
 
     if (!options.noCompare) {
       const recorded: HttpRecord["headers"] = {};

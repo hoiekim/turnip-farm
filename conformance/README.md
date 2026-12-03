@@ -69,7 +69,10 @@ tests out.
 - **`harness/client.ts`** — an HTTP client that keeps cookies like a browser
   tab and never follows redirects. Paths are under `/api` unless written
   with a leading `//`. It carries a bearer token as well as cookies
-  (`withBearer()`, `fresh()` clears both).
+  (`withBearer()`, `fresh()` clears both). It checks every answer against
+  the header policy (below) and throws on one that breaks it.
+- **`harness/header-policy.ts`** — the server's response-header policy (see
+  "The header policy").
 - **`harness/postgres.ts`** — `stack.db.query/one/insert/rows` on the
   server's own database: seed what no endpoint creates, assert what a
   request stored. BIGINT columns come back as strings, TIMESTAMPTZ as
@@ -142,6 +145,31 @@ today's date — compute dates from `new Date()` with local-time methods.
 - A new test file, or new requests in one, need their fixture: run them
   with `--update-fixtures` and review the recorded answers as you would
   the assertions.
+
+## The header policy
+
+`harness/header-policy.ts` holds the headers the server must send, read off
+the code that sets them: `Content-Type` by kind of answer (the JSON of
+every route and error, a static file's type by extension, none on an empty
+answer, a redirect or the bare 413), `Cache-Control` and `ETag` on the
+routes that set them, `WWW-Authenticate` on a 401, `Retry-After` on a 429,
+`Location` on a redirect, the admin sign-in's cookies (`__Host-` names,
+`Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age`) and nothing else that
+sets a cookie. Each header it manages is checked on every answer the client
+receives, both ways: present with the right value where a rule applies,
+absent everywhere else. A violation throws from the client call, and the
+global `afterEach` in `harness/preload.ts` fails the test even where it
+caught that error.
+
+- **A new header, or a header on a new route**: add the rule to `KINDS`
+  (what kind of answer it is) or `RULES` (what a route or status adds),
+  naming the server code that sets it. The server sends nothing the policy
+  does not name, so a header added without a rule fails the suite.
+- **Where the server departs from its own contract** (the design doc or the
+  HTTP RFCs): an entry in `SERVER_GAPS`, with the code and the document it
+  departs from. Fixing the server means deleting the entry.
+- **A test that checks an exception on purpose** passes
+  `headerPolicyException: "<why>"` with that one request. Keep these rare.
 
 ## Fixtures
 
