@@ -1,5 +1,6 @@
 import { connect } from "node:net";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { enforceHeaderPolicy } from "../harness/header-policy";
 import { startStack, type Stack } from "../harness/stack";
 
 describe("static", () => {
@@ -33,10 +34,24 @@ describe("static", () => {
     expect(result.text.length).toBeGreaterThan(1000);
   });
 
+  /** The body of a `Transfer-Encoding: chunked` answer, without its framing. */
+  const dechunk = (framed: string): string => {
+    let body = "";
+    let at = 0;
+    for (;;) {
+      const lineEnd = framed.indexOf("\r\n", at);
+      const size = parseInt(framed.slice(at, lineEnd), 16);
+      if (!(size > 0)) return body;
+      body += framed.slice(lineEnd + 2, lineEnd + 2 + size);
+      at = lineEnd + 2 + size + 2;
+    }
+  };
+
   /**
    * A raw request line, bypassing fetch's URL normalization: fetch turns
    * `/../package.json` into `/package.json` before it hits the wire, so
    * the escape paths below can only be tested with the bytes as written.
+   * The answer goes through the header policy like any client answer.
    */
   const rawGet = async (path: string): Promise<{ status: number; body: string }> => {
     const { port } = new URL(stack.anonymous().origin);
@@ -47,7 +62,18 @@ describe("static", () => {
     socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`);
     await done;
     const text = Buffer.concat(chunks).toString("utf8");
-    return { status: Number(text.split(" ")[1]), body: text.split("\r\n\r\n").slice(1).join("\r\n\r\n") };
+    const headEnd = text.indexOf("\r\n\r\n");
+    const [statusLine, ...fields] = text.slice(0, headEnd).split("\r\n");
+    const status = Number(statusLine.split(" ")[1]);
+    const headers = new Headers();
+    for (const field of fields) {
+      const colon = field.indexOf(":");
+      headers.append(field.slice(0, colon).trim(), field.slice(colon + 1).trim());
+    }
+    const framed = text.slice(headEnd + 4);
+    const body = headers.get("transfer-encoding")?.toLowerCase() === "chunked" ? dechunk(framed) : framed;
+    enforceHeaderPolicy({ method: "GET", path, status, headers, text: body, json: undefined, setCookies: headers.getSetCookie() });
+    return { status, body };
   };
 
   test("dot-segment escapes are normalized by the HTTP layer and fall through to the SPA shell", async () => {

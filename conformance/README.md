@@ -170,11 +170,12 @@ caught that error.
   HTTP RFCs): an entry in `SERVER_GAPS`, with the code and the document it
   departs from. Fixing the server means deleting the entry.
 - **A test that reads an answer with raw `fetch`** (a stream it reads
-  itself, as the pose download tests do, or a server started outside a
-  stack, as in `boot.test.ts`) runs the same check with
-  `enforceHeaderPolicyOnResponse`. The one answer left unchecked is
-  `http.test.ts`'s HEAD request, which carries headers for a body it does not
-  send.
+  itself, as the pose download tests do, a server started outside a stack,
+  as in `boot.test.ts`, or `http.test.ts`'s HEAD request, whose headers
+  describe a body it does not send) runs the same check with
+  `enforceHeaderPolicyOnResponse`. `static.test.ts` writes some requests to a
+  socket, to keep `..` and `%2f` as written, and runs `enforceHeaderPolicy`
+  on the answers it parses. No answer from the server goes unchecked.
 - **A test that checks an exception on purpose** passes
   `headerPolicyException: "<why>"` with that one request. Keep these rare.
 

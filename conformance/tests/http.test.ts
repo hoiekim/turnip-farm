@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomSub, signIn } from "../harness/apple";
+import { enforceHeaderPolicyOnResponse } from "../harness/header-policy";
 import { startStack, type Stack } from "../harness/stack";
 
 describe("http", () => {
@@ -55,6 +56,8 @@ describe("http", () => {
     // farm's router sees a method it has no route for and answers 404.
     const res = await fetch(`${stack.anonymous().origin}/healthz`, { method: "HEAD" });
     expect(res.status).toBe(404);
+    // The headers describe the 404's JSON body, which HEAD does not send.
+    enforceHeaderPolicyOnResponse("HEAD", "/healthz", res, "(the 404 body HEAD omits)");
   });
 
   test("a wrong method on a known path is 404 in the API error shape", async () => {
