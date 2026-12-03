@@ -44,17 +44,19 @@ tests out.
   local proxy that hands every connection to one TLS server holding a
   throwaway certificate the server is told to trust (`harness/certs.ts`). Fakes
   register handlers per host with `hub.on(host, handler)`; every call is
-  logged in `hub.requests` (`hub.seen(host, pathPrefix?)`).
+  logged in `hub.requests` (`hub.seen(host, pathPrefix?)`). It also holds
+  the contract violations the fakes record (see "The fakes check every
+  request").
 - **`harness/upstreams/apple.ts`** (`FakeApple`) — Sign in with Apple:
   RS256 JWKS (`kid k1`, `addKey()` for rotation), single-use codes, identity
   tokens (the farm must never store the `email` / `is_private_email`
-  claims), notification payloads, and client-secret verification on every
-  token/revoke call (ES256 JWT: `kid = APPLE_KEY_ID`, `iss = APPLE_TEAM_ID`,
-  `sub = APP_BUNDLE_ID`, `aud = https://appleid.apple.com`, exp ≤ 5 min
-  after iat). `state.token` / `state.revoke` are replaceable handlers.
+  claims), notification payloads, and Apple's contract on every token and
+  revoke call. `state.token` / `state.revoke` are replaceable handlers,
+  asked only once a request keeps the contract.
 - **`harness/upstreams/r2.ts`** (`FakeR2`) — one shared in-memory store,
   served two ways: the virtual host the presigned URLs use and the path host
-  the ingest store's header-signed requests use (SigV4 verified on both).
+  the ingest store's header-signed requests use (S3's contract, SigV4
+  included, checked on both).
   A plain-HTTP local endpoint (`localOrigin`, `localUrl()`) lets tests PUT
   and GET through presigned URLs. Hooks: `failNext(operation, status)`
   (one-shot), `lieAboutLength(key, declaredBytes)` (streams that many zero
@@ -64,8 +66,9 @@ tests out.
   Ed25519 JWKS, discovery, authorize (code bound to `state` / `nonce` /
   PKCE), token (Basic auth, authorization-code and refresh-token grants),
   revocation, end-session, and security-event tokens (`event(type,
-  fields)`). `state` replaces role, `amr`, `auth_time` age, and the
-  token/revoke handlers; `setUnreachable(bool)` stops the listener.
+  fields)`), with the real service's contract on every endpoint. `state`
+  replaces role, `amr`, `auth_time` age, and the token/revoke handlers;
+  `setUnreachable(bool)` stops the listener.
 - **`harness/client.ts`** — an HTTP client that keeps cookies like a browser
   tab and never follows redirects. Paths are under `/api` unless written
   with a leading `//`. It carries a bearer token as well as cookies
@@ -170,6 +173,91 @@ caught that error.
   departs from. Fixing the server means deleting the entry.
 - **A test that checks an exception on purpose** passes
   `headerPolicyException: "<why>"` with that one request. Keep these rare.
+
+## The fakes check every request
+
+Each fake checks every request the server sends it the way the real service
+does, before any answer a test set: the credentials, the method, the
+content type, the parameters the service requires, and what it requires of
+their values. A request that breaks a rule gets the real service's error
+answer, so the server's handling of it runs as it would in production, and
+is recorded on the hub as a contract violation. A violation nobody claimed
+fails the test it happened in (the global `afterEach` in
+`harness/preload.ts`), or the stack's `stop()` when it came after the
+file's last test. A call no fake models (a host or path nobody registered,
+a method a fake does not serve) is a violation too.
+
+The rules, each with the service's answer:
+
+- **Apple** (`apple.ts`, from Apple's "Generate and validate tokens",
+  "Revoke tokens" and "Creating a client secret"; errors are 400
+  `{"error": …}`): token and revoke take
+  `application/x-www-form-urlencoded` (`invalid_request`); `client_id` is
+  required (`invalid_request`) and is the app's identifier
+  (`invalid_client`); `client_secret` is required (`invalid_request`) and
+  is an ES256 JWT signed with the registered key, `kid` that key,
+  `iss` the team, `aud` `https://appleid.apple.com`, `sub` the
+  `client_id`, not expired and living at most six months
+  (`invalid_client`). Token: `grant_type` is required
+  (`invalid_request`), `authorization_code` needs `code` and
+  `refresh_token` needs `refresh_token` (`invalid_request`), any other
+  grant is `unsupported_grant_type`. Revoke: `token` is required
+  (`invalid_request`); `token_type_hint`, when sent, is `refresh_token`
+  or `access_token` (`unsupported_token_type`). The farm's own 5-minute
+  secret lifetime is asserted in `auth-apple.test.ts`, not by the fake.
+- **The admin auth service** (`auth.ts`, from the auth repository's
+  `src/oauth.rs`, `src/clients.rs`, `src/http.rs`; errors are
+  `{"error", "error_description"}`): each endpoint takes one method (405)
+  and an unknown path is 404. Authorize: a registered `client_id` and the
+  `redirect_uri` the farm was started with (a 400 error page otherwise),
+  then `response_type=code`, a `state` of at most 1024 characters, a
+  43-character `code_challenge` with `code_challenge_method=S256`, a
+  `nonce` with the `openid` scope, `prompt` `none` or `login` and a
+  whole-number `max_age` when sent (each sent back to the redirect URI as
+  `error=…`). Token and revoke: a form body (415), HTTP Basic with the
+  farm's client id and secret, form-encoded (401 `invalid_client`, with
+  `WWW-Authenticate: Basic realm="auth"` when a header was sent), a form
+  `client_id`, when sent, matching it, and no parameter it reads
+  repeated. Token: `authorization_code` needs `code`, `redirect_uri` and a
+  43–128 character `code_verifier`; for a code the fake issued the
+  `redirect_uri` must be the authorized one and the verifier must hash to
+  the challenge (`invalid_grant`); `refresh_token` needs
+  `refresh_token`; any other grant is `unsupported_grant_type`. Revoke:
+  `token` is required.
+- **R2** (`r2.ts`, S3's API, which R2 answers with S3's error documents):
+  presigned (virtual-host) requests carry every `X-Amz-*` query parameter
+  (`AuthorizationQueryParametersError`; none at all is an anonymous
+  `AccessDenied`), `AWS4-HMAC-SHA256`, a credential of the bucket's key
+  (`InvalidAccessKeyId`) whose scope names the request's date, R2's region
+  and `s3`, an `X-Amz-Expires` of 1 to 604800 that has not passed
+  (`AccessDenied` "Request has expired"), `host` signed, and the
+  signature (`SignatureDoesNotMatch`). Header-signed (path-style) requests
+  carry `Authorization` (`AccessDenied` without it), `x-amz-date` within
+  15 minutes of now (`RequestTimeTooSkewed`), `x-amz-content-sha256`
+  (`InvalidRequest`) equal to the body's SHA-256
+  (`XAmzContentSHA256Mismatch`), `host` and every `x-amz-*` header signed
+  (`AccessDenied`), and the signature; a PUT carries a `Content-Length`
+  that matches the body (`MissingContentLength`, `IncompleteBody`) and a
+  matching `x-amz-checksum-sha256` when it sends one (`BadDigest`); the
+  bucket is the farm's (`NoSuchBucket`); a list is ListObjectsV2 with a
+  whole-number `max-keys`.
+
+The local endpoint the tests upload and download through stands in for the
+app, not the server, and checks nothing.
+
+- **A new outbound call, or a new parameter of one**: add the service's
+  rule to that fake's contract check, from the service's documentation or
+  code, with its real error answer, before the call's first test. A rule
+  the fake makes up passes a server that the real service would refuse, or
+  the reverse.
+- **A test that makes the server break a contract on purpose** claims the
+  violation with `stack.upstream.hub.takeViolations(match?)`, which
+  returns what it took, and asserts on it.
+- **An answer a test sets** (`state.token`, `state.revoke`, `failNext`)
+  only runs for a request that kept the contract: it changes what the
+  service answers, not what it accepts. A handler a test registers with
+  `hub.on` runs before the fake's and checks nothing of its own; give it
+  the fake's rules for what it answers.
 
 ## Fixtures
 

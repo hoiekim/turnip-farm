@@ -4,8 +4,13 @@
  * fake them without touching production code.
  *
  * Served over the hub instead of a local server: an RS256 JWKS, a code
- * exchange, and a revocation endpoint, with the client secret verified on
- * every call.
+ * exchange, and a revocation endpoint.
+ *
+ * Every request is checked against Apple's contract before any answer a test
+ * set in `state` (CONTRACT below, from Apple's "Generate and validate
+ * tokens", "Revoke tokens" and "Creating a client secret"). One that breaks
+ * it gets Apple's error answer and is recorded on the hub as a contract
+ * violation, which fails the test.
  */
 import { createHash } from "node:crypto";
 import { exportJWK, generateKeyPair, jwtVerify, SignJWT } from "jose";
@@ -15,6 +20,12 @@ import { jsonResponse, type UpstreamHub, type UpstreamRequest } from "./hub";
 export const APPLE_HOST = "appleid.apple.com";
 
 const nowS = () => Math.floor(Date.now() / 1000);
+
+/** Apple's error answer: HTTP 400 with `{"error": "<code>"}` (ErrorResponse; no description). */
+const appleError = (error: string): Response => jsonResponse(400, { error });
+
+/** Apple's limit on a client secret's lifetime: `exp` at most 15777000 s (six months) after `iat`. */
+const CLIENT_SECRET_MAX_LIFETIME_S = 15_777_000;
 
 type TokenEndpoint = (form: URLSearchParams, request: UpstreamRequest) => Response | Promise<Response>;
 
@@ -76,50 +87,99 @@ export class FakeApple {
     this.revokeRequests.length = 0;
   }
 
-  private handle(request: UpstreamRequest): Response | Promise<Response> {
+  private async handle(request: UpstreamRequest): Promise<Response | undefined> {
     if (request.path === "/auth/keys" && request.method === "GET") {
       return jsonResponse(200, { keys: this.keys.map((k) => k.jwk) });
     }
     if (request.path === "/auth/token" && request.method === "POST") {
       this.tokenRequests.push(request.form);
+      const broken = await this.contract(request, "token");
+      if (broken) return this.hub.refuse(request, `Apple: ${broken.rule}`, appleError(broken.error));
       return this.state.token(request.form, request);
     }
     if (request.path === "/auth/revoke" && request.method === "POST") {
       this.revokeRequests.push(request.form);
+      const broken = await this.contract(request, "revoke");
+      if (broken) return this.hub.refuse(request, `Apple: ${broken.rule}`, appleError(broken.error));
       return this.state.revoke(request.form, request);
     }
-    return jsonResponse(404, { error: "not_found" });
+    // Anything else is a call this fake does not model: the hub records it.
+    return undefined;
   }
 
-  /** Verifies the farm's ES256 client secret the way Apple would. */
-  private async verifyClientSecret(secret: string): Promise<boolean> {
+  /**
+   * CONTRACT: the rule `request` breaks and Apple's error code for it, or
+   * nothing when it keeps Apple's contract for the token and revoke
+   * endpoints. A code Apple does not know (expired, used) is not a broken
+   * contract: the token endpoint's answer to it is a test's to set.
+   */
+  private async contract(request: UpstreamRequest, endpoint: "token" | "revoke"): Promise<{ rule: string; error: string } | undefined> {
+    // Both endpoints take `Content-Type: application/x-www-form-urlencoded`.
+    const type = (request.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+    if (type !== "application/x-www-form-urlencoded") {
+      return { rule: `the body must be application/x-www-form-urlencoded, not ${JSON.stringify(request.headers["content-type"] ?? "")}`, error: "invalid_request" };
+    }
+    const form = request.form;
+    // client_id and client_secret are required on both.
+    const clientId = form.get("client_id");
+    if (!clientId) return { rule: "client_id is required", error: "invalid_request" };
+    if (clientId !== APP_BUNDLE_ID) return { rule: `client_id ${JSON.stringify(clientId)} is not the app's identifier`, error: "invalid_client" };
+    const secret = form.get("client_secret");
+    if (!secret) return { rule: "client_secret is required", error: "invalid_request" };
+    const secretProblem = await this.clientSecretProblem(secret);
+    if (secretProblem) return { rule: `the client secret ${secretProblem}`, error: "invalid_client" };
+    if (endpoint === "token") {
+      const grant = form.get("grant_type");
+      if (!grant) return { rule: "grant_type is required", error: "invalid_request" };
+      if (grant === "authorization_code") {
+        if (!form.get("code")) return { rule: "the authorization_code grant needs code", error: "invalid_request" };
+      } else if (grant === "refresh_token") {
+        if (!form.get("refresh_token")) return { rule: "the refresh_token grant needs refresh_token", error: "invalid_request" };
+      } else {
+        return { rule: `grant_type ${JSON.stringify(grant)} is neither authorization_code nor refresh_token`, error: "unsupported_grant_type" };
+      }
+      return undefined;
+    }
+    // Revoke: the token, and a hint, if any, naming its kind (RFC 7009 §2.1).
+    if (!form.get("token")) return { rule: "token is required", error: "invalid_request" };
+    const hint = form.get("token_type_hint");
+    if (hint !== null && hint !== "refresh_token" && hint !== "access_token") {
+      return { rule: `token_type_hint ${JSON.stringify(hint)} is neither refresh_token nor access_token`, error: "unsupported_token_type" };
+    }
+    return undefined;
+  }
+
+  /**
+   * What is wrong with a client secret by Apple's rules, or nothing: an
+   * ES256 JWT signed with the key registered under its `kid` (the farm's),
+   * `iss` the team, `aud` Apple, `sub` the app, `iat` and an `exp` not past
+   * and at most six months after it. The farm's own 5-minute lifetime is
+   * auth-apple.test.ts's to assert, not Apple's.
+   */
+  private async clientSecretProblem(secret: string): Promise<string | undefined> {
     try {
       const { payload, protectedHeader } = await jwtVerify(secret, this.farmPublicKey, {
         issuer: APPLE_TEAM_ID,
         audience: APPLE_ISSUER,
         algorithms: ["ES256"],
       });
-      if (protectedHeader.kid !== APPLE_KEY_ID) return false;
-      if (payload.sub !== APP_BUNDLE_ID) return false;
-      if (typeof payload.iat !== "number" || typeof payload.exp !== "number") return false;
-      // The farm mints a 5-minute secret (src/server/src/auth/apple.rs).
-      if (payload.exp - payload.iat > 301) return false;
-      return true;
-    } catch {
-      return false;
+      if (protectedHeader.kid !== APPLE_KEY_ID) return `names key ${JSON.stringify(protectedHeader.kid)}, not ${APPLE_KEY_ID}`;
+      if (payload.sub !== APP_BUNDLE_ID) return `has sub ${JSON.stringify(payload.sub)}, not the app's identifier`;
+      if (typeof payload.iat !== "number" || typeof payload.exp !== "number") return "lacks iat or exp";
+      if (payload.exp - payload.iat > CLIENT_SECRET_MAX_LIFETIME_S) return "lives longer than six months";
+      return undefined;
+    } catch (error) {
+      return `does not verify (${(error as Error).message})`;
     }
   }
 
   private async defaultToken(form: URLSearchParams): Promise<Response> {
-    if (form.get("client_id") !== APP_BUNDLE_ID || form.get("grant_type") !== "authorization_code") {
-      return jsonResponse(400, { error: "invalid_request" });
-    }
-    if (!(await this.verifyClientSecret(form.get("client_secret") ?? ""))) {
-      return jsonResponse(400, { error: "invalid_client" });
-    }
+    // The farm never refreshes with Apple: a refresh grant is answered as
+    // one whose token Apple does not know.
+    if (form.get("grant_type") !== "authorization_code") return appleError("invalid_grant");
     const code = form.get("code") ?? "";
     const entry = this.codes.get(code);
-    if (!entry || entry.used) return jsonResponse(400, { error: "invalid_grant" });
+    if (!entry || entry.used) return appleError("invalid_grant");
     entry.used = true;
     const sub = entry.sub;
     const refreshToken = `apple-refresh-${sub}-${++this.codeSeq}`;

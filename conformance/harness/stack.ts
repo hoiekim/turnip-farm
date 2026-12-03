@@ -34,7 +34,7 @@ import {
 import { ApiClient } from "./client";
 import { Database } from "./postgres";
 import { callerTestFile, flush, record } from "./transcript";
-import { UpstreamHub } from "./upstreams/hub";
+import { describeViolations, UpstreamHub } from "./upstreams/hub";
 import { FakeApple } from "./upstreams/apple";
 import { FakeR2 } from "./upstreams/r2";
 import { FakeAuth } from "./upstreams/auth";
@@ -319,16 +319,23 @@ export class Stack {
     this.upstreamRecorded = requests.length;
   }
 
+  /**
+   * Stops the server and everything around it. Throws, once all is stopped,
+   * if the server broke an upstream's contract after the last test's
+   * afterEach looked (a background job's call, say).
+   */
   async stop(): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
     await this.kill();
     this.recordUpstream();
     flush(this.file);
+    const violations = this.upstream.hub.takeViolations();
     this.upstream.auth.stop();
     this.upstream.r2.stop();
     await this.upstream.hub.stop();
     await this.db.drop();
+    if (violations.length > 0) throw new Error(describeViolations(violations));
   }
 }
 

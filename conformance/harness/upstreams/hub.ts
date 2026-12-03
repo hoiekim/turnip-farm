@@ -8,9 +8,13 @@
  * `CONNECT host:443` for any host and hands the connection to one local TLS
  * server, which answers from the handlers registered per host.
  *
- * A host nobody registered answers 502 and is listed in `unhandled`, so a
- * server that calls something unexpected fails loudly instead of reaching the
- * real service.
+ * Each fake checks every request the way the real service does, and answers
+ * one that breaks the service's contract the way that service would. It also
+ * records it here as a contract violation; an unclaimed violation fails the
+ * test (the afterEach in harness/preload.ts) and the stack's stop. A call no
+ * fake models (a host or path nobody registered) is a violation too, answered
+ * 502, so a server that calls something unexpected fails loudly instead of
+ * reaching the real service.
  */
 import net from "node:net";
 import { ensureCerts } from "../certs";
@@ -35,6 +39,15 @@ export interface UpstreamRequest {
   unordered?: number;
 }
 
+/** A request a fake refused because the real service would have: the server broke its contract. */
+export interface ContractViolation {
+  host: string;
+  method: string;
+  path: string;
+  /** The rule the request broke, as the fake states it. */
+  rule: string;
+}
+
 export type UpstreamHandler = (
   request: UpstreamRequest,
 ) => Response | undefined | void | Promise<Response | undefined | void>;
@@ -44,6 +57,17 @@ export const jsonResponse = (status: number, body: unknown, headers: Record<stri
     status,
     headers: { "Content-Type": "application/json", ...headers },
   });
+
+/** The hubs of the stacks now running. */
+const liveHubs = new Set<UpstreamHub>();
+
+/** The unclaimed violations of every running hub, forgotten as they are returned (preload.ts's afterEach). */
+export const takeAllContractViolations = (): ContractViolation[] => [...liveHubs].flatMap((hub) => hub.takeViolations());
+
+/** The failure message for `violations`. */
+export const describeViolations = (violations: ContractViolation[]): string =>
+  "The server broke an upstream service's contract (harness/upstreams/; claim an intended one with hub.takeViolations):\n" +
+  violations.map((v) => `  - ${v.method} ${v.host}${v.path}: ${v.rule}`).join("\n");
 
 const parseJson = (text: string): unknown => {
   try {
@@ -56,8 +80,7 @@ const parseJson = (text: string): unknown => {
 export class UpstreamHub {
   /** Every request any upstream host received, oldest first. */
   readonly requests: UpstreamRequest[] = [];
-  /** Requests to hosts or paths no handler answered. */
-  readonly unhandled: UpstreamRequest[] = [];
+  private readonly violations: ContractViolation[] = [];
   private readonly handlers = new Map<string, UpstreamHandler[]>();
   private readonly down = new Set<string>();
   private windows = 0;
@@ -84,6 +107,7 @@ export class UpstreamHub {
     const hub = new UpstreamHub();
     await new Promise<void>((resolve) => hub.proxy.listen(0, "127.0.0.1", resolve));
     hub.proxyPort = (hub.proxy.address() as net.AddressInfo).port;
+    liveHubs.add(hub);
     return hub;
   }
 
@@ -162,8 +186,34 @@ export class UpstreamHub {
       const response = await handler(seen);
       if (response) return response;
     }
-    this.unhandled.push(seen);
+    this.violation(seen, "no fake models this call: the server called a host or path the suite does not expect");
     return jsonResponse(502, { error: `conformance harness: nothing answers ${seen.method} ${host}${seen.path}` });
+  }
+
+  /**
+   * Records that `request` broke `rule` of the real service's contract and
+   * returns `answer`, the real service's answer to it:
+   * `return hub.refuse(request, "…", jsonResponse(400, …))`.
+   */
+  refuse(request: UpstreamRequest, rule: string, answer: Response): Response {
+    this.violation(request, rule);
+    return answer;
+  }
+
+  /** Records that `request` broke `rule` of the real service's contract. */
+  violation(request: UpstreamRequest, rule: string): void {
+    this.violations.push({ host: request.host, method: request.method, path: request.path, rule });
+  }
+
+  /**
+   * Claims the violations recorded so far (those `match` accepts, or all),
+   * so they no longer fail the test: for a test that makes the server break
+   * a contract on purpose, and asserts that it did.
+   */
+  takeViolations(match: (violation: ContractViolation) => boolean = () => true): ContractViolation[] {
+    const taken = this.violations.filter(match);
+    for (const violation of taken) this.violations.splice(this.violations.indexOf(violation), 1);
+    return taken;
   }
 
   /**
@@ -213,10 +263,10 @@ export class UpstreamHub {
   /** Forgets the request log; handlers stay. */
   clearSeen(): void {
     this.requests.length = 0;
-    this.unhandled.length = 0;
   }
 
   async stop(): Promise<void> {
+    liveHubs.delete(this);
     for (const socket of this.sockets) socket.destroy();
     await new Promise<void>((resolve) => this.proxy.close(() => resolve()));
     await this.tls.stop(true);
