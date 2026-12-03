@@ -242,11 +242,11 @@ describe("admin sources", () => {
     });
 
     test("a blob streaming past 64 MiB cuts the response short", async () => {
-      // The cap is raised by the stream, not by getStream: the handler has
-      // already answered 200 and the response errors mid-stream (see the
-      // comment at the end of handleGetAdminSourcePose). So the pin is that
-      // the body read fails after at most one chunk past the cap — never a
-      // complete body, never a 422.
+      // The cap is raised by the stream, not by `get_stream`: the response
+      // is still a 200 and its body ends short (see the comments in
+      // `handle_get_admin_source_pose`, src/server/src/pipeline/admin.rs).
+      // So the pin is that the body read fails after at most one chunk past
+      // the cap — never a complete body, never a 422.
       const { sourceId } = await setupSource({});
       stack.upstream.r2.lieAboutLength(`poses/${sourceId}.tkp1.gz`, 64 * 1024 * 1024 + 1);
       const res = await fetch(`${stack.anonymous().origin}/api/admin/sources/${sourceId}/pose`, {

@@ -298,7 +298,8 @@ tests assert the code and the PR notes both.
 ## Open questions (design §9)
 
 - The TKP1 fixtures are reimplemented from `POSE_FORMAT.md` plus the codec;
-  cross-check them once against the farm's `decodeTkp1` in a one-off script,
-  not a suite test.
+  cross-check them once against the server's `decode_tkp1`
+  (`src/server/src/ingest/tkp1_codec.rs`) in a one-off script, not a suite
+  test.
 - The untrusted-peer `X-Forwarded-For` branch is untestable over HTTP
   (unit-test only).

@@ -11,8 +11,8 @@ describe("http", () => {
   afterAll(() => stack?.stop());
 
   test("a malformed, array, or empty JSON body on an object POST is 422 VALIDATION_ERROR", async () => {
-    // POST /api/reports needs an object body (readJsonObject returns null
-    // otherwise); auth runs first, so this drives it signed in.
+    // POST /api/reports needs an object body; auth runs first, so this
+    // drives it signed in.
     const { client } = await signIn(stack, randomSub());
     const expected = {
       error: { code: "VALIDATION_ERROR", message: "body must be a JSON object", details: {} },

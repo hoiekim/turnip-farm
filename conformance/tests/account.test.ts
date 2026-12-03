@@ -11,7 +11,7 @@ describe("account", () => {
   });
   afterAll(() => stack?.stop());
 
-  /** Seeds a full account through the API + SQL, the way the unit-test helper does. */
+  /** Seeds a full account through the API + SQL. */
   const seedAccount = async (sub: string) => {
     const { client } = await signIn(stack, sub);
     await consented(client);
