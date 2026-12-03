@@ -165,7 +165,6 @@ export class Stack {
       https_proxy: this.upstream.hub.proxyUrl,
       NO_PROXY: "localhost,127.0.0.1",
       no_proxy: "localhost,127.0.0.1",
-      NODE_EXTRA_CA_CERTS: this.upstream.hub.caPath,
       SSL_CERT_FILE: this.upstream.hub.caPath,
       CLIENT_DIR,
     };
