@@ -2,94 +2,201 @@
 // copy, same structure, same class names. Only the links changed from
 // file names to routes.
 //
-// Note: this page describes the shipped v1 app (fully on-device), as
-// does the source — see turnip-ios docs/PRIVACY.md. Its "no servers in
-// the loop / never uploads anything" wording predates the farm's
-// opt-in contribution flow; the wording update belongs in turnip-ios
-// (PRIVACY.md + site/privacy.html) and re-ports here. Do not edit the
-// claims in this file alone.
+// Keep in sync with turnip-ios docs/PRIVACY.md and site/privacy.html; do
+// not edit the claims in this file alone.
 export function Privacy() {
   return (
     <main className="page">
       <div className="wrap">
         <h1>Privacy Policy</h1>
         <p className="lead">
-          Last updated September 22, 2026. Short version: Turnip doesn&apos;t collect your data.
+          Last updated December 6, 2026. Short version: your videos never leave
+          your iPhone. Core editing, naming, and your Profile run entirely
+          on-device with no account. If you opt in to contributing named clips,
+          Turnip sends pose keypoints, clip windows, trick names, and an Apple
+          account identifier to train Turnip&apos;s trick detection.
         </p>
 
         <div className="faq">
           <div className="faq-item">
-            <h3>What Turnip collects</h3>
+            <h3>What never leaves your iPhone</h3>
             <p>
-              Nothing. Turnip has no accounts, no sign-in, and no analytics.
-              There are no Turnip servers in the loop — the app doesn&apos;t send
-              your videos, clips, or any other data anywhere.
+              Turnip never uploads your videos, video frames, thumbnails, audio,
+              location, contacts, or raw Photos library identifiers. Your
+              Profile — achievements, saved-clip history, whether a clip shows
+              you, and anything learned by on-device personalization — stays on
+              your iPhone. Clips marked as someone else are never contributed.
             </p>
           </div>
 
           <div className="faq-item">
-            <h3>Photos access</h3>
+            <h3>What Turnip collects when you opt in to Contribute named clips</h3>
             <p>
-              Turnip&apos;s video library is your Photos library, so it asks for
-              Photos access to show you your videos and to save the clips it
-              exports. That access is used only on your device, to read the
-              video you pick and write the clips you create.
+              Contributing is optional and off by default. Everything else in
+              Turnip works without an account. If you turn on{" "}
+              <strong>Contribute named clips</strong>, sign in with Apple, and
+              agree on the confirmation sheet, Turnip sends the following over
+              HTTPS to Turnip&apos;s server (<code>turnip.hoie.kim</code>) to train
+              and improve Turnip&apos;s on-device trick-detection model and shared
+              trick vocabulary:
+            </p>
+            <p>
+              <strong>Account identifier:</strong> Sign in with Apple with no
+              name or email scope. Turnip receives only Apple&apos;s opaque per-app
+              user ID (<code>sub</code>) for sign-in, rate limiting, abuse
+              prevention, and account deletion.
+            </p>
+            <p>
+              <strong>Pose keypoints:</strong> whole-session 2D body-joint
+              coordinates (stick-figure keypoints, never pixels or faces) for
+              videos containing clips you named and marked as yourself, keyed by
+              a one-way SHA-256 hash of the video&apos;s identifier. Pose keypoints
+              are <strong>not anonymous</strong>: movement patterns can be
+              identifying, and a sequence can be matched to a video of the same
+              clip.
+            </p>
+            <p>
+              <strong>Clip windows, trick names, and label provenance:</strong>{" "}
+              each contributed clip&apos;s start and end frames, its trick names from
+              Turnip&apos;s shared vocabulary, and how each name was given (typed,
+              picked from the vocabulary, or suggested by the model). A typed
+              name not yet in the vocabulary — or two names you mark as the same
+              trick — is sent on its own as a vocabulary suggestion, with no
+              clip, pose, or source attached.
+            </p>
+            <p>
+              <strong>App Store storefront country (checked, not stored):</strong>{" "}
+              sent when recording consent and registering a source solely to
+              enforce regional availability; checked in memory and never stored.
+            </p>
+            <p>
+              Contributed data is used only for app functionality, abuse
+              prevention, and training Turnip&apos;s trick-detection models. Turnip
+              never sells your data, shows ads, or tracks you across apps or
+              websites.
             </p>
           </div>
 
           <div className="faq-item">
-            <h3>Camera and microphone access</h3>
+            <h3>Consent and 16+ age requirement</h3>
             <p>
-              Requested only if you record a video inside the app instead of
-              picking an existing one. The recording is saved straight to your
-              Photos library, the same as any video shot with the built-in
-              Camera app, and is never sent anywhere else.
+              You must be <strong>16 or older</strong> to contribute clips.
+              Before anything is uploaded, Turnip presents a one-time
+              confirmation sheet per account where you confirm you are 16 or
+              older and tap <strong>Agree and Contribute</strong>. The server
+              records your agreement with the disclosure version shown; if the
+              terms change, Turnip asks again before sending more clips. After
+              you agree, named clips marked as you are uploaded in the
+              background when you save. You can turn off{" "}
+              <strong>Contribute named clips</strong> in Settings at any time to
+              stop future uploads and clear anything waiting to send.
             </p>
           </div>
 
           <div className="faq-item">
-            <h3>How your videos are processed</h3>
+            <h3>Retention and deleting your account</h3>
             <p>
-              Trick detection and cropping run entirely on your phone, using a
-              bundled on-device model. Nothing about the video — or the fact
-              that you used the app — leaves the device during that process.
+              Contributions remain linked to your account until you delete it,
+              or until your account has been inactive for{" "}
+              <strong>24 months</strong>, after which the account and its
+              contributions are deleted.
+            </p>
+            <p>
+              You can delete your account at any time in the app under{" "}
+              <strong>Settings &rarr; Contribution &rarr; Delete My Account</strong>.
+              Deleting your account deletes your account record and all
+              contributions linked to it — including contributions from earlier
+              installs.
+            </p>
+            <p>
+              <strong>What remains after deletion:</strong> trick-detection
+              models already trained on contributed data stay as they are, and
+              routine server backups may retain deleted data for up to{" "}
+              <strong>30 days</strong> before expiring.
             </p>
           </div>
 
           <div className="faq-item">
-            <h3>Third parties</h3>
+            <h3>Regional availability (EU, EEA, and UK exclusion)</h3>
             <p>
-              Turnip uses no third-party analytics or advertising SDKs. The
-              only bundled dependency is an on-device machine-learning
-              library used for pose detection; it doesn&apos;t transmit data
-              anywhere.
+              Contributing clips is not offered on App Store storefronts in the
+              European Union, European Economic Area, or United Kingdom, or
+              when no App Store storefront country is available on the device.
+              Both the app and the server enforce this restriction.
+            </p>
+          </div>
+
+          <div className="faq-item">
+            <h3>Vocabulary and model update checks</h3>
+            <p>
+              Whether or not you contribute, the app checks{" "}
+              <code>turnip.hoie.kim</code> over HTTPS for updates to the shared
+              trick vocabulary (at most every six hours) and for new on-device
+              trick-detection models (on launch and foreground). Those requests
+              carry no account token and no user identifier. Standard server
+              access logs are kept for at most 30 days.
+            </p>
+          </div>
+
+          <div className="faq-item">
+            <h3>Device permissions and on-device storage</h3>
+            <p>
+              <strong>Photos access:</strong> used on your device to list your
+              videos, save exported clips, and delete a saved clip&apos;s video from
+              Photos if you explicitly ask Turnip to do so.
+            </p>
+            <p>
+              <strong>Camera and microphone access:</strong> requested only if
+              you record inside the app. Recordings save straight to your Photos
+              library and never leave your iPhone. The in-app camera also reads
+              on-device gravity orientation to level recordings; those readings
+              stay inside your video file or are discarded immediately.
+            </p>
+            <p>
+              <strong>On-device library and caches:</strong> your Profile clip
+              library and stored poses live in the app&apos;s local{" "}
+              <code>Application Support</code> storage (included in your own
+              iCloud or Finder device backups so they survive a reinstall).
+              On-device pose analysis caches, contribution outbox files waiting
+              to upload, and personalization caches are excluded from backups
+              and stay on your device; turning off{" "}
+              <strong>Learn from my clips</strong> in Settings deletes the
+              personalization cache.
+            </p>
+          </div>
+
+          <div className="faq-item">
+            <h3>Third parties and service providers</h3>
+            <p>
+              Turnip includes no third-party analytics or advertising SDKs. The
+              only bundled third-party library is TensorFlow Lite for on-device
+              pose detection; it transmits no data. Opted-in contribution data
+              and model updates are hosted using <strong>DigitalOcean</strong>{" "}
+              (application server and database) and <strong>Cloudflare R2</strong>{" "}
+              (pose blob and model artifact storage), and authentication uses{" "}
+              <strong>Apple</strong> (Sign in with Apple).
             </p>
           </div>
 
           <div className="faq-item">
             <h3>Children&apos;s privacy</h3>
             <p>
-              Because Turnip collects no data from anyone, it collects no
-              data from children either.
-            </p>
-          </div>
-
-          <div className="faq-item">
-            <h3>Future versions</h3>
-            <p>
-              A future version of Turnip is expected to add an optional,
-              explicit opt-in for uploading clips to a community feature.
-              That version will ship its own update to this policy before any
-              upload happens — today&apos;s app never uploads anything.
+              Core on-device editing collects no personal data. Contributing
+              clips requires confirming you are 16 or older, and Turnip does not
+              knowingly collect personal data from children under 16. If you
+              believe someone under 16 has contributed data, email{" "}
+              <a href="mailto:turnip@hoie.kim">turnip@hoie.kim</a> and we will
+              remove it.
             </p>
           </div>
 
           <div className="faq-item">
             <h3>Questions</h3>
             <p>
-              Reach out any time — see the <a href="/support">support page</a>{" "}
-              for contact options. The full technical breakdown behind this
-              summary is kept up to date in the{" "}
+              Reach out any time — see the <a href="/support">support page</a> or
+              email <a href="mailto:turnip@hoie.kim">turnip@hoie.kim</a>. The
+              full technical breakdown behind this policy is kept up to date in
+              the{" "}
               <a href="https://github.com/hoiekim/turnip-ios/blob/main/docs/PRIVACY.md">
                 source repo
               </a>

@@ -293,6 +293,10 @@ main.page > .wrap > p.lead {
   font-size: 15px;
 }
 
+.faq-item p + p {
+  margin-top: 10px;
+}
+
 footer.site {
   border-top: 1px solid var(--border);
   margin-top: 40px;

@@ -32,8 +32,8 @@ export function Support() {
             <p>
               Turnip&apos;s Home screen is your video library, so it needs Photos
               access to list your videos and to save the clips it exports.
-              Turnip never uploads anything — access is used only on your
-              device.
+              Turnip never uploads your videos — Photos access is used only on
+              your device.
             </p>
           </div>
 
@@ -49,12 +49,15 @@ export function Support() {
           <div className="faq-item">
             <h3>Does Turnip send my videos anywhere?</h3>
             <p>
-              No. Detection and cropping run entirely on your phone. There are
-              no accounts, no uploads, and no analytics. See the{" "}
+              No. Videos never leave your phone, and core editing needs no
+              account. If you opt in to Contribute named clips (16+, outside the
+              EU/EEA/UK), Turnip sends only pose keypoints, clip windows, and
+              trick names to improve trick detection — never video. See the{" "}
+              <a href="/privacy">privacy policy</a> or the{" "}
               <a href="https://github.com/hoiekim/turnip-ios/blob/main/docs/PRIVACY.md">
                 privacy notes
               </a>{" "}
-              in the repo for the full breakdown.
+              for the full breakdown.
             </p>
           </div>
 

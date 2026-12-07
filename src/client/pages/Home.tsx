@@ -68,10 +68,13 @@ export function Home() {
           <p className="section-lead">Turnip processes everything on your phone.</p>
           <div className="privacy-card">
             <ul>
-              <li>No accounts, no sign-in, no analytics.</li>
-              <li>Your videos never leave your phone — there&apos;s no server in the loop.</li>
-              <li>Photos access is used only to show your videos and save the clips you export.</li>
-              <li>Camera and microphone access are requested only if you record inside the app.</li>
+              <li>Your videos never leave your phone — editing, naming, and your Profile run on-device.</li>
+              <li>No account required for core editing, and no third-party analytics or ad tracking.</li>
+              <li>
+                Optional clip contribution (opt-in, 16+, outside the EU/EEA/UK) sends only pose keypoints and
+                trick names — never video.
+              </li>
+              <li>Photos, camera, and microphone access are used only on your device.</li>
             </ul>
           </div>
           <p className="section-link">
