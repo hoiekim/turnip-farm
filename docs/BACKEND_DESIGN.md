@@ -884,11 +884,11 @@ Insert::into("sessions")
 
 **`sources`** — full replace on re-contribution, except ownership and
 `sha256`. Because `hoie-database` has no Postgres `xmax` system column,
-registration runs inside `db.exclusive` and checks the existing row by
-primary key:
+registration runs inside an optimistic `db.transaction` and checks the
+existing row by primary key:
 
 ```text
-in db.exclusive:
+in db.transaction:
   existing = Query::table("sources").key([video_id])
   if existing is None:
     Insert::into("sources")
@@ -937,7 +937,7 @@ runs its retention jobs at startup and every `RETENTION_INTERVAL_MS`
 - Delete `reports` with `created_at < now - 30 days`.
 - Delete `label_candidates` and `synonym_candidates` with
   `submitted_at < now - 30 days`.
-- Delete expired `admin_sessions` (`expires_at < now`) and stale
+- Delete expired `admin_sessions` (`expires_at <= now`) and stale
   `model_training_source_pages` (`staged_at < now - 1 day`).
 - Query up to 100 idle accounts via `users_last_active_at_idx` with
   `last_active_at < sub_calendar_months(now, 24)` (`src/server/src/db.rs`),
@@ -993,8 +993,8 @@ Insert::into("models")
 -- affected() == 0 -> 409 VERSION_EXISTS
 ```
 
-**`model_training_sources`** — written in the same exclusive transaction as
-the `models` insert, only when that insert added a row: the server gathers
+**`model_training_sources`** — written in the same transaction as the
+`models` insert, only when that insert added a row: the server gathers
 inline `training_source_ids` and any staged `model_training_source_pages`
 for `(version, sha256)`, verifies which `source_id`s still exist in
 `sources` (skipping ids of sources deleted since the training run,
@@ -1069,17 +1069,14 @@ in db.read:
   --    Build raw_map (norm(raw) -> greatest-version canonical) and
   --    canonical_map (norm(canonical) -> greatest-version canonical).
 
-  -- 2. Load open quarantine source_ids from data_quarantine_open_uniq
-  --    (every entry has resolved_at IS NULL).
-
-  -- 3. Read sources with sha256 IS NOT NULL and id not in open_quarantine,
-  --    joined with clips (by clips_source_id_idx) and labels (by
-  --    labels_clip_trick_uniq):
-  --      row_cursor = max(s.updated_at, c.updated_at, l.updated_at)
+  -- 2. Read sources with sha256 IS NOT NULL and NOT EXISTS (open quarantine
+  --    row in data_quarantine_open_uniq with resolved_at IS NULL), joined with
+  --    clips (by clips_source_id_idx) and labels (by labels_clip_trick_uniq):
+  --      row_cursor = greatest(s.updated_at, c.updated_at, l.updated_at)
   --      canonical  = raw_map.get(norm(l.trick_name))
   --                     .or_else(|| canonical_map.get(norm(l.trick_name)))
   --    Filter (row_cursor, c.id, l.trick_name) > since_cursor.
-  --    Sort ascending by (row_cursor, c.id, l.trick_name).
+  --    Order ascending by (row_cursor, c.id, l.trick_name).
   --    Take at most 10,000 rows (EXPORT_PAGE_LIMIT).
 ```
 

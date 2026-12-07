@@ -123,6 +123,7 @@ describe("quarantine", () => {
     const row = await stack.db.queryOpt(
       Query.table("data_quarantine")
         .filter(col("source_id").eq(sourceId))
+        .filter(col("metrics").isNotNull())
         .columns(["metrics"]),
     );
     expect(row).not.toBeNull();

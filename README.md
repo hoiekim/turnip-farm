@@ -119,10 +119,11 @@ src/
                    shell (header/footer) and pathname router
     admin/         the admin pages' API calls, the pose player (with its TKP1 decoder)
                    and the synonyms view
-scripts/           maintainer scripts, run with bun run (see Moderation)
-  lib/             what they run: moderation, vocabulary candidates and merges, the
-                   holdout flag, the segment-blob purge (§1.2.24), and the one-shot
-                   Postgres-to-hoie-database migrator; tests next to the code
+scripts/           maintainer scripts, run with bun run (see Moderation), plus the
+                   one-shot Postgres-to-hoie-database migrator (migrate-from-postgres.ts)
+  lib/             what the maintainer scripts run: moderation, vocabulary candidates
+                   and merges, the holdout flag, and the segment-blob purge (§1.2.24);
+                   tests next to the code
 conformance/       the HTTP test suite, run against the server (conformance/README.md)
 db/
   schema.test.ts   checks a migrated database against BACKEND_DESIGN.md §3
@@ -166,7 +167,7 @@ http://localhost:5173 (the status page at /status). In production
 | `bun run start`       | Build, then run `build/server/turnip-farm-server` (serves the client at `/`) |
 | `bun run dev`         | API + Vite dev server on :5173 (proxies `/api`) |
 | `bun run db:migrate`  | Create tables/indexes and seed v1 taxonomy on `DATABASE_URL` |
-| `bun run db:migrate-from-postgres` | Copy existing Postgres 16 data (`POSTGRES_URL`) into `DATABASE_URL` |
+| `bun run db:migrate-from-postgres` | Copy existing Postgres 16 data (`SOURCE_POSTGRES_URL`) into `TARGET_DATABASE_URL` |
 
 ### Database
 

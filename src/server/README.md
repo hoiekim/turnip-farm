@@ -251,7 +251,7 @@ decoded-content equality.
   cannot carry a stream error, so the capped R2 stream (≤64 MiB,
   admin-only) is collected first and sent as a single chunk. Model
   publish consumes every staged page for the version inside the same
-  exclusive transaction as the `models` insert. `hoie-database-client`
+  transaction as the `models` insert. `hoie-database-client`
   binds typed `Value`s directly (`Json`, `Timestamp`, `Uuid`, `Int` as
   `i64`, `Float` as `f64`, `List<Text>`); timestamp formatting uses
   `db::format_timestamp_us` (microsecond UTC for export cursors) and

@@ -414,7 +414,7 @@ For an environment that still holds PostgreSQL 16 data from before the
 
 ### Moving `hoie-database` to a dedicated host
 
-When the time comes: provision `hoie/database:0.1.4` on the new host with
+When the time comes: provision `hoie/database:0.1.4-tls` on the new host with
 TLS (`DATABASE_TLS_CERT` / `DATABASE_TLS_KEY`), stream a backup with
 `database dump` / `database restore` (§3), update `DATABASE_URL` (adding
 `?tls=on` or `?tls_ca=<path>`), run `turnip-farm-server migrate --wait`
