@@ -494,14 +494,14 @@ async fn set_admin_holdout(
 /// presigned R2 URL needs a CORS rule on the bucket, which the app's
 /// downloads do not.
 ///
-/// The foundation's response body type cannot carry a stream error
-/// (`UnsyncBoxBody<Bytes, Infallible>`), so the blob is collected up to the
-/// 64 MiB cap first and then sent. The pinned behaviour is preserved
-/// exactly: a blob that streams past the cap answers 200 and its body read
-/// fails after at most one chunk past the cap — here by declaring a
-/// Content-Length one byte past the collected bytes, so the connection
-/// aborts once they are read. The buffer is bounded by the cap on an
-/// admin-only endpoint.
+/// The response body type (`errors::Body`, an
+/// `UnsyncBoxBody<Bytes, Infallible>`) cannot carry a stream error, so the
+/// blob is collected up to the 64 MiB cap first and then sent. A blob that
+/// streams past the cap answers 200 and its body read fails after at most
+/// one chunk past the cap (`conformance/tests/admin-sources.test.ts` pins
+/// this): the response declares a Content-Length one byte past the
+/// collected bytes, so the connection aborts once they are read. The buffer
+/// is bounded by the cap on an admin-only endpoint.
 pub async fn handle_get_admin_source_pose(
     state: Arc<AppState>,
     request: Request,
@@ -558,8 +558,8 @@ async fn get_admin_source_pose(
             "The pose blob is not in storage",
         ));
     };
-    // The response pulls from R2 as the browser reads. A body over the cap
-    // that didn't declare its length errors mid-stream, cutting the response short.
+    // A body over the cap that didn't declare its length errors mid-stream;
+    // what was read by then is sent, cut short (below).
     let mut bytes: Vec<u8> = Vec::new();
     let mut truncated = false;
     while let Some(chunk) = stream.next().await {

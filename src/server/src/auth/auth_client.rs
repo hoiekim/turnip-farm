@@ -18,9 +18,9 @@
 //!   keys already held keep verifying.
 //!
 //! The cache lives in a per-process registry keyed by the admin config
-//! (`AuthClient::for_state`), because the foundation's `AppState` carries
-//! no auth-client slot — the reserved `jwks_cache` slot stays with the
-//! Apple builder. One server process has one admin config, so the registry
+//! (`AuthClient::for_state`), because `AppState` has no auth-client field;
+//! its `jwks_cache` is the Apple identity-token verifier's (`auth/apple.rs`).
+//! One server process has one admin config, so the registry
 //! holds one entry in production; `AuthClient::new` (fresh cache, no
 //! registry) is the constructor unit tests use.
 

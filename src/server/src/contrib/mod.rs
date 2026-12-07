@@ -278,7 +278,7 @@ pub fn take_user_rate_limit(state: &AppState, user_id: &str) -> Option<Response<
 pub use crate::pipeline::authenticate_pipeline;
 
 // ---------------------------------------------------------------------------
-// R2 clients (share the foundation's HTTP client: proxy + harness CA)
+// R2 clients (share `AppState::http_client`: proxy + harness CA)
 // ---------------------------------------------------------------------------
 
 pub fn r2_config(state: &AppState) -> R2Config {
