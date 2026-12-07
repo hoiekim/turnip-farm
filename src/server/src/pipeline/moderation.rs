@@ -16,9 +16,11 @@
 //! attribution, so the CLI prints the account id without the source id or
 //! anything else about the source.
 
+use hoie_database_client::{Db, DbResult, Query, Update, col, now};
+
 use crate::db::DbPool;
 use crate::errors::ApiError;
-use crate::pipeline::{checkout, db_error};
+use crate::pipeline::db_error;
 
 /// The account that last wrote a source, and whether it is blocked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,21 +36,25 @@ pub async fn attributed_account(
     pool: &DbPool,
     source_id: &str,
 ) -> Result<Option<AttributedAccount>, ApiError> {
-    let client = checkout(pool).await?;
-    let row = client
+    let row = pool
         .query_opt(
-            "SELECT a.user_id, u.is_blocked \
-             FROM source_attribution a \
-             JOIN users u ON u.id = a.user_id \
-             WHERE a.source_id = $1",
-            &[&source_id],
+            Query::table("source_attribution")
+                .alias("a")
+                .key([source_id])
+                .join(Query::table("users").alias("u").key([col("a.user_id")]))
+                .select("user_id", col("a.user_id"))
+                .select("is_blocked", col("u.is_blocked")),
         )
         .await
         .map_err(db_error)?;
-    Ok(row.map(|row| AttributedAccount {
-        user_id: row.get("user_id"),
-        is_blocked: row.get("is_blocked"),
-    }))
+    row.map(|row| -> DbResult<AttributedAccount> {
+        Ok(AttributedAccount {
+            user_id: row.get("user_id")?,
+            is_blocked: row.get("is_blocked")?,
+        })
+    })
+    .transpose()
+    .map_err(db_error)
 }
 
 /// What setting or clearing the block did.
@@ -68,21 +74,22 @@ pub async fn set_blocked(
     user_id: &str,
     blocked: bool,
 ) -> Result<BlockOutcome, ApiError> {
-    let client = checkout(pool).await?;
-    let updated = client
-        .query_opt(
-            "UPDATE users SET is_blocked = $1, updated_at = now() \
-             WHERE id = $2 AND is_blocked <> $1 \
-             RETURNING id",
-            &[&blocked, &user_id],
+    let updated = pool
+        .update(
+            Update::table("users")
+                .key([user_id])
+                .filter(col("is_blocked").ne(blocked))
+                .set("is_blocked", blocked)
+                .set("updated_at", now())
+                .returning(["id"]),
         )
         .await
         .map_err(db_error)?;
-    if updated.is_some() {
+    if !updated.is_empty() {
         return Ok(BlockOutcome::Changed);
     }
-    let existing = client
-        .query_opt("SELECT id FROM users WHERE id = $1", &[&user_id])
+    let existing = pool
+        .query_opt(Query::table("users").key([user_id]).columns(["id"]))
         .await
         .map_err(db_error)?;
     Ok(if existing.is_some() {

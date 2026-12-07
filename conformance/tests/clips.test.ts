@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Query, Uuid, col } from "@hoie/database-client";
 import { consented, randomSub, sourceKey, videoId } from "../harness/apple";
 import { seedClip, seedSession, seedSource } from "../harness/seed/contrib";
 import { startStack, type Stack } from "../harness/stack";
@@ -152,7 +153,7 @@ describe("clips", () => {
       },
     });
     // Nothing was written, and no blob was fetched from R2.
-    expect(await stack.db.query(`SELECT 1 FROM clips WHERE id = $1`, [clipId])).toHaveLength(0);
+    expect(await stack.db.get("clips", [Uuid.parse(clipId)])).toBeNull();
     expect(stack.upstream.hub.seen("turnip-conformance.conformance-account.r2.cloudflarestorage.com").length).toBe(getBefore);
   });
 
@@ -270,6 +271,7 @@ describe("clips", () => {
     const { client, sourceId, key } = await setup();
     const firstId = crypto.randomUUID();
     const secondId = crypto.randomUUID();
+    const pair = [Uuid.parse(firstId), Uuid.parse(secondId)];
     const failed = await client.post("/clips", {
       clips: [
         clipBody(sourceId, key, { clip_id: firstId, labels: [{ name: "cork", origin: "typed" }] }),
@@ -277,7 +279,7 @@ describe("clips", () => {
       ],
     });
     expect(failed.status).toBe(422);
-    expect(await stack.db.query(`SELECT 1 FROM clips WHERE id = ANY($1::uuid[])`, [`{${firstId},${secondId}}`])).toHaveLength(0);
+    expect(await stack.db.count("clips", col("id").inList(pair))).toBe(0);
     // Blob failure on the second source's clip stores nothing either.
     const { client: otherClient, userId: otherUser } = await seedSession(stack, randomSub());
     await consented(otherClient);
@@ -294,12 +296,13 @@ describe("clips", () => {
     expect(blobFailed.json).toEqual({
       error: { code: "BLOB_MISSING", message: `source ${otherSourceId}: blob not ingested yet`, details: {} },
     });
-    expect(await stack.db.query(`SELECT 1 FROM clips WHERE id = ANY($1::uuid[])`, [`{${firstId},${secondId}}`])).toHaveLength(0);
+    expect(await stack.db.count("clips", col("id").inList(pair))).toBe(0);
   });
 
   test("success: clips upsert, label sets replace, provenance is stored, attribution recorded", async () => {
     const { client, userId, sourceId, key } = await setup();
     const clipId = crypto.randomUUID();
+    const clipUuid = Uuid.parse(clipId);
     const result = await client.post("/clips", {
       clips: [
         clipBody(sourceId, key, {
@@ -333,11 +336,12 @@ describe("clips", () => {
         },
       ],
     });
-    const row = await stack.db.one<{ start_frame: number; end_frame: number; auto_detected: boolean; proposal_model_version: string; suggested_names: string[]; suggestions_withheld: boolean }>(
-      `SELECT start_frame, end_frame, auto_detected, proposal_model_version, suggested_names, suggestions_withheld FROM clips WHERE id = $1`,
-      [clipId],
+    const row = await stack.db.queryOne(
+      Query.table("clips")
+        .key([clipUuid])
+        .columns(["start_frame", "end_frame", "auto_detected", "proposal_model_version", "suggested_names", "suggestions_withheld"]),
     );
-    expect(row).toEqual({
+    expect(row.toObject()).toEqual({
       start_frame: 5,
       end_frame: 15,
       auto_detected: true,
@@ -345,16 +349,18 @@ describe("clips", () => {
       suggested_names: ["cork", "gainer"],
       suggestions_withheld: false,
     });
-    const labels = await stack.db.query<{ trick_name: string; origin: string; taxonomy_version: number }>(
-      `SELECT trick_name, origin, taxonomy_version FROM labels WHERE clip_id = $1 ORDER BY trick_name`,
-      [clipId],
+    const labels = await stack.db.query(
+      Query.table("labels")
+        .filter(col("clip_id").eq(clipUuid))
+        .orderBy(col("trick_name").asc())
+        .columns(["trick_name", "origin", "taxonomy_version"]),
     );
-    expect(labels).toEqual([
+    expect(labels.objects()).toEqual([
       { trick_name: "CORK", origin: "model", taxonomy_version: 1 },
       { trick_name: "gainer", origin: "vocabulary", taxonomy_version: 1 },
     ]);
-    const attribution = await stack.db.one(`SELECT user_id FROM source_attribution WHERE source_id = $1`, [sourceId]);
-    expect(attribution?.user_id).toBe(userId);
+    const attribution = await stack.db.get("source_attribution", [sourceId]);
+    expect(attribution?.get("user_id")).toBe(userId);
     // Re-submitting the same clip replaces the label set; an empty set clears it.
     const replaced = await client.post("/clips", {
       clips: [clipBody(sourceId, key, { clip_id: clipId, labels: [{ name: "hook", origin: "typed" }] })],
@@ -363,7 +369,7 @@ describe("clips", () => {
     expect(replaced.body).toEqual({ clips: [{ clip_id: clipId, labels: [{ name: "hook", origin: "typed" }], taxonomy_version: 1 }] });
     const cleared = await client.post("/clips", { clips: [clipBody(sourceId, key, { clip_id: clipId, labels: [] })] });
     expect(cleared.status).toBe(200);
-    expect(await stack.db.query(`SELECT 1 FROM labels WHERE clip_id = $1`, [clipId])).toHaveLength(0);
+    expect(await stack.db.count("labels", col("clip_id").eq(clipUuid))).toBe(0);
   });
 
   test("blob-verification slots: 2 concurrent + 8 queued, the 11th concurrent submission is 429", async () => {
@@ -493,13 +499,13 @@ describe("clips", () => {
         labels: [{ name: "cork", origin: "model" }],
         taxonomy_version: 1,
       });
-      const labels = await stack.db.query(`SELECT trick_name FROM labels WHERE clip_id = $1`, [clipId]);
-      expect(labels).toHaveLength(1);
-      const attribution = await stack.db.one(`SELECT user_id FROM source_attribution WHERE source_id = $1`, [sourceId]);
-      expect(attribution?.user_id).toBe(userId);
+      const clipUuid = Uuid.parse(clipId);
+      expect(await stack.db.count("labels", col("clip_id").eq(clipUuid))).toBe(1);
+      const attribution = await stack.db.get("source_attribution", [sourceId]);
+      expect(attribution?.get("user_id")).toBe(userId);
       const cleared = await client.post(`/clips/${clipId}/labels`, { source_key: key, labels: [] });
       expect(cleared.status).toBe(200);
-      expect(await stack.db.query(`SELECT 1 FROM labels WHERE clip_id = $1`, [clipId])).toHaveLength(0);
+      expect(await stack.db.count("labels", col("clip_id").eq(clipUuid))).toBe(0);
     });
 
     test("concurrent label replaces are consistent: every request answers, the stored set is a subset of what was submitted", async () => {
@@ -525,24 +531,27 @@ describe("clips", () => {
       // Replaces of one clip serialize on the clip row, so the stored set
       // is what the last one wrote: a non-empty subset of the submitted
       // names, never a duplicate, never a label nobody sent.
-      const rows = await stack.db.query<{ trick_name: string }>(
-        `SELECT trick_name FROM labels WHERE clip_id = $1 ORDER BY trick_name`,
-        [clipId],
+      const rows = await stack.db.query(
+        Query.table("labels")
+          .filter(col("clip_id").eq(Uuid.parse(clipId)))
+          .orderBy(col("trick_name").asc())
+          .columns(["trick_name"]),
       );
-      expect(rows.length).toBeGreaterThan(0);
-      expect(rows.length).toBeLessThanOrEqual(names.length);
-      expect(new Set(rows.map((r) => r.trick_name)).size).toBe(rows.length);
-      for (const row of rows) expect(names).toContain(row.trick_name);
+      const storedNames = rows.column("trick_name") as string[];
+      expect(storedNames.length).toBeGreaterThan(0);
+      expect(storedNames.length).toBeLessThanOrEqual(names.length);
+      expect(new Set(storedNames).size).toBe(storedNames.length);
+      for (const name of storedNames) expect(names).toContain(name);
     });
 
     test("concurrent same-label replaces all succeed (issue #97): five parallel replaces with the same label set", async () => {
       const { client, key, clipId } = await setupClip();
       // Without a clip-row lock, concurrent identical replaces (DELETE +
       // INSERT) collide on labels_clip_trick_uniq and the losers answer
-      // 500. The server locks the clip row (SELECT ... FOR UPDATE) before
-      // the DELETE, so the replaces serialize and every one answers 200
-      // with the stored set exactly that one label, no dupes. Which
-      // replace lands last is racy: the assertion is on the outcome.
+      // 500. The server locks the clip row before the DELETE, so the
+      // replaces serialize and every one answers 200 with the stored set
+      // exactly that one label, no dupes. Which replace lands last is racy:
+      // the assertion is on the outcome.
       const results = await Promise.all(
         Array.from({ length: 5 }, () =>
           client.post(
@@ -559,11 +568,13 @@ describe("clips", () => {
           taxonomy_version: 1,
         });
       }
-      const rows = await stack.db.query<{ trick_name: string }>(
-        `SELECT trick_name FROM labels WHERE clip_id = $1 ORDER BY trick_name`,
-        [clipId],
+      const rows = await stack.db.query(
+        Query.table("labels")
+          .filter(col("clip_id").eq(Uuid.parse(clipId)))
+          .orderBy(col("trick_name").asc())
+          .columns(["trick_name"]),
       );
-      expect(rows).toEqual([{ trick_name: "cork" }]);
+      expect(rows.objects()).toEqual([{ trick_name: "cork" }]);
     });
   });
 });

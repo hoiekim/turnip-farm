@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Query, Update, Uuid, col } from "@hoie/database-client";
 import { consented, randomSub, sourceKey, videoId } from "../harness/apple";
 import { seedClip, seedSession, seedSource, seedStagedBlob } from "../harness/seed/contrib";
 import { seedModel } from "../harness/seed/pipeline";
@@ -160,13 +161,14 @@ describe("sources", () => {
       upload_expires_at: result.body.upload_expires_at,
       blob_present: false,
     });
-    const row = await stack.db.one<{ frame_count: number; sample_rate: number; sha256: string | null }>(
-      `SELECT frame_count, sample_rate, sha256 FROM sources WHERE id = $1`,
-      [body.video_id],
+    const row = await stack.db.queryOne(
+      Query.table("sources")
+        .key([body.video_id as string])
+        .columns(["frame_count", "sample_rate", "sha256"]),
     );
-    expect(row).toEqual({ frame_count: 100, sample_rate: 10, sha256: null });
-    const attribution = await stack.db.one(`SELECT user_id FROM source_attribution WHERE source_id = $1`, [body.video_id]);
-    expect(attribution?.user_id).toBe(userId);
+    expect(row.toObject()).toEqual({ frame_count: 100, sample_rate: 10, sha256: null });
+    const attribution = await stack.db.get("source_attribution", [body.video_id as string]);
+    expect(attribution?.get("user_id")).toBe(userId);
   });
 
   test("re-contribution with the same key is 200, fields updated, sha256 preserved, attribution re-pointed", async () => {
@@ -180,22 +182,21 @@ describe("sources", () => {
     });
     expect(firstResult.status).toBe(201);
     // Ingest the blob out-of-band, so the re-contribution must preserve the digest.
-    await stack.db.query(`UPDATE sources SET sha256 = $1 WHERE id = $2`, [await sha256Hex(staged), sourceId]);
+    await stack.db.update(Update.table("sources").key([sourceId]).set("sha256", await sha256Hex(staged)));
     stack.upstream.r2.put(`poses/${sourceId}.tkp1.gz`, staged, null, "application/gzip");
     const again = await second.client.post("/sources", {
       video_id: sourceId, source_key: key, frame_count: 200, sample_rate: 24, keypoint_format: "tkp1", storefront_country: "USA",
     });
     expect(again.status).toBe(200);
     expect(again.body.blob_present).toBe(true);
-    const row = await stack.db.one<{ frame_count: number; sample_rate: number; sha256: string | null }>(
-      `SELECT frame_count, sample_rate, sha256 FROM sources WHERE id = $1`,
-      [sourceId],
+    const row = await stack.db.queryOne(
+      Query.table("sources").key([sourceId]).columns(["frame_count", "sample_rate", "sha256"]),
     );
-    expect(row?.frame_count).toBe(200);
-    expect(row?.sample_rate).toBe(24);
-    expect(row?.sha256).not.toBeNull();
-    const attribution = await stack.db.one(`SELECT user_id FROM source_attribution WHERE source_id = $1`, [sourceId]);
-    expect(attribution?.user_id).toBe(second.userId);
+    expect(row.int("frame_count")).toBe(200);
+    expect(row.get("sample_rate")).toBe(24);
+    expect(row.get("sha256")).not.toBeNull();
+    const attribution = await stack.db.get("source_attribution", [sourceId]);
+    expect(attribution?.get("user_id")).toBe(second.userId);
   });
 
   test("re-contribution under another key is 409 SOURCE_ALREADY_CLAIMED and the row is unchanged", async () => {
@@ -212,8 +213,8 @@ describe("sources", () => {
     expect(second.json).toEqual({
       error: { code: "SOURCE_ALREADY_CLAIMED", message: "This source is already claimed under another key", details: {} },
     });
-    const row = await stack.db.one<{ frame_count: number }>(`SELECT frame_count FROM sources WHERE id = $1`, [sourceId]);
-    expect(row?.frame_count).toBe(100);
+    const row = await stack.db.get("sources", [sourceId]);
+    expect(row?.int("frame_count")).toBe(100);
   });
 
   test("two clients claiming the same source at once: exactly one wins, the other is 409", async () => {
@@ -241,10 +242,10 @@ describe("sources", () => {
     });
     const winnerFrameCount = a.status === 201 ? 100 : 200;
     const winnerUserId = a.status === 201 ? first.userId : second.userId;
-    const row = await stack.db.one<{ frame_count: number }>(`SELECT frame_count FROM sources WHERE id = $1`, [sourceId]);
-    expect(row?.frame_count).toBe(winnerFrameCount);
-    const attribution = await stack.db.one<{ user_id: string }>(`SELECT user_id FROM source_attribution WHERE source_id = $1`, [sourceId]);
-    expect(attribution?.user_id).toBe(winnerUserId);
+    const row = await stack.db.get("sources", [sourceId]);
+    expect(row?.int("frame_count")).toBe(winnerFrameCount);
+    const attribution = await stack.db.get("source_attribution", [sourceId]);
+    expect(attribution?.get("user_id")).toBe(winnerUserId);
   });
 
   describe("GET /api/sources/:id", () => {
@@ -301,7 +302,11 @@ describe("sources", () => {
       expect(typeof clips[0]!.labels[0]!.created_at).toBe("string");
       expect(clips[1]!.labels.map((l) => l.name)).toEqual(["hook"]);
       // With equal created_at the tie-break is lower(name): cork before gainer.
-      await stack.db.query(`UPDATE labels SET created_at = '2026-01-01T00:00:00Z' WHERE clip_id = $1`, [clipA]);
+      await stack.db.update(
+        Update.table("labels")
+          .filter(col("clip_id").eq(Uuid.parse(clipA)))
+          .set("created_at", new Date("2026-01-01T00:00:00Z")),
+      );
       const retied = await client.get(`/sources/${sourceId}`, { headers: { "Source-Key": key } });
       const retiedClips = retied.body.clips as { id: string; labels: { name: string }[] }[];
       expect(retiedClips[0]!.labels.map((l) => l.name)).toEqual(["cork", "gainer"]);
@@ -372,8 +377,7 @@ describe("sources", () => {
       expect(result.json).toEqual({
         error: { code: "INTERNAL", message: "Could not delete the stored blob; retry later", details: {} },
       });
-      const row = await stack.db.one(`SELECT id FROM sources WHERE id = $1`, [sourceId]);
-      expect(row).toBeDefined();
+      expect(await stack.db.get("sources", [sourceId])).not.toBeNull();
       const retry = await client.delete(`/sources/${sourceId}`, { headers: { "Source-Key": key } });
       expect(retry.status).toBe(204);
     });
@@ -389,13 +393,9 @@ describe("sources", () => {
       const result = await client.delete(`/sources/${sourceId}`, { headers: { "Source-Key": key } });
       expect(result.status).toBe(204);
       expect(result.text).toBe("");
-      for (const [table, where] of [
-        ["sources", `id = '${sourceId}'`],
-        ["clips", `id = '${clipId}'`],
-        ["source_attribution", `source_id = '${sourceId}'`],
-      ] as const) {
-        expect(await stack.db.query(`SELECT 1 FROM ${table} WHERE ${where}`)).toHaveLength(0);
-      }
+      expect(await stack.db.get("sources", [sourceId])).toBeNull();
+      expect(await stack.db.get("clips", [Uuid.parse(clipId)])).toBeNull();
+      expect(await stack.db.get("source_attribution", [sourceId])).toBeNull();
       expect(stack.upstream.r2.get(`poses/${sourceId}.tkp1.gz`)).toBeUndefined();
       expect(stack.upstream.r2.get(`staging/${sourceId}.tkp1.gz`)).toBeUndefined();
     });

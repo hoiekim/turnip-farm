@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Insert, Query, Timestamp, Update, col, hours, max, now, type Uuid } from "@hoie/database-client";
 import { ADMIN_COOKIE, seedAdminSession } from "../harness/admin";
 import { randomSub, sourceKey, videoId } from "../harness/apple";
 import { candidateHash, seedClip, seedSession, seedSource } from "../harness/seed/contrib";
@@ -41,7 +42,7 @@ describe("admin sources", () => {
       createdAt: options.createdAt,
     });
     if (options.ingestedAt !== undefined) {
-      await stack.db.query(`UPDATE sources SET ingested_at = $1 WHERE id = $2`, [options.ingestedAt, sourceId]);
+      await stack.db.update(Update.table("sources").key([sourceId]).set("ingested_at", options.ingestedAt));
     }
     const clipId = options.labels
       ? await seedClip(stack, sourceId, { startFrame: 0, endFrame: 10, labels: options.labels })
@@ -80,7 +81,7 @@ describe("admin sources", () => {
       const quarantined = await setupSource({});
       await seedQuarantine(stack, quarantined.sourceId, { reason: "regression" });
       const un_ingested = await setupSource({});
-      await stack.db.query(`UPDATE sources SET sha256 = NULL WHERE id = $1`, [un_ingested.sourceId]);
+      await stack.db.update(Update.table("sources").key([un_ingested.sourceId]).set("sha256", null));
       const result = await admin.get(`//api/admin/sources?holdout=all`);
       expect(result.status).toBe(200);
       expect(result.headers.get("cache-control")).toBe("no-store");
@@ -182,14 +183,18 @@ describe("admin sources", () => {
       const { sourceId } = await setupSource({ holdout: false, labels: [{ name: "cork", origin: "typed" }] });
       // Backdate the row an hour so the PUT must move updated_at to pass:
       // a server that never touched it would leave the old timestamp.
-      const hourAgo = "now() - interval '1 hour'";
-      await stack.db.query(`UPDATE sources SET updated_at = ${hourAgo} WHERE id = $1`, [sourceId]);
-      await stack.db.query(`UPDATE clips SET updated_at = ${hourAgo} WHERE source_id = $1`, [sourceId]);
-      await stack.db.query(
-        `UPDATE labels SET updated_at = ${hourAgo} WHERE clip_id IN (SELECT id FROM clips WHERE source_id = $1)`,
-        [sourceId],
+      const hourAgo = now().sub(hours(1));
+      await stack.db.update(Update.table("sources").key([sourceId]).set("updated_at", hourAgo));
+      await stack.db.update(Update.table("clips").filter(col("source_id").eq(sourceId)).set("updated_at", hourAgo));
+      const clipIds = (
+        await stack.db.query(Query.table("clips").filter(col("source_id").eq(sourceId)).columns(["id"]))
+      ).column("id") as Uuid[];
+      if (clipIds.length > 0) {
+        await stack.db.update(Update.table("labels").filter(col("clip_id").inList(clipIds)).set("updated_at", hourAgo));
+      }
+      const before = await stack.db.queryOne(
+        Query.table("sources").key([sourceId]).columns(["updated_at"]),
       );
-      const before = await stack.db.one<{ updated_at: Date }>(`SELECT updated_at FROM sources WHERE id = $1`, [sourceId]);
       // The export cursor taken before the PUT: the row must reappear past
       // it once the PUT moves updated_at to now.
       const exportBefore = await stack.pipeline().get("/labels/export");
@@ -199,9 +204,13 @@ describe("admin sources", () => {
       expect(put.status).toBe(200);
       expect(put.body).toEqual({ source_id: sourceId, holdout: true, changed: true });
       expect(put.headers.get("cache-control")).toBe("no-store");
-      const afterPut = await stack.db.one<{ updated_at: Date; holdout: boolean }>(`SELECT updated_at, holdout FROM sources WHERE id = $1`, [sourceId]);
-      expect(afterPut!.holdout).toBe(true);
-      expect(afterPut!.updated_at.getTime()).toBeGreaterThan(before!.updated_at.getTime());
+      const afterPut = await stack.db.queryOne(
+        Query.table("sources").key([sourceId]).columns(["updated_at", "holdout"]),
+      );
+      expect(afterPut.get("holdout")).toBe(true);
+      expect((afterPut.get("updated_at") as Timestamp).micros).toBeGreaterThan(
+        (before.get("updated_at") as Timestamp).micros,
+      );
       const exportAfter = await stack.pipeline().get("/labels/export", { query: { since: cursorBefore } });
       const rowsAfter = exportAfter.body.rows as { source_id: string }[];
       expect(rowsAfter.map((r) => r.source_id)).toContain(sourceId);
@@ -225,14 +234,18 @@ describe("admin sources", () => {
 
     test("sha256 NULL is 422 BLOB_MISSING; a missing fake blob is 422 BLOB_MISSING", async () => {
       const un_ingested = await setupSource({});
-      await stack.db.query(`UPDATE sources SET sha256 = NULL WHERE id = $1`, [un_ingested.sourceId]);
+      await stack.db.update(Update.table("sources").key([un_ingested.sourceId]).set("sha256", null));
       const missing = await admin.get(`//api/admin/sources/${un_ingested.sourceId}/pose`);
       expect(missing.status).toBe(422);
       expect(missing.json).toEqual({
         error: { code: "BLOB_MISSING", message: "The pose blob is not ingested yet", details: {} },
       });
       const { sourceId } = await setupSource({});
-      await stack.db.query(`UPDATE sources SET sha256 = $1 WHERE id = $2`, [await sha256Hex(encodeStagedTkp1({ frameCount: 10, rateHz: 10 })), sourceId]);
+      await stack.db.update(
+        Update.table("sources")
+          .key([sourceId])
+          .set("sha256", await sha256Hex(encodeStagedTkp1({ frameCount: 10, rateHz: 10 }))),
+      );
       stack.upstream.r2.delete(`poses/${sourceId}.tkp1.gz`);
       const gone = await admin.get(`//api/admin/sources/${sourceId}/pose`);
       expect(gone.status).toBe(422);
@@ -292,9 +305,13 @@ describe("admin sources", () => {
     const seedPair = async (name: string, sameAs: string, accounts: number, submittedAt = new Date("2026-01-02T03:04:05.123456Z")) => {
       for (let i = 0; i < accounts; i++) {
         const hash = await candidateHash(`synonym-user-${name}-${sameAs}-${i}`);
-        await stack.db.query(
-          `INSERT INTO synonym_candidates (name, same_as, account_hash, submitted_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
-          [name, sameAs, hash, submittedAt],
+        await stack.db.insert(
+          Insert.into("synonym_candidates")
+            .set("name", name)
+            .set("same_as", sameAs)
+            .set("account_hash", hash)
+            .set("submitted_at", submittedAt)
+            .onConflictDoNothing(),
         );
       }
     };
@@ -378,12 +395,16 @@ describe("admin sources", () => {
     });
 
     test("two names already one trick answer merged false and change nothing", async () => {
-      const before = await stack.db.one<{ n: number }>(`SELECT max(taxonomy_version)::int AS n FROM label_taxonomy`);
+      const before = await stack.db.queryOne(
+        Query.table("label_taxonomy").select("n", max(col("taxonomy_version"))),
+      );
       const result = await admin.post("//api/admin/merges", { name: "cork", same_as: "corkscrew" }, { headers: originHeaders() });
       expect(result.status).toBe(200);
       expect(result.body).toEqual({ merged: false, name: "cork", canonical: "cork" });
-      const after = await stack.db.one<{ n: number }>(`SELECT max(taxonomy_version)::int AS n FROM label_taxonomy`);
-      expect(after?.n).toBe(before?.n);
+      const after = await stack.db.queryOne(
+        Query.table("label_taxonomy").select("n", max(col("taxonomy_version"))),
+      );
+      expect(after.int("n")).toBe(before.int("n"));
     });
 
     test("a real merge remaps at a new version and drops the candidates it settles", async () => {
@@ -391,10 +412,14 @@ describe("admin sources", () => {
       // "raiz flip" → "raiz" pair would otherwise be dropped by this merge
       // too and change synonyms_dropped.
       const hash = await candidateHash("merge-user");
-      await stack.db.query(`INSERT INTO label_candidates (name, account_hash) VALUES ('sideflip', $1)`, [hash]);
-      await stack.db.query(
-        `INSERT INTO synonym_candidates (name, same_as, account_hash) VALUES ('sideflip', 'side flip', $1), ('side flip', 'sideflip', $1)`,
-        [hash],
+      await stack.db.insert(
+        Insert.into("label_candidates").set("name", "sideflip").set("account_hash", hash),
+      );
+      await stack.db.insert(
+        Insert.into("synonym_candidates")
+          .columns(["name", "same_as", "account_hash"])
+          .values(["sideflip", "side flip", hash])
+          .values(["side flip", "sideflip", hash]),
       );
       const result = await admin.post("//api/admin/merges", { name: "sideflip", same_as: "side flip" }, { headers: originHeaders() });
       expect(result.status).toBe(200);
@@ -407,16 +432,18 @@ describe("admin sources", () => {
         synonyms_dropped: 2,
         candidates_dropped: 1,
       });
-      const rows = await stack.db.query<{ raw: string; canonical: string; taxonomy_version: number }>(
-        `SELECT raw, canonical, taxonomy_version FROM label_taxonomy WHERE taxonomy_version = 2 ORDER BY raw`,
-        [],
+      const rows = await stack.db.query(
+        Query.table("label_taxonomy")
+          .filter(col("taxonomy_version").eq(2))
+          .orderBy(col("raw").asc())
+          .columns(["raw", "canonical", "taxonomy_version"]),
       );
-      expect(rows).toEqual([
+      expect(rows.objects()).toEqual([
         { raw: "side flip", canonical: "side flip", taxonomy_version: 2 },
         { raw: "sideflip", canonical: "side flip", taxonomy_version: 2 },
       ]);
-      expect(await stack.db.query(`SELECT 1 FROM label_candidates WHERE lower(name) = 'sideflip'`)).toHaveLength(0);
-      expect(await stack.db.query(`SELECT 1 FROM synonym_candidates WHERE lower(name) = 'sideflip'`)).toHaveLength(0);
+      expect(await stack.db.count("label_candidates", col("name").lower().eq("sideflip"))).toBe(0);
+      expect(await stack.db.count("synonym_candidates", col("name").lower().eq("sideflip"))).toBe(0);
     });
 
     test("merging a canonical remaps every raw that resolved to it", async () => {
@@ -433,11 +460,13 @@ describe("admin sources", () => {
         synonyms_dropped: 0,
         candidates_dropped: 0,
       });
-      const rows = await stack.db.query<{ raw: string; canonical: string }>(
-        `SELECT raw, canonical FROM label_taxonomy WHERE taxonomy_version = 3 ORDER BY raw`,
-        [],
+      const rows = await stack.db.query(
+        Query.table("label_taxonomy")
+          .filter(col("taxonomy_version").eq(3))
+          .orderBy(col("raw").asc())
+          .columns(["raw", "canonical"]),
       );
-      expect(rows).toEqual([
+      expect(rows.objects()).toEqual([
         { raw: "cork", canonical: "gainer" },
         { raw: "corkscrew", canonical: "gainer" },
       ]);

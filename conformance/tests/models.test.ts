@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Query, col } from "@hoie/database-client";
 import { randomSub, sourceKey, videoId } from "../harness/apple";
 import { seedSession, seedSource } from "../harness/seed/contrib";
 import { seedModel, seedTaxonomyRow, seedTrainingSourcePage } from "../harness/seed/pipeline";
@@ -201,18 +202,24 @@ describe("models", () => {
         promoted_at: expect.any(String),
         training_sources_recorded: 2,
       });
-      const recorded = await stack.db.query<{ source_id: string }>(
-        `SELECT source_id FROM model_training_sources WHERE model_version = 'trick-v1' ORDER BY source_id`,
-        [],
+      const recorded = await stack.db.query(
+        Query.table("model_training_sources")
+          .filter(col("model_version").eq("trick-v1"))
+          .orderBy(col("source_id").asc())
+          .columns(["source_id"]),
       );
-      expect(recorded.map((r) => r.source_id).sort()).toEqual([firstId, secondId].sort());
-      const row = await stack.db.one<{ byte_size: number; min_client_version: string; input_desc: string }>(
-        `SELECT byte_size, min_client_version, input_desc FROM models WHERE version = 'trick-v1'`,
-        [],
+      expect((recorded.column("source_id") as string[]).sort()).toEqual([firstId, secondId].sort());
+      const row = await stack.db.queryOpt(
+        Query.table("models")
+          .filter(col("version").eq("trick-v1"))
+          .columns(["byte_size", "min_client_version", "input_desc", "output_desc", "val_metrics", "name_metrics"]),
       );
-      expect(Number(row?.byte_size)).toBe(12345);
-      expect(row?.min_client_version).toBe("1.2.0");
-      expect(JSON.parse(row!.input_desc)).toEqual({ keypoints: 17 });
+      expect(row?.int("byte_size")).toBe(12345);
+      expect(row?.get("min_client_version")).toBe("1.2.0");
+      expect(row?.get("input_desc")).toEqual({ keypoints: 17 });
+      expect(row?.get("output_desc")).toEqual({ tricks: ["cork"] });
+      expect(row?.get("val_metrics")).toEqual({ accuracy: 0.9 });
+      expect(row?.get("name_metrics")).toEqual({ cork: 0.95 });
     });
 
     test("re-publish is 409 VERSION_EXISTS and records nothing", async () => {
@@ -226,8 +233,7 @@ describe("models", () => {
       expect(second.json).toEqual({
         error: { code: "VERSION_EXISTS", message: "version is already published; bump the version instead", details: {} },
       });
-      const recorded = await stack.db.query(`SELECT 1 FROM model_training_sources WHERE model_version = 'trick-v1'`);
-      expect(recorded).toHaveLength(0);
+      expect(await stack.db.count("model_training_sources", col("model_version").eq("trick-v1"))).toBe(0);
     });
 
     test("staged pages join the publish — and pages for the version with a different sha256 are deleted too", async () => {
@@ -249,13 +255,14 @@ describe("models", () => {
       const result = await stack.pipeline().post("/models", body);
       expect(result.status).toBe(201);
       expect(result.body.training_sources_recorded).toBe(2);
-      const recorded = await stack.db.query<{ source_id: string }>(
-        `SELECT source_id FROM model_training_sources WHERE model_version = 'trick-v1' ORDER BY source_id`,
-        [],
+      const recorded = await stack.db.query(
+        Query.table("model_training_sources")
+          .filter(col("model_version").eq("trick-v1"))
+          .orderBy(col("source_id").asc())
+          .columns(["source_id"]),
       );
-      expect(recorded.map((r) => r.source_id).sort()).toEqual([inlineId, matchingId].sort());
-      const pagesLeft = await stack.db.query(`SELECT 1 FROM model_training_source_pages WHERE model_version = 'trick-v1'`);
-      expect(pagesLeft).toHaveLength(0);
+      expect((recorded.column("source_id") as string[]).sort()).toEqual([inlineId, matchingId].sort());
+      expect(await stack.db.count("model_training_source_pages", col("model_version").eq("trick-v1"))).toBe(0);
     });
   });
 
@@ -298,11 +305,12 @@ describe("models", () => {
       });
       expect(result.status).toBe(200);
       expect(result.body).toEqual({ version: "trick-v1", training_sources_staged: 1 });
-      const pages = await stack.db.query<{ source_id: string }>(
-        `SELECT source_id FROM model_training_source_pages WHERE model_version = 'trick-v1'`,
-        [],
+      const pages = await stack.db.query(
+        Query.table("model_training_source_pages")
+          .filter(col("model_version").eq("trick-v1"))
+          .columns(["source_id"]),
       );
-      expect(pages.map((p) => p.source_id)).toEqual([firstId]);
+      expect(pages.column("source_id")).toEqual([firstId]);
       // Once published, staging more pages for the version is 409.
       const published = await stack.pipeline().post("/models", await publishBody());
       expect(published.status).toBe(201);

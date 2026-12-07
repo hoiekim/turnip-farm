@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Insert, col } from "@hoie/database-client";
 import { randomSub, signIn } from "../harness/apple";
 import { seedSession } from "../harness/seed/contrib";
 import { startStack, type Stack } from "../harness/stack";
@@ -13,16 +14,12 @@ describe("auth-signout", () => {
 
   test("204 with a valid token, and the session row is gone", async () => {
     const { client, token } = await seedSession(stack, randomSub());
-    const before = await stack.db.one<{ n: string }>(`SELECT count(*)::int AS n FROM sessions`);
-    expect(Number(before?.n)).toBeGreaterThan(0);
+    expect(await stack.db.count("sessions")).toBeGreaterThan(0);
     const result = await client.post("/auth/signout");
     expect(result.status).toBe(204);
     expect(result.text).toBe("");
-    const row = await stack.db.one(
-      `SELECT id FROM sessions WHERE token_hash = $1`,
-      [await sha256Hex(new TextEncoder().encode(token))],
-    );
-    expect(row).toBeUndefined();
+    const tokenHash = await sha256Hex(new TextEncoder().encode(token));
+    expect(await stack.db.count("sessions", col("token_hash").eq(tokenHash))).toBe(0);
   });
 
   test("204 with no token, with an unknown token, and for a blocked user", async () => {
@@ -31,7 +28,7 @@ describe("auth-signout", () => {
     const unknown = await stack.anonymous().withBearer("A".repeat(43)).post("/auth/signout");
     expect(unknown.status).toBe(204);
     const blocked = randomSub();
-    await stack.db.query(`INSERT INTO users (id, is_blocked) VALUES ($1, true)`, [blocked]);
+    await stack.db.insert(Insert.into("users").set("id", blocked).set("is_blocked", true));
     const { client } = await signIn(stack, blocked);
     const result = await client.post("/auth/signout");
     expect(result.status).toBe(204);

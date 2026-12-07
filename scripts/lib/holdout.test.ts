@@ -1,20 +1,20 @@
 // The curated-holdout flag and its maintainer CLI (BACKEND_DESIGN.md
 // §1.2.28). DB tests run only when TEST_DATABASE_URL names a database.
 
-import { SQL, type TransactionSQL } from "bun";
+import { Client, type Db, Insert, Query, Timestamp, type Transaction, col, float } from "@hoie/database-client";
 import { afterAll, describe, expect, test } from "bun:test";
 import { TEST_DATABASE_URL, inRollback } from "../../db/testing";
 import { setHoldout, sourceHoldoutCli } from "./holdout";
 
 const describeDb = TEST_DATABASE_URL ? describe : describe.skip;
-const sharedSql = TEST_DATABASE_URL ? new SQL(TEST_DATABASE_URL) : (null as unknown as SQL);
-afterAll(async () => {
-  await sharedSql?.end();
+const sharedDb = TEST_DATABASE_URL ? Client.lazy(TEST_DATABASE_URL) : (null as unknown as Client);
+afterAll(() => {
+  sharedDb?.close();
 });
 
 const SOURCE_ID = "a".repeat(64);
 const OTHER_SOURCE = "b".repeat(64);
-const PAST = "2026-10-01T00:00:00.000000Z";
+const PAST = Timestamp.fromDate(new Date("2026-10-01T00:00:00.000Z"));
 
 function capture() {
   const out: string[] = [];
@@ -22,18 +22,27 @@ function capture() {
   return { out, err, io: { out: (l: string) => out.push(l), err: (l: string) => err.push(l) } };
 }
 
-async function seedSource(tx: TransactionSQL, id: string) {
-  await tx`INSERT INTO sources (id, source_key_hash, frame_count, sample_rate, r2_key, updated_at)
-    VALUES (${id}, ${"f".repeat(64)}, 100, 10.0, ${`poses/${id}.tkp1.gz`}, ${PAST}::timestamptz)`;
+async function seedSource(tx: Transaction, id: string) {
+  await tx.insert(
+    Insert.into("sources")
+      .set("id", id)
+      .set("source_key_hash", "f".repeat(64))
+      .set("frame_count", 100)
+      .set("sample_rate", float(10.0))
+      .set("r2_key", `poses/${id}.tkp1.gz`)
+      .set("updated_at", PAST),
+  );
 }
 
-async function stateOf(tx: TransactionSQL, id: string) {
-  const [row] = await tx`SELECT holdout, updated_at > ${PAST}::timestamptz AS touched FROM sources WHERE id = ${id}`;
-  return row as { holdout: boolean; touched: boolean };
+async function stateOf(tx: Transaction, id: string) {
+  const row = await tx.queryOne(
+    Query.table("sources").key([id]).columns(["holdout"]).select("touched", col("updated_at").gt(PAST)),
+  );
+  return { holdout: row.get("holdout") as boolean, touched: row.get("touched") as boolean };
 }
 
 describe("sources:holdout usage", () => {
-  const noDatabase = new Proxy({} as SQL, {
+  const noDatabase = new Proxy({} as Db, {
     get() {
       throw new Error("the database was queried");
     },
@@ -49,7 +58,7 @@ describe("sources:holdout usage", () => {
 
 describeDb("setHoldout", () => {
   test("defaults to false, sets and clears the flag, and moves updated_at only on a change", async () =>
-    inRollback(sharedSql, async (tx) => {
+    inRollback(sharedDb, async (tx) => {
       await seedSource(tx, SOURCE_ID);
       await seedSource(tx, OTHER_SOURCE);
       expect(await stateOf(tx, SOURCE_ID)).toEqual({ holdout: false, touched: false });
@@ -67,14 +76,14 @@ describeDb("setHoldout", () => {
     }));
 
   test("unknown source", async () =>
-    inRollback(sharedSql, async (tx) => {
+    inRollback(sharedDb, async (tx) => {
       expect(await setHoldout(tx, SOURCE_ID, true)).toBe("unknown");
     }));
 });
 
 describeDb("sources:holdout CLI", () => {
   test("flags, reports already-flagged, clears with --clear before or after the id", async () =>
-    inRollback(sharedSql, async (tx) => {
+    inRollback(sharedDb, async (tx) => {
       await seedSource(tx, SOURCE_ID);
       let c = capture();
       expect(await sourceHoldoutCli([SOURCE_ID], tx, c.io)).toBe(0);
@@ -96,7 +105,7 @@ describeDb("sources:holdout CLI", () => {
     }));
 
   test("exit 1 for an unknown source", async () =>
-    inRollback(sharedSql, async (tx) => {
+    inRollback(sharedDb, async (tx) => {
       const c = capture();
       expect(await sourceHoldoutCli([SOURCE_ID], tx, c.io)).toBe(1);
       expect(c.err).toEqual([`No source ${SOURCE_ID}.`]);

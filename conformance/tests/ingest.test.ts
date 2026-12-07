@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Delete, Query, Timestamp } from "@hoie/database-client";
 import { consented, randomSub, signIn, sourceKey, videoId } from "../harness/apple";
 import { startStack, type Stack } from "../harness/stack";
 import {
@@ -62,11 +63,11 @@ describe("ingest", () => {
 
   const waitIngested = async (sourceId: string) => {
     const row = await stack.waitFor(async () => {
-      const r = await stack.db.one<{ sha256: string | null; ingested_at: Date | null }>(
-        `SELECT sha256, ingested_at FROM sources WHERE id = $1`,
-        [sourceId],
+      const r = await stack.db.queryOpt(
+        Query.table("sources").key([sourceId]).columns(["sha256", "ingested_at"]),
       );
-      return r?.sha256 ? r : null;
+      const sha256 = r?.get("sha256") as string | null | undefined;
+      return sha256 ? { sha256, ingested_at: r?.get("ingested_at") as Timestamp | null } : null;
     }, { what: `ingest of ${sourceId}` });
     return row!;
   };
@@ -168,14 +169,16 @@ describe("ingest", () => {
     expect(again.status).toBe(200);
     await uploadStaged(again.body.upload_url as string, second);
     const row2 = await stack.waitFor(async () => {
-      const r = await stack.db.one<{ sha256: string | null; ingested_at: Date | null }>(
-        `SELECT sha256, ingested_at FROM sources WHERE id = $1`,
-        [sourceId],
+      const r = await stack.db.queryOpt(
+        Query.table("sources").key([sourceId]).columns(["sha256", "ingested_at"]),
       );
-      return r?.sha256 && r.sha256 !== row1.sha256 ? r : null;
+      const sha256 = r?.get("sha256") as string | null | undefined;
+      return sha256 && sha256 !== row1.sha256
+        ? { sha256, ingested_at: r?.get("ingested_at") as Timestamp | null }
+        : null;
     }, { what: `re-ingest of ${sourceId}` });
     expect(row2!.sha256).toBe(await sha256Hex(canonical(sourceId)!));
-    expect(row2!.ingested_at!.getTime()).toBeGreaterThan(row1.ingested_at!.getTime());
+    expect(row2!.ingested_at!.micros).toBeGreaterThan(row1.ingested_at!.micros);
     const decoded2 = decodeTkp1(gunzip(canonical(sourceId)!));
     const input2 = decodeTkp1(gunzip(second));
     expect(decoded2.frameCount).toBe(10);
@@ -188,8 +191,8 @@ describe("ingest", () => {
     const { sourceId, uploadUrl } = await register(client, userId, "badchecksum");
     await uploadStaged(uploadUrl, staged, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
     await stack.waitForLog(`ingest failed for ${sourceId}: ingest failed [staged-checksum-mismatch]`);
-    const row = await stack.db.one<{ sha256: string | null }>(`SELECT sha256 FROM sources WHERE id = $1`, [sourceId]);
-    expect(row?.sha256).toBeNull();
+    const row = await stack.db.get("sources", [sourceId]);
+    expect(row?.get("sha256")).toBeNull();
     expect(canonical(sourceId)).toBeUndefined();
     expect(stack.upstream.r2.get(`staging/${sourceId}.tkp1.gz`)).toBeDefined();
     // Clean up: a poisoned staged object is re-attempted by every poll and
@@ -209,8 +212,8 @@ describe("ingest", () => {
     try {
       await uploadStaged(uploadUrl, bytes);
       await stack.waitForLog(`ingest failed for ${sourceId}: ingest failed [invalid-staged-blob]: ${reason}`);
-      const row = await stack.db.one<{ sha256: string | null }>(`SELECT sha256 FROM sources WHERE id = $1`, [sourceId]);
-      expect(row?.sha256).toBeNull();
+      const row = await stack.db.get("sources", [sourceId]);
+      expect(row?.get("sha256")).toBeNull();
       expect(canonical(sourceId)).toBeUndefined();
       expect(stack.upstream.r2.get(`staging/${sourceId}.tkp1.gz`)).toBeDefined();
     } finally {
@@ -323,7 +326,7 @@ describe("ingest", () => {
         () => stack.upstream.hub.seen(R2_HOST, `/${R2_BUCKET}/staging/`).length >= getsBefore + 1,
         { what: `staged GET for ${sourceId}` },
       );
-      await stack.db.query(`DELETE FROM sources WHERE id = $1`, [sourceId]);
+      await stack.db.delete(Delete.from("sources").key([sourceId]));
       release();
       await stack.waitForLog(`ingest failed for ${sourceId}: ingest failed [source-vanished]`);
       await stack.waitForLog(`ingest poll: 0 ingested, 1 failed of 1 staged`);
@@ -366,8 +369,8 @@ describe("ingest", () => {
       });
       expect(res.status).toBe(200);
       await Bun.sleep(600);
-      const row = await off.db.one<{ sha256: string | null }>(`SELECT sha256 FROM sources WHERE id = $1`, [sourceId]);
-      expect(row?.sha256).toBeNull();
+      const row = await off.db.get("sources", [sourceId]);
+      expect(row?.get("sha256")).toBeNull();
       expect(off.logCount("ingest poll:")).toBe(0);
       expect(off.upstream.r2.get(`staging/${sourceId}.tkp1.gz`)).toBeDefined();
       const get = await client.get(`/sources/${sourceId}`, { headers: { "Source-Key": key } });

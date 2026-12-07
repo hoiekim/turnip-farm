@@ -18,10 +18,13 @@
 //! with 1–4 signups or labels reads 0 and nobody can tell from the series,
 //! or from the totals moving, when one person signed up or labeled.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
+use hoie_database_client::{Date, Db, DbError, DbResult, Query, Timestamp, Transaction, Type, col, count, scalar};
+
 use crate::errors::{ApiError, Body};
-use crate::pipeline::{checkout, db_error, run_handler};
+use crate::pipeline::{db_error, run_handler};
 use crate::server::{AppState, Request};
 use hyper::Response;
 
@@ -30,6 +33,8 @@ pub const WINDOW_DAYS: i32 = 90;
 
 /// Published counts are rounded down to a multiple of this (judgment call).
 pub const STATS_COUNT_STEP: i64 = 5;
+
+const DAY_MICROS: i64 = 86_400 * 1_000_000;
 
 /// Rounds a count down to a multiple of `STATS_COUNT_STEP`, so 1–4 reads 0.
 pub fn coarsen(count: i64) -> i64 {
@@ -44,42 +49,44 @@ pub struct DayCount {
 }
 
 /// The 90 UTC days ending today, for one table. Bucketing is UTC-explicit:
-/// `(created_at AT TIME ZONE 'UTC')::date`, so the series is identical
-/// regardless of the session timezone. One row per day, including days with
-/// no rows — the series is continuous so the frontend draws one bar per day.
+/// casting `created_at` to `Type::Date` divides Unix microseconds by UTC day,
+/// so the series is identical regardless of timezone. One row per day,
+/// including days with no rows — the series is continuous so the frontend
+/// draws one bar per day.
 ///
 /// The midnight-UTC straddle caveat (conformance/README.md): the window is
 /// anchored at `now()`, so two parallel runs straddling UTC midnight can
 /// place a row on different days. Accepted, not a bug to fix.
 async fn daily_series(
-    client: &deadpool_postgres::Client,
+    tx: &Transaction,
     table: &str,
-) -> Result<Vec<DayCount>, ApiError> {
-    // The table name is never interpolated from input: the caller passes one
-    // of two literals.
-    // `INTERVAL '1 day' * $1` infers the parameter as float8 (the only
-    // `interval * <n>` operator), so the span is bound as an f64.
-    let span = (WINDOW_DAYS - 1) as f64;
-    let sql = format!(
-        "WITH bounds AS ( \
-           SELECT (now() AT TIME ZONE 'UTC')::date - INTERVAL '1 day' * $1 AS d0 \
-         ), \
-         days AS ( \
-           SELECT generate_series(d0, d0 + INTERVAL '1 day' * $1, INTERVAL '1 day')::date AS day \
-           FROM bounds \
-         ) \
-         SELECT to_char(days.day, 'YYYY-MM-DD') AS date, COUNT(t.id)::int AS count \
-         FROM days \
-         LEFT JOIN {table} t ON (t.created_at AT TIME ZONE 'UTC')::date = days.day \
-         GROUP BY days.day \
-         ORDER BY days.day ASC"
-    );
-    let rows = client.query(&sql, &[&span]).await.map_err(db_error)?;
-    Ok(rows
-        .iter()
-        .map(|row| DayCount {
-            date: row.get("date"),
-            count: coarsen(row.get::<_, i32>("count") as i64),
+    d0_days: i32,
+    d0_ts: Timestamp,
+) -> DbResult<Vec<DayCount>> {
+    let day_expr = col("created_at").cast(Type::Date);
+    let rows = tx
+        .query(
+            Query::table(table)
+                .filter(col("created_at").ge(d0_ts))
+                .group_by([day_expr.clone()])
+                .select("day", day_expr)
+                .select("count", count()),
+        )
+        .await?;
+    let mut counts: HashMap<Date, i64> = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let day: Date = row.get("day")?;
+        let n: i64 = row.get("count")?;
+        counts.insert(day, n);
+    }
+    Ok((0..WINDOW_DAYS)
+        .map(|offset| {
+            let day = Date(d0_days + offset);
+            let raw_count = counts.get(&day).copied().unwrap_or(0);
+            DayCount {
+                date: day.to_string(),
+                count: coarsen(raw_count),
+            }
         })
         .collect())
 }
@@ -91,28 +98,44 @@ pub async fn handle_get_stats(state: Arc<AppState>, _request: Request) -> Respon
 }
 
 async fn get_stats(state: Arc<AppState>) -> Result<Response<Body>, ApiError> {
-    let client = checkout(&state.pool).await?;
-    let totals = client
-        .query_one(
-            "SELECT (SELECT COUNT(*)::int FROM users) AS users, \
-                    (SELECT COUNT(*)::int FROM sources) AS sources, \
-                    (SELECT COUNT(*)::int FROM clips) AS clips, \
-                    (SELECT COUNT(*)::int FROM labels) AS labels",
-            &[],
-        )
+    let ((users, sources, clips, labels), users_by_day, labels_by_day) = state
+        .pool
+        .read(|tx| async move {
+            let now = tx.now().await?;
+            let today_days = now.micros().div_euclid(DAY_MICROS) as i32;
+            let d0_days = today_days - (WINDOW_DAYS - 1);
+            let d0_ts = Timestamp(i64::from(d0_days) * DAY_MICROS);
+
+            let totals = tx
+                .query_one(
+                    Query::row()
+                        .select("users", scalar(Query::table("users").select("n", count())))
+                        .select("sources", scalar(Query::table("sources").select("n", count())))
+                        .select("clips", scalar(Query::table("clips").select("n", count())))
+                        .select("labels", scalar(Query::table("labels").select("n", count()))),
+                )
+                .await?;
+            let counts = (
+                totals.get::<i64>("users")?,
+                totals.get::<i64>("sources")?,
+                totals.get::<i64>("clips")?,
+                totals.get::<i64>("labels")?,
+            );
+            let users_by_day = daily_series(&tx, "users", d0_days, d0_ts).await?;
+            let labels_by_day = daily_series(&tx, "labels", d0_days, d0_ts).await?;
+            Ok::<_, DbError>((counts, users_by_day, labels_by_day))
+        })
         .await
         .map_err(db_error)?;
-    let users_by_day = daily_series(&client, "users").await?;
-    let labels_by_day = daily_series(&client, "labels").await?;
     let day = |day: &DayCount| serde_json::json!({ "date": day.date, "count": day.count });
     Ok(crate::pipeline::json_response_headers(
         http::StatusCode::OK,
         serde_json::json!({
             "totals": {
-                "users": coarsen(totals.get::<_, i32>("users") as i64),
-                "sources": coarsen(totals.get::<_, i32>("sources") as i64),
-                "clips": coarsen(totals.get::<_, i32>("clips") as i64),
-                "labels": coarsen(totals.get::<_, i32>("labels") as i64),
+                "users": coarsen(users),
+                "sources": coarsen(sources),
+                "clips": coarsen(clips),
+                "labels": coarsen(labels),
             },
             "users_by_day": users_by_day.iter().map(day).collect::<Vec<_>>(),
             "labels_by_day": labels_by_day.iter().map(day).collect::<Vec<_>>(),

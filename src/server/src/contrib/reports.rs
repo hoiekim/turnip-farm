@@ -9,16 +9,16 @@
 
 use std::sync::Arc;
 
+use hoie_database_client::{Db, Insert, Uuid};
 use http::StatusCode;
+use hyper::Response;
 use serde_json::json;
 
 use crate::errors::{json_response, Body};
-use crate::pipeline::db_error;
 use crate::server::{read_json_body, AppState, Request, MAX_JSON_BODY_BYTES};
-use hyper::Response;
 
 use super::validate::{is_uuid, is_video_id, js_len, js_trim};
-use super::{authenticate_client, invalid, pool_client, take_user_rate_limit};
+use super::{authenticate_client, db_error, invalid, pool, take_user_rate_limit};
 
 const MAX_REASON_LEN: usize = 1000;
 
@@ -74,29 +74,25 @@ pub async fn handle_post_report(state: Arc<AppState>, mut req: Request) -> Respo
         )
         .into_response();
     }
-    // UUIDs are matched case-insensitively; store them as Postgres prints
-    // them. The reason is stored trimmed; the length check above is on
-    // the untrimmed string.
+    // UUIDs are matched case-insensitively; store them in canonical lowercase.
+    // The reason is stored trimmed; the length check above is on the untrimmed
+    // string.
     let target_id = target_id.to_lowercase();
     let reason = js_trim(reason);
 
-    let client = match pool_client(&state).await {
-        Ok(client) => client,
-        Err(error) => return error.into_response(),
-    };
-    let row = client
-        .query_one(
-            "INSERT INTO reports (reporter_user_id, target_type, target_id, reason) \
-             VALUES ($1, $2, $3, $4) RETURNING id::text AS id",
-            &[&user_id, &target_type, &target_id, &reason],
+    let inserted = pool(&state)
+        .insert(
+            Insert::into("reports")
+                .set("reporter_user_id", user_id.as_str())
+                .set("target_type", target_type)
+                .set("target_id", target_id.as_str())
+                .set("reason", reason)
+                .returning(["id"]),
         )
         .await;
-    let row = match row {
-        Ok(row) => row,
+    let id: Uuid = match inserted.and_then(|rows| rows.one()?.get("id")) {
+        Ok(id) => id,
         Err(error) => return db_error(error).into_response(),
     };
-    json_response(
-        StatusCode::CREATED,
-        json!({ "id": row.get::<_, String>("id") }),
-    )
+    json_response(StatusCode::CREATED, json!({ "id": id.to_string() }))
 }

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Insert, Query, Update, col, hours, now, type Uuid } from "@hoie/database-client";
 import { consented, randomSub, signIn, videoId } from "../harness/apple";
-import { candidateHash, seedClip, seedConsent, seedSource, seedStagedBlob } from "../harness/seed/contrib";
+import { candidateHash, seedClip, seedSource, seedStagedBlob } from "../harness/seed/contrib";
 import { startStack, type Stack } from "../harness/stack";
 import { encodeStagedTkp1 } from "../harness/tkp1";
 
@@ -11,7 +12,7 @@ describe("account", () => {
   });
   afterAll(() => stack?.stop());
 
-  /** Seeds a full account through the API + SQL. */
+  /** Seeds a full account through the API and direct database inserts. */
   const seedAccount = async (sub: string) => {
     const { client } = await signIn(stack, sub);
     await consented(client);
@@ -22,46 +23,84 @@ describe("account", () => {
     const clipId = await seedClip(stack, sourceId, { labels: [{ name: "cork" }] });
     // A label candidate, a synonym candidate, and a report, as the account leaves them.
     const hash = await candidateHash(sub);
-    await stack.db.query(`INSERT INTO label_candidates (name, account_hash) VALUES ('raiz', $1)`, [hash]);
-    await stack.db.query(
-      `INSERT INTO synonym_candidates (name, same_as, account_hash) VALUES ('cartwheel full twist', 'cartfull', $1)`,
-      [hash],
+    await stack.db.insert(
+      Insert.into("label_candidates").set("name", "raiz").set("account_hash", hash),
     );
-    await stack.db.query(
-      `INSERT INTO reports (reporter_user_id, target_type, target_id, reason) VALUES ($1, 'source', $2, 'test report')`,
-      [sub, sourceId],
+    await stack.db.insert(
+      Insert.into("synonym_candidates")
+        .set("name", "cartwheel full twist")
+        .set("same_as", "cartfull")
+        .set("account_hash", hash),
+    );
+    await stack.db.insert(
+      Insert.into("reports")
+        .set("reporter_user_id", sub)
+        .set("target_type", "source")
+        .set("target_id", sourceId)
+        .set("reason", "test report"),
     );
     return { client, sourceId, clipId };
   };
 
   const remains = async (userId: string, sourceIds: string[]) => {
-    const ids = `{${sourceIds.join(",")}}`;
     const hash = await candidateHash(userId);
-    const [row] = await stack.db.query<Record<string, number>>(
-      `SELECT (SELECT count(*) FROM users WHERE id = $1)::int AS users,
-              (SELECT count(*) FROM sessions WHERE user_id = $1)::int AS sessions,
-              (SELECT count(*) FROM users WHERE id = $1 AND apple_refresh_token IS NOT NULL)::int AS apple_tokens,
-              (SELECT count(*) FROM consents WHERE user_id = $1)::int AS consents,
-              (SELECT count(*) FROM source_attribution WHERE user_id = $1)::int AS attribution,
-              (SELECT count(*) FROM sources WHERE id = ANY($2::char(64)[]))::int AS sources,
-              (SELECT count(*) FROM clips WHERE source_id = ANY($2::char(64)[]))::int AS clips,
-              (SELECT count(*) FROM labels l JOIN clips c ON c.id = l.clip_id WHERE c.source_id = ANY($2::char(64)[]))::int AS labels,
-              (SELECT count(*) FROM label_candidates WHERE account_hash = $3)::int AS label_candidates,
-              (SELECT count(*) FROM synonym_candidates WHERE account_hash = $3)::int AS synonym_candidates,
-              (SELECT count(*) FROM reports WHERE reporter_user_id = $1)::int AS reports`,
-      [userId, ids, hash],
-    );
-    return row!;
+    const clipIds = sourceIds.length
+      ? ((
+          await stack.db.query(
+            Query.table("clips").filter(col("source_id").inList(sourceIds)).columns(["id"]),
+          )
+        ).column("id") as Uuid[])
+      : [];
+    const [
+      users,
+      sessions,
+      apple_tokens,
+      consents,
+      attribution,
+      sources,
+      clips,
+      labels,
+      label_candidates,
+      synonym_candidates,
+      reports,
+    ] = await Promise.all([
+      stack.db.count("users", col("id").eq(userId)),
+      stack.db.count("sessions", col("user_id").eq(userId)),
+      stack.db.count("users", col("id").eq(userId).and(col("apple_refresh_token").isNotNull())),
+      stack.db.count("consents", col("user_id").eq(userId)),
+      stack.db.count("source_attribution", col("user_id").eq(userId)),
+      sourceIds.length ? stack.db.count("sources", col("id").inList(sourceIds)) : Promise.resolve(0),
+      sourceIds.length ? stack.db.count("clips", col("source_id").inList(sourceIds)) : Promise.resolve(0),
+      clipIds.length ? stack.db.count("labels", col("clip_id").inList(clipIds)) : Promise.resolve(0),
+      stack.db.count("label_candidates", col("account_hash").eq(hash)),
+      stack.db.count("synonym_candidates", col("account_hash").eq(hash)),
+      stack.db.count("reports", col("reporter_user_id").eq(userId)),
+    ]);
+    return {
+      users,
+      sessions,
+      apple_tokens,
+      consents,
+      attribution,
+      sources,
+      clips,
+      labels,
+      label_candidates,
+      synonym_candidates,
+      reports,
+    };
   };
 
   test("401 with no token and with an expired token", async () => {
     const noToken = await stack.anonymous().delete("/account");
     expect(noToken.status).toBe(401);
     const expired = randomSub();
-    await stack.db.query(`INSERT INTO users (id) VALUES ($1)`, [expired]);
-    await stack.db.query(
-      `INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ($1, $2, now() - interval '1 hour')`,
-      [expired, "1".repeat(64)],
+    await stack.db.insert(Insert.into("users").set("id", expired));
+    await stack.db.insert(
+      Insert.into("sessions")
+        .set("user_id", expired)
+        .set("token_hash", "1".repeat(64))
+        .set("expires_at", now().sub(hours(1))),
     );
     const result = await stack.anonymous().withBearer("B".repeat(43)).delete("/account");
     expect(result.status).toBe(401);
@@ -70,11 +109,10 @@ describe("account", () => {
   test("a blocked user may still delete their account", async () => {
     const sub = randomSub();
     const { client } = await signIn(stack, sub);
-    await stack.db.query(`UPDATE users SET is_blocked = true WHERE id = $1`, [sub]);
+    await stack.db.update(Update.table("users").key([sub]).set("is_blocked", true));
     const result = await client.delete("/account");
     expect(result.status).toBe(204);
-    const user = await stack.db.one(`SELECT id FROM users WHERE id = $1`, [sub]);
-    expect(user).toBeUndefined();
+    expect(await stack.db.get("users", [sub])).toBeNull();
   });
 
   test("success deletes everything and revokes the Apple refresh token exactly once", async () => {
@@ -109,8 +147,7 @@ describe("account", () => {
     } finally {
       stack.upstream.apple.state.revoke = restore;
     }
-    const user = await stack.db.one(`SELECT id FROM users WHERE id = $1`, [sub]);
-    expect(user).toBeDefined();
+    expect(await stack.db.get("users", [sub])).not.toBeNull();
     const retry = await client.delete("/account");
     expect(retry.status).toBe(204);
     expect(await remains(sub, [sourceId])).toEqual({
@@ -130,8 +167,7 @@ describe("account", () => {
     } finally {
       stack.upstream.apple.state.revoke = restore;
     }
-    const user = await stack.db.one(`SELECT id FROM users WHERE id = $1`, [sub]);
-    expect(user).toBeUndefined();
+    expect(await stack.db.get("users", [sub])).toBeNull();
     expect(await remains(sub, [sourceId])).toEqual({
       users: 0, sessions: 0, apple_tokens: 0, consents: 0, attribution: 0,
       sources: 0, clips: 0, labels: 0, label_candidates: 0, synonym_candidates: 0, reports: 0,
@@ -147,8 +183,7 @@ describe("account", () => {
     expect(result.json).toEqual({
       error: { code: "INTERNAL", message: "Could not delete the stored blobs; retry later", details: {} },
     });
-    const user = await stack.db.one(`SELECT id FROM users WHERE id = $1`, [sub]);
-    expect(user).toBeDefined();
+    expect(await stack.db.get("users", [sub])).not.toBeNull();
     const retry = await client.delete("/account");
     expect(retry.status).toBe(204);
   });
@@ -167,8 +202,7 @@ describe("account", () => {
       const { client, sourceId } = await seedAccount(sub);
       const result = await client.delete(`/account${query}`);
       expect(result.status).toBe(204);
-      const user = await stack.db.one(`SELECT id FROM users WHERE id = $1`, [sub]);
-      expect(user).toBeUndefined();
+      expect(await stack.db.get("users", [sub])).toBeNull();
       expect(await remains(sub, [sourceId])).toEqual({
         users: 0, sessions: 0, apple_tokens: 0, consents: 0, attribution: 0,
         sources: 0, clips: 0, labels: 0, label_candidates: 0, synonym_candidates: 0, reports: 0,

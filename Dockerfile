@@ -20,9 +20,6 @@ RUN bun run typecheck
 RUN bun test
 RUN bun run build-client
 
-# dbmate's npm package ships one native binary per platform.
-RUN cp node_modules/@dbmate/linux-*/bin/dbmate /usr/local/bin/dbmate
-
 FROM rust:1.97.0-slim-trixie AS server-builder
 
 WORKDIR /app
@@ -63,9 +60,7 @@ RUN useradd --uid 1000 --user-group --no-create-home --shell /usr/sbin/nologin t
 WORKDIR /app
 
 # The server serves the client from ../client beside its own directory.
-COPY --from=client-builder /usr/local/bin/dbmate /usr/local/bin/dbmate
 COPY --from=client-builder /app/build/client ./build/client
-COPY --from=client-builder /app/db/migrations ./db/migrations
 COPY --from=server-builder /app/target/release/turnip-farm-server /app/target/release/turnip-farm-healthcheck ./build/server/
 
 USER turnip
@@ -77,7 +72,7 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
   CMD ["/app/build/server/turnip-farm-healthcheck"]
 
-# Migrations are additive and re-runnable (BACKEND_DESIGN.md §2), so applying
-# them on every start is safe. --wait rides out a database that is still
-# starting.
-CMD ["sh", "-c", "dbmate --wait --no-dump-schema migrate && exec /app/build/server/turnip-farm-server"]
+# Schema setup and the v1 taxonomy seed are idempotent (BACKEND_DESIGN.md §2),
+# so running them on every start is safe. --wait rides out a database that is
+# still starting.
+CMD ["sh", "-c", "/app/build/server/turnip-farm-server migrate --wait && exec /app/build/server/turnip-farm-server"]

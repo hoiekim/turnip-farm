@@ -2,7 +2,7 @@
 
 The tests for the farm's HTTP API, run against the server (`src/server`,
 built to `target/debug/turnip-farm-server`). The tests drive a real server
-process over HTTP against a real PostgreSQL database, with every outside
+process over HTTP against a real `hoie-database` server, with every outside
 service (Apple, R2, the admin auth service) replaced by a fake. The server
 has no test-only code: it is started the way production starts it.
 
@@ -12,10 +12,10 @@ bun conformance/run.ts tests/sources.test.ts --tz America/Los_Angeles
 cd conformance && bun test --timeout 30000 tests/sources.test.ts   # one file, directly, against an existing build
 ```
 
-It needs a PostgreSQL the run may create databases in (default
-`postgres:postgres@127.0.0.1:5432`; override with `CONFORMANCE_PG_HOST`,
-`_PORT`, `_USER`, `_PASSWORD`), with `max_connections` of a few hundred
-since each started server keeps a pool, and the `openssl` command.
+It needs a reachable `hoie-database` server with an administrator URL
+(default `database://turnip@127.0.0.1:5454`; override with
+`CONFORMANCE_DATABASE_ADMIN_URL` or `TEST_DATABASE_ADMIN_URL`) and the
+`openssl` command.
 `CONFORMANCE_VERBOSE=1` echoes each server's log, and
 `CONFORMANCE_SERVER_BIN` runs a server binary other than the debug build
 (`run.ts --release` builds and runs the release one). CI runs the suite in
@@ -50,8 +50,8 @@ needed normalization of every generated value and date to compare at all.
 ## How it works
 
 - **`harness/stack.ts`** — `startStack(options)` makes an empty database,
-  runs `dbmate migrate` against it, starts the fakes, and starts the server
-  on a free port. It returns
+  runs `turnip-farm-server migrate --wait` against it, starts the fakes, and
+  starts the server on a free port. It returns
   a `Stack`: clients (`stack.anonymous()`, `stack.pipeline()`), the database
   (`stack.db`), the fakes (`stack.upstream`), the server's log (`stack.logs`,
   `stack.waitForLog`, `stack.logCount`), and `stack.restart()` (re-runs
@@ -97,10 +97,12 @@ needed normalization of every generated value and date to compare at all.
   the header policy (below) and throws on one that breaks it.
 - **`harness/header-policy.ts`** — the server's response-header policy (see
   "The header policy").
-- **`harness/postgres.ts`** — `stack.db.query/one/insert/rows` on the
-  server's own database: seed what no endpoint creates, assert what a
-  request stored. BIGINT columns come back as strings, TIMESTAMPTZ as
-  `Date`.
+- **`harness/database.ts`** — `stack.db.client` (`@hoie/database-client`)
+  plus forwarding helpers (`query`, `queryOpt`, `queryOne`, `get`, `insert`,
+  `update`, `delete`, `count`, `now`, `describe`) on the server's own
+  database: seed what no endpoint creates, assert what a request stored.
+  Timestamps come back as `Timestamp`, UUIDs as `Uuid`, JSON columns as
+  parsed values.
 - **`harness/tkp1.ts`** — TKP1 fixtures, reimplemented from
   `docs/POSE_FORMAT.md` (not imported from `src/`): `encodeStagedTkp1`
   (gzip), `decodeTkp1`, `makeFrame`,

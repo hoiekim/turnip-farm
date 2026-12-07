@@ -33,6 +33,7 @@ use std::time::Duration;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
 use futures::FutureExt;
+use hoie_database_client::{Db, DbError, Query, Update, now};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use tokio::task::JoinHandle;
@@ -111,8 +112,8 @@ impl From<R2Error> for IngestFailure {
     }
 }
 
-impl From<tokio_postgres::Error> for IngestFailure {
-    fn from(error: tokio_postgres::Error) -> Self {
+impl From<DbError> for IngestFailure {
+    fn from(error: DbError) -> Self {
         IngestFailure::Db(error.to_string())
     }
 }
@@ -190,20 +191,13 @@ async fn ingest(
     if !is_source_id(source_id) {
         return Err(IngestError::new("bad-source-id", Some(source_id.to_string())).into());
     }
-    let client = pool
-        .get()
-        .await
-        .map_err(|e| IngestFailure::Db(e.to_string()))?;
-    let row = client
-        .query_opt(
-            "SELECT id, r2_key FROM sources WHERE id = $1",
-            &[&source_id],
-        )
+    let row = pool
+        .query_opt(Query::table("sources").key([source_id]).columns(["r2_key"]))
         .await?;
-    let Some(row) = row else {
+    let Some(mut row) = row else {
         return Err(IngestError::new("unknown-source", Some(source_id.to_string())).into());
     };
-    let r2_key: String = row.get("r2_key");
+    let r2_key: String = row.take("r2_key")?;
 
     let staged = read_staged(store, source_id).await?;
     let Some((staged_bytes, staged_checksum)) = staged else {
@@ -266,12 +260,16 @@ async fn ingest(
     // upsert deliberately never overwrites sha256 (§1.2.10), and
     // updated_at is set explicitly — no triggers (§1.2.11). ingested_at
     // records this ingest, so a re-contribution moves it.
-    let updated = client
-        .execute(
-            "UPDATE sources SET sha256 = $1, ingested_at = now(), updated_at = now() WHERE id = $2",
-            &[&sha256_hex, &source_id],
+    let updated = pool
+        .update(
+            Update::table("sources")
+                .key([source_id])
+                .set("sha256", sha256_hex.as_str())
+                .set("ingested_at", now())
+                .set("updated_at", now()),
         )
-        .await?;
+        .await?
+        .affected();
     if updated != 1 {
         return Err(IngestError::new("source-vanished", Some(source_id.to_string())).into());
     }
@@ -644,10 +642,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_panicking_tick_does_not_kill_the_poller() {
-        // The pool is never used (the LIST panics before any checkout on
+        // The pool is never used (the LIST panics before any database call on
         // the first tick, and the second tick lists nothing), so a
         // never-reachable URL keeps this test off the database.
-        let pool = crate::db::create_pool("postgres://postgres:postgres@127.0.0.1:1/farm").unwrap();
+        let pool = crate::db::create_pool("database://turnip:turnip@127.0.0.1:1").unwrap();
         let store = PanicOnceStore {
             lists: Mutex::new(0),
         };
@@ -675,170 +673,187 @@ mod tests {
         );
     }
 
-    /// The worker end to end, against a stub store and a scratch database:
+    /// The worker end to end, against a stub store and an ephemeral database:
     /// a staged upload is canonicalized, PUT at the canonical key, its
     /// digest recorded, and the staged object deleted; the failure
     /// contract holds for a checksum mismatch, a non-gzip upload, and an
-    /// unknown source. Needs the local Postgres the conformance suite
-    /// uses (`postgres:postgres@127.0.0.1:5432`); skipped anywhere else
-    /// so `cargo test` stays green without a database.
-    ///
-    /// The conformance ingest suite cannot exercise this path yet: its
-    /// setup signs in through `POST /auth/apple`, the auth route.
+    /// unknown source. Needs a local `hoie-database` server
+    /// (`TEST_DATABASE_ADMIN_URL`, `TEST_DATABASE_URL`, or default
+    /// `database://turnip@127.0.0.1:5454`); skipped when no database is up
+    /// so `cargo test` stays green without one.
     #[tokio::test]
     async fn ingest_worker_happy_path_and_failure_contract() {
-        let admin_url = "postgres://postgres:postgres@127.0.0.1:5432/postgres";
-        let (admin, admin_conn) =
-            match tokio_postgres::connect(admin_url, tokio_postgres::NoTls).await {
-                Ok(pair) => pair,
-                Err(error) => {
-                    eprintln!("skipping ingest worker test: no local postgres ({error})");
-                    return;
-                }
-            };
-        tokio::spawn(async move {
-            if let Err(error) = admin_conn.await {
-                eprintln!("postgres connection error: {error}");
+        use hoie_database_client::{Client, Config, Insert, col};
+
+        let admin_config = match std::env::var("TEST_DATABASE_ADMIN_URL")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+        {
+            Some(url) => Config::from_url(&url)
+                .expect("TEST_DATABASE_ADMIN_URL must be a valid hoie-database URL"),
+            None => {
+                let fallback = std::env::var("TEST_DATABASE_URL")
+                    .ok()
+                    .filter(|v| !v.trim().is_empty())
+                    .unwrap_or_else(|| "database://turnip@127.0.0.1:5454".to_string());
+                let mut cfg = Config::from_url(&fallback)
+                    .expect("TEST_DATABASE_URL must be a valid hoie-database URL");
+                cfg.database.clear();
+                cfg.role = None;
+                cfg
             }
-        });
-        if admin
-            .execute("DROP DATABASE IF EXISTS contrib_ingest_test", &[])
-            .await
-            .is_err()
-        {
-            eprintln!("skipping ingest worker test: cannot create a scratch database");
-            return;
-        }
+        };
+        let admin = match Client::connect(admin_config.clone()).await {
+            Ok(client) => client,
+            Err(error) => {
+                eprintln!("skipping ingest worker test: no local database ({error})");
+                return;
+            }
+        };
+
+        let db_name = format!("contrib_ingest_test_{}", uuid::Uuid::new_v4().simple());
+        let db_password = "turnip-ingest-test";
         admin
-            .execute("CREATE DATABASE contrib_ingest_test", &[])
+            .admin()
+            .create_database(&db_name, db_password)
             .await
             .unwrap();
-        let db_url = "postgres://postgres:postgres@127.0.0.1:5432/contrib_ingest_test";
-        let (db, db_conn) = tokio_postgres::connect(db_url, tokio_postgres::NoTls)
-            .await
-            .unwrap();
-        tokio::spawn(async move {
-            let _ = db_conn.await;
-        });
-        db.execute(
-            "CREATE TABLE sources (id TEXT PRIMARY KEY, r2_key TEXT NOT NULL, \
-             sha256 TEXT, ingested_at TIMESTAMPTZ, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
-            &[],
-        )
-        .await
-        .unwrap();
-        let pool = crate::db::create_pool(db_url).unwrap();
+        let mut db_config = admin_config;
+        db_config.database = db_name.clone();
+        db_config.password = db_password.to_string();
+        let pool = Client::connect(db_config).await.unwrap();
 
-        let staged: &[u8] = include_bytes!("../../tests/fixtures/staged-small.gz");
-        let canonical: &[u8] = include_bytes!("../../tests/fixtures/canon-small.bin");
-        // The fixture canonicalizes to itself (3 frames @10 Hz), so the
-        // expected digest is the SHA-256 of the canonical fixture.
-        let expected_sha256 = hex::encode(Sha256::digest(canonical));
-        assert_eq!(
-            canonicalize_staged(staged, MAX_CANONICAL_BLOB_BYTES).unwrap(),
-            canonical
-        );
+        let test_result = AssertUnwindSafe(async {
+            crate::schema::migrate(&pool).await.unwrap();
 
-        let good_id = "b".repeat(64);
-        let bad_checksum_id = "c".repeat(64);
-        let bad_gzip_id = "d".repeat(64);
-        let unknown_id = "e".repeat(64);
-        for id in [&good_id, &bad_checksum_id, &bad_gzip_id] {
-            db.execute(
-                "INSERT INTO sources (id, r2_key) VALUES ($1, $2)",
-                &[&id, &format!("poses/{id}.tkp1.gz")],
-            )
-            .await
-            .unwrap();
+            let staged: &[u8] = include_bytes!("../../tests/fixtures/staged-small.gz");
+            let canonical: &[u8] = include_bytes!("../../tests/fixtures/canon-small.bin");
+            // The fixture canonicalizes to itself (3 frames @10 Hz), so the
+            // expected digest is the SHA-256 of the canonical fixture.
+            let expected_sha256 = hex::encode(Sha256::digest(canonical));
+            assert_eq!(
+                canonicalize_staged(staged, MAX_CANONICAL_BLOB_BYTES).unwrap(),
+                canonical
+            );
+
+            let good_id = "b".repeat(64);
+            let bad_checksum_id = "c".repeat(64);
+            let bad_gzip_id = "d".repeat(64);
+            let unknown_id = "e".repeat(64);
+            let key_hash = "0".repeat(64);
+            for id in [&good_id, &bad_checksum_id, &bad_gzip_id] {
+                pool.insert(
+                    Insert::into("sources")
+                        .set("id", id.as_str())
+                        .set("frame_count", 3_i64)
+                        .set("sample_rate", 10.0_f64)
+                        .set("r2_key", format!("poses/{id}.tkp1.gz"))
+                        .set("source_key_hash", key_hash.as_str()),
+                )
+                .await
+                .unwrap();
+            }
+            let store = StubStore::new(vec![
+                staging_key_for(&good_id),
+                "staging/not-a-source.txt".to_string(),
+            ]);
+            store.stage(
+                &staging_key_for(&good_id),
+                staged.to_vec(),
+                Some(staged_checksum(staged)),
+            );
+            store.stage(
+                &staging_key_for(&bad_checksum_id),
+                staged.to_vec(),
+                Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_string()),
+            );
+            store.stage(
+                &staging_key_for(&bad_gzip_id),
+                b"not gzip at all".to_vec(),
+                None,
+            );
+            store.stage(
+                &staging_key_for(&unknown_id),
+                staged.to_vec(),
+                Some(staged_checksum(staged)),
+            );
+
+            // The poll: one staged key ingested, the non-matching key ignored.
+            let summary = poll_staging_once(&store, &pool).await.unwrap();
+            assert_eq!(summary.checked, 1);
+            assert_eq!(summary.ingested, 1);
+            assert_eq!(summary.failed, 0);
+            assert!(summary.failures.is_empty());
+
+            let row = pool
+                .query_one(
+                    Query::table("sources")
+                        .key([good_id.as_str()])
+                        .select("sha256", col("sha256"))
+                        .select("ingested", col("ingested_at").is_not_null()),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                row.get::<Option<String>>("sha256").unwrap().as_deref(),
+                Some(expected_sha256.as_str())
+            );
+            assert!(row.get::<bool>("ingested").unwrap());
+            {
+                let puts = store.puts.lock().unwrap();
+                assert_eq!(puts.len(), 1);
+                assert_eq!(puts[0].0, format!("poses/{good_id}.tkp1.gz"));
+                assert_eq!(puts[0].1, canonical);
+            }
+            {
+                let deletes = store.deletes.lock().unwrap();
+                assert_eq!(deletes.as_slice(), [staging_key_for(&good_id)]);
+            }
+
+            // A staged checksum mismatch fails: sha256 stays NULL, no PUT.
+            let error = ingest_staged_source(&store, &pool, &bad_checksum_id)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, IngestFailure::Ingest(ref e) if e.reason == "staged-checksum-mismatch"),
+                "{error}"
+            );
+            let row = pool
+                .query_one(
+                    Query::table("sources")
+                        .key([bad_checksum_id.as_str()])
+                        .columns(["sha256"]),
+                )
+                .await
+                .unwrap();
+            assert_eq!(row.get::<Option<String>>("sha256").unwrap(), None);
+
+            // A non-gzip upload fails the same way.
+            let error = ingest_staged_source(&store, &pool, &bad_gzip_id)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, IngestFailure::Ingest(ref e) if e.reason == "invalid-staged-blob"),
+                "{error}"
+            );
+
+            // A staged key with no source row fails as unknown-source.
+            let error = ingest_staged_source(&store, &pool, &unknown_id)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, IngestFailure::Ingest(ref e) if e.reason == "unknown-source"),
+                "{error}"
+            );
+        })
+        .catch_unwind()
+        .await;
+
+        pool.close();
+        let _ = admin.admin().drop_database_if_exists(&db_name).await;
+        admin.close();
+        if let Err(payload) = test_result {
+            std::panic::resume_unwind(payload);
         }
-        let store = StubStore::new(vec![
-            staging_key_for(&good_id),
-            "staging/not-a-source.txt".to_string(),
-        ]);
-        store.stage(
-            &staging_key_for(&good_id),
-            staged.to_vec(),
-            Some(staged_checksum(staged)),
-        );
-        store.stage(
-            &staging_key_for(&bad_checksum_id),
-            staged.to_vec(),
-            Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_string()),
-        );
-        store.stage(
-            &staging_key_for(&bad_gzip_id),
-            b"not gzip at all".to_vec(),
-            None,
-        );
-        store.stage(
-            &staging_key_for(&unknown_id),
-            staged.to_vec(),
-            Some(staged_checksum(staged)),
-        );
-
-        // The poll: one staged key ingested, the non-matching key ignored.
-        let summary = poll_staging_once(&store, &pool).await.unwrap();
-        assert_eq!(summary.checked, 1);
-        assert_eq!(summary.ingested, 1);
-        assert_eq!(summary.failed, 0);
-        assert!(summary.failures.is_empty());
-
-        let row = db
-            .query_one(
-                "SELECT sha256, ingested_at IS NOT NULL AS ingested FROM sources WHERE id = $1",
-                &[&good_id],
-            )
-            .await
-            .unwrap();
-        assert_eq!(
-            row.get::<_, Option<String>>("sha256").as_deref(),
-            Some(expected_sha256.as_str())
-        );
-        assert!(row.get::<_, bool>("ingested"));
-        {
-            let puts = store.puts.lock().unwrap();
-            assert_eq!(puts.len(), 1);
-            assert_eq!(puts[0].0, format!("poses/{good_id}.tkp1.gz"));
-            assert_eq!(puts[0].1, canonical);
-        }
-        {
-            let deletes = store.deletes.lock().unwrap();
-            assert_eq!(deletes.as_slice(), [staging_key_for(&good_id)]);
-        }
-
-        // A staged checksum mismatch fails: sha256 stays NULL, no PUT.
-        let error = ingest_staged_source(&store, &pool, &bad_checksum_id)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(error, IngestFailure::Ingest(ref e) if e.reason == "staged-checksum-mismatch"),
-            "{error}"
-        );
-        let row = db
-            .query_one(
-                "SELECT sha256 FROM sources WHERE id = $1",
-                &[&bad_checksum_id],
-            )
-            .await
-            .unwrap();
-        assert_eq!(row.get::<_, Option<String>>("sha256"), None);
-
-        // A non-gzip upload fails the same way.
-        let error = ingest_staged_source(&store, &pool, &bad_gzip_id)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(error, IngestFailure::Ingest(ref e) if e.reason == "invalid-staged-blob"),
-            "{error}"
-        );
-
-        // A staged key with no source row fails as unknown-source.
-        let error = ingest_staged_source(&store, &pool, &unknown_id)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(error, IngestFailure::Ingest(ref e) if e.reason == "unknown-source"),
-            "{error}"
-        );
     }
 }

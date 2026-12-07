@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Query, Timestamp, Uuid, col } from "@hoie/database-client";
 import { randomSub, sourceKey, videoId } from "../harness/apple";
 import { seedClip, seedSession, seedSource, seedStagedBlob } from "../harness/seed/contrib";
 import { seedQuarantine as seedQuarantineRow } from "../harness/seed/pipeline";
@@ -95,12 +96,13 @@ describe("quarantine", () => {
       already_open: [],
       unknown: [unknownId],
     });
-    const row = await stack.db.one<{ reason: string; metrics: string }>(
-      `SELECT reason, metrics::text AS metrics FROM data_quarantine WHERE source_id = $1`,
-      [first.sourceId],
+    const row = await stack.db.queryOpt(
+      Query.table("data_quarantine")
+        .filter(col("source_id").eq(first.sourceId))
+        .columns(["reason", "metrics"]),
     );
-    expect(row?.reason).toBe("regression in the nightly run");
-    expect(JSON.parse(row!.metrics)).toEqual({ accuracy: 0.1 });
+    expect(row?.get("reason")).toBe("regression in the nightly run");
+    expect(row?.get("metrics")).toEqual({ accuracy: 0.1 });
     // Resubmission: both already open, nothing new.
     const again = await stack.pipeline().post("/quarantine", {
       source_ids: [first.sourceId, second.sourceId],
@@ -118,11 +120,13 @@ describe("quarantine", () => {
       metrics: null,
     });
     expect(result.status).toBe(200);
-    const row = await stack.db.one<{ metrics: string | null }>(
-      `SELECT metrics::text AS metrics FROM data_quarantine WHERE source_id = $1`,
-      [sourceId],
+    const row = await stack.db.queryOpt(
+      Query.table("data_quarantine")
+        .filter(col("source_id").eq(sourceId))
+        .columns(["metrics"]),
     );
-    expect(row?.metrics).toBe("null");
+    expect(row).not.toBeNull();
+    expect(row!.get("metrics")).toBeNull();
   });
 
   describe("POST /api/quarantine/:id/release", () => {
@@ -147,12 +151,13 @@ describe("quarantine", () => {
       const result = await stack.pipeline().post(`/quarantine/${sourceId}/release`, {});
       expect(result.status).toBe(200);
       expect(result.body).toEqual({ source_id: sourceId, resolution: "released" });
-      const row = await stack.db.one<{ resolved_at: string; resolution: string }>(
-        `SELECT resolved_at, resolution FROM data_quarantine WHERE source_id = $1`,
-        [sourceId],
+      const row = await stack.db.queryOpt(
+        Query.table("data_quarantine")
+          .filter(col("source_id").eq(sourceId))
+          .columns(["resolved_at", "resolution"]),
       );
-      expect(row?.resolution).toBe("released");
-      expect(row?.resolved_at).toBeTruthy();
+      expect(row?.get("resolution")).toBe("released");
+      expect(row?.get("resolved_at")).toBeInstanceOf(Timestamp);
       const again = await stack.pipeline().post(`/quarantine/${sourceId}/release`, {});
       expect(again.status).toBe(404);
     });
@@ -180,7 +185,7 @@ describe("quarantine", () => {
       expect(result.json).toEqual({
         error: { code: "INTERNAL", message: "Could not delete the stored blob; retry later", details: {} },
       });
-      expect(await stack.db.one(`SELECT id FROM sources WHERE id = $1`, [sourceId])).toBeDefined();
+      expect(await stack.db.get("sources", [sourceId])).not.toBeNull();
       const retry = await stack.pipeline().post(`/quarantine/${sourceId}/purge`, {});
       expect(retry.status).toBe(204);
     });
@@ -192,13 +197,9 @@ describe("quarantine", () => {
       const result = await stack.pipeline().post(`/quarantine/${sourceId}/purge`, {});
       expect(result.status).toBe(204);
       expect(result.text).toBe("");
-      for (const [table, where] of [
-        ["sources", `id = '${sourceId}'`],
-        ["clips", `id = '${clipId}'`],
-        ["data_quarantine", `source_id = '${sourceId}'`],
-      ] as const) {
-        expect(await stack.db.query(`SELECT 1 FROM ${table} WHERE ${where}`)).toHaveLength(0);
-      }
+      expect(await stack.db.get("sources", [sourceId])).toBeNull();
+      expect(await stack.db.get("clips", [Uuid.parse(clipId)])).toBeNull();
+      expect(await stack.db.count("data_quarantine", col("source_id").eq(sourceId))).toBe(0);
       expect(stack.upstream.r2.get(`poses/${sourceId}.tkp1.gz`)).toBeUndefined();
       expect(stack.upstream.r2.get(`staging/${sourceId}.tkp1.gz`)).toBeUndefined();
     });

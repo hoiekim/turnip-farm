@@ -1,16 +1,37 @@
 # The server
 
 The farm's backend in Rust: the HTTP API (`docs/BACKEND_DESIGN.md` §7)
-against the PostgreSQL schema in `db/migrations`. The modules are listed
-in `src/lib.rs`; `src/bin/healthcheck.rs` is the image's `HEALTHCHECK`
-(`Dockerfile`).
+against the `hoie-database` schema defined declaratively in
+`src/schema.rs` (`hoie-database-client` 0.1.4; 16 live tables plus the v1
+`label_taxonomy` seed). The modules are listed in `src/lib.rs`;
+`src/bin/healthcheck.rs` is the image's `HEALTHCHECK` (`Dockerfile`).
 
-Build, lint and test with the pinned toolchain (`rust-toolchain.toml`):
+Build, lint, migrate and test with the pinned toolchain (`rust-toolchain.toml`):
 
 ```sh
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build --bin turnip-farm-server   # target/debug/turnip-farm-server
+DATABASE_URL=database://turnip:turnip@127.0.0.1:5454 \
+  cargo run --bin turnip-farm-server -- migrate
+```
+
+To run the database-backed Rust unit tests (`db.rs`, `clips.rs`
+concurrency, `worker.rs` ingest), start a local `hoie/database:0.1.4`
+server, create the `turnip` database, migrate it, and point
+`TEST_DATABASE_URL` at it (defaults to
+`database://turnip:turnip@127.0.0.1:5454` when unset; those tests skip if
+no database is reachable, and CI fails if any skip):
+
+```sh
+docker run -d --name turnip-db -p 127.0.0.1:5454:5454 \
+  -e DATABASE_ADMIN_PASSWORD=turnip \
+  hoie/database:0.1.4
+docker exec -e DATABASE_PASSWORD=turnip turnip-db \
+  database create --if-not-exists turnip
+DATABASE_URL=database://turnip:turnip@127.0.0.1:5454 \
+  cargo run --bin turnip-farm-server -- migrate
+TEST_DATABASE_URL=database://turnip:turnip@127.0.0.1:5454 cargo test
 ```
 
 ## AppState
@@ -20,7 +41,7 @@ Every handler receives the same shared state:
 ```rust
 pub struct AppState {
     pub config: Arc<Config>,          // validated env (config.rs)
-    pub pool: DbPool,                 // deadpool-postgres pool; no migrations
+    pub pool: DbPool,                 // hoie-database-client lazy pool; no migrations on run()
     pub http_client: reqwest::Client, // rustls, system proxy (HTTPS_PROXY)
     pub admin_http_client: reqwest::Client, // 30 s total deadline, never follows redirects
     pub limits: RateLimits,           // the four token buckets
@@ -32,14 +53,19 @@ pub struct AppState {
 
 - `config` is validated once at startup; an invalid config exits 1 with
   `Invalid configuration:\n  - ...` listing every problem.
-- `pool` is created lazily: building it opens no connections, so a server
-  with an unreachable database still starts and answers `/healthz`. The
-  server never runs migrations — the harness runs `dbmate migrate` before
-  starting, and production runs it in the image's start command. A new
-  connection may take at most 10 s to establish (`PG_CONNECT_TIMEOUT` in
-  `db.rs`; an explicit `connect_timeout` in `DATABASE_URL` wins) — without
-  it a blackholed Postgres hangs each checkout for the OS TCP timeout,
-  and the startup retention run happens before the socket binds.
+- `pool` is created lazily via `Client::lazy` (`db::create_pool`): building
+  it opens no connections, so a server with an unreachable database still
+  starts and answers `/healthz`. `server::run()` never runs migrations —
+  the conformance harness runs `turnip-farm-server migrate` before
+  starting, and production runs `turnip-farm-server migrate --wait` in the
+  image's start command (`Dockerfile`; `--wait` retries connection for up
+  to 60 s and acquires the `"turnip-farm.migrate"` advisory lock). Unless
+  overridden in `DATABASE_URL`'s query string, `db::parse_config` defaults
+  the pool size to 20 (`DEFAULT_POOL_SIZE`, `?pool=`), the TCP connect
+  timeout to 10 s (`DB_CONNECT_TIMEOUT`, `?connect_timeout=`), and the
+  client name to `"turnip-farm"` (`?name=`). Without the connect timeout a
+  blackholed database hangs each checkout for the OS TCP timeout, and the
+  startup retention run happens before the socket binds.
 - `http_client` is built with the system proxy, so it honours
   `HTTPS_PROXY` (the conformance harness points it at a CONNECT proxy for
   Apple/R2/the auth service), and with the system roots, so it trusts the
@@ -224,15 +250,13 @@ decoded-content equality.
 - **Pipeline:** pose streaming buffers, then sends — the body type
   cannot carry a stream error, so the capped R2 stream (≤64 MiB,
   admin-only) is collected first and sent as a single chunk. Model
-  publish consumes every staged page for the version. Model
-  descriptors/metrics are stored as jsonb strings (double-encoded
-  through `::text::jsonb`), as the columns have always held them;
-  quarantine metrics use the opposite cast, so null metrics is the jsonb
-  value `null`, not SQL NULL. tokio-postgres binding rules: bind JSON as
-  text through `::text::jsonb` and timestamps as text through
-  `::text::timestamptz`; `INTERVAL '1 day' * $n` takes an `f64`, `LIMIT
-  $n` takes an `i64`, and `max(taxonomy_version) + 1` reads as
-  `Option<i32>`.
+  publish consumes every staged page for the version inside the same
+  exclusive transaction as the `models` insert. `hoie-database-client`
+  binds typed `Value`s directly (`Json`, `Timestamp`, `Uuid`, `Int` as
+  `i64`, `Float` as `f64`, `List<Text>`); timestamp formatting uses
+  `db::format_timestamp_us` (microsecond UTC for export cursors) and
+  `db::format_timestamp_ms` (millisecond UTC for API responses), and
+  calendar-month retention cutoffs use `db::sub_calendar_months`.
 
 ## Environment
 

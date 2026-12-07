@@ -3,14 +3,15 @@
 **Scope.** This document is the detailed backend design for `turnip-farm`,
 implementing the contract in the master plan
 (`https://github.com/hoiekim/turnip-farm/blob/main/docs/MASTER_PLAN.md`,
-Rev 5). It specifies the Postgres schema, index strategy, upsert
+Rev 5). It specifies the `hoie-database` schema, index strategy, upsert
 semantics, the training-data export pattern, and the full REST API, at a
 level of detail intended to be implementable without guessing. Companion
 documents: the pose wire-format specification (`POSE_FORMAT.md`); the iOS
 contribution design and the ML training design are specified separately.
-Stack: a Rust server (`src/server`) + Postgres + R2, with the web client
-and the maintainer scripts in TypeScript on Bun; the conformance suite
-(`conformance/README.md`) pins the server's HTTP behaviour.
+Stack: a Rust server (`src/server`) + `hoie-database` (`hoie/database:0.1.4`,
+`hoie-database-client` 0.1.4) + R2, with the web client and the maintainer
+scripts in TypeScript on Bun (`@hoie/database-client` 0.1.4); the conformance
+suite (`conformance/README.md`) pins the server's HTTP behaviour.
 
 ## 1. Design decisions
 
@@ -54,7 +55,7 @@ Two departures from the master plan's label draft follow from this:
 
 1. `models.sha256` added — the model manifest must carry a checksum
    (master plan §4), so the digest lives on the row.
-2. `data_quarantine.metrics JSONB` kept from the master plan draft — a
+2. `data_quarantine.metrics` (`Json`) kept from the master plan draft — a
    snapshot of the regression metrics that triggered the quarantine, for
    the review queue.
 3. **Purge = hard delete of the source row** (cascades to clips/labels;
@@ -94,8 +95,8 @@ Two departures from the master plan's label draft follow from this:
     the blob is not ingested yet (`422 BLOB_MISSING`). A source row
     registered but never uploaded is a harmless dangling row that
     self-heals on re-contribution.
-11. `updated_at` is set explicitly in every upsert's `DO UPDATE` clause;
-    no database triggers.
+11. `updated_at` is set explicitly in every upsert's conflict-update
+    clause; no database triggers.
 12. Label names are trimmed at the API boundary; case-insensitive
     duplicates are deduped pre-insert (§5) — a unique index rejects
     duplicates, it does not collapse them. Uniqueness is enforced on
@@ -127,7 +128,7 @@ Two departures from the master plan's label draft follow from this:
     out minutes after sign-in. The farm verifies the identity token
     once, at `POST /api/auth/apple`, and issues its own opaque session
     token (§7.1). The API stays stateless in the deployment sense:
-    sessions live in Postgres, not in process memory.
+    sessions live in `hoie-database`, not in process memory.
 15. **Apple's refresh token is kept, encrypted, for revocation only.**
     App Review guideline 5.1.1(v) requires in-app account deletion, and
     apps using Sign in with Apple should revoke the user's tokens through
@@ -258,12 +259,13 @@ Two departures from the master plan's label draft follow from this:
     A data migration deleted every segment row, and
     `bun run segments:purge-blobs` deletes their blobs under `segments/`
     (DEPLOYMENT.md §7). The emptied tables `training_segments`,
-    `training_segment_labels` and `segment_sources`, and the columns
-    `sources.segments_dirty_at` and `segments_cut_at`, stay in the schema,
-    unread, because migrations are additive (§2); dropping them needs a
-    maintainer decision recorded there. Two things outlive a deleted
-    contribution and are disclosed (§7.1): models already trained on it,
-    and backups, kept at most 30 days (§8).
+    `training_segment_labels` and `segment_sources`, and the unused columns
+    `sources.segments_dirty_at` and `segments_cut_at`, were initially kept
+    empty under the additive-migrations rule and were dropped during the
+    2026-12 migration to `hoie-database` (recorded maintainer decision in
+    §2). Two things outlive a deleted contribution and are disclosed
+    (§7.1): models already trained on it, and backups, kept at most 30
+    days (§8).
 25. **Labels come only from the vocabulary.** *Added 2026-11 by the
     privacy plan* (§8.1). A free-text name is whatever the user typed,
     which can be a name, a place or a joke about a friend; the farm has
@@ -279,9 +281,10 @@ Two departures from the master plan's label draft follow from this:
     leaves "raiz flip", because the app lists canonicals for the user to
     pick. **Whitespace is ASCII only:** space, tab, line feed, vertical
     tab, form feed and carriage return (`\t \n \v \f \r`), in the app,
-    in the farm's checks and trimming, and in the export SQL, which spells
-    the set out rather than relying on `[[:space:]]`, whose meaning
-    depends on the database locale. Any other character, a no-break space
+    in the farm's checks and trimming, and in the export canonicalization
+    (`normalize_name`), which spells the ASCII whitespace set out
+    explicitly rather than relying on locale-dependent whitespace classes.
+    Any other character, a no-break space
     (U+00A0) or an em space included, is part of the name, so a name
     containing one matches nothing and is unknown on both sides alike.
     A name is stored as the client sent it, trimmed: its casing
@@ -435,360 +438,390 @@ Two departures from the master plan's label draft follow from this:
 
 ## 2. Conventions
 
-- Postgres 16+. Additive migrations via `dbmate` (`db/migrations/`),
-  never destructive; every migration is additive and re-runnable.
-  One-time exception (maintainer decision, 2026-10-12): unlinking
-  sources from accounts (§1.2.17) drops `sources.user_id` and
-  `data_quarantine.user_id`. This is allowed because it lands before
-  the first deployment, when no environment holds data. After it,
-  earlier migrations can re-apply only to the schema they produced, so
-  the re-runnability check is per migration: CI unrecords the newest
-  migration and applies it again.
-- `CREATE EXTENSION IF NOT EXISTS pgcrypto;` for `gen_random_uuid()`.
-- All timestamps `TIMESTAMPTZ`, `DEFAULT now()`.
-- Identifiers: `sources.id` is the deterministic 64-char lowercase hex
-  digest from the client; `clips.id` is a client-minted UUIDv4 the farm
-  never mints; every other PK is `gen_random_uuid()`.
+- `hoie-database` (`hoie/database:0.1.4`), accessed from the Rust server via
+  `hoie-database-client` 0.1.4 and from the TypeScript maintainer scripts and
+  tests via `@hoie/database-client` 0.1.4. There is no SQL and no `dbmate`:
+  all 16 live tables, their columns, check constraints, foreign keys,
+  indexes, and the v1 `label_taxonomy` seed live declaratively in
+  `src/server/src/schema.rs` as the single source of truth.
+- Schema setup runs idempotently via `turnip-farm-server migrate` (with
+  `--wait` retrying connection for up to 60 seconds while a newly started
+  database container initializes), serialized under the server-side advisory
+  lock `"turnip-farm.migrate"`. Every table is created with
+  `create_table_if_not_exists`, and the v1 `label_taxonomy` seed is inserted
+  inside an exclusive transaction with
+  `on_conflict_do_nothing_on("label_taxonomy_raw_version_uniq")`. CI runs
+  `bun run db:migrate` twice in a row to verify idempotency.
+- Schema evolution is additive by convention (new tables, nullable or
+  defaulted columns, new indexes); destructive drops require a recorded
+  maintainer decision here. Recorded exceptions:
+  1. **2026-10-12 (pre-launch):** unlinking sources from accounts (§1.2.17)
+     dropped `sources.user_id` and `data_quarantine.user_id` before the
+     first deployment, when no environment held data.
+  2. **2026-12 (PostgreSQL 16 → `hoie-database` migration):** migrating the
+     farm off PostgreSQL 16 + `dbmate` onto `hoie-database` dropped the 3
+     emptied training-segment tables (`training_segments`,
+     `training_segment_labels`, `segment_sources`) and the 2 unused
+     `sources` columns (`segments_dirty_at`, `segments_cut_at`, together with
+     the partial index `sources_segments_dirty_idx`) that had been kept
+     empty and unread since training segments were removed (§1.2.24). A
+     one-shot cutover script (`scripts/migrate-from-postgres.ts`,
+     `bun run db:migrate-from-postgres`) copies existing PostgreSQL 16 rows
+     for the 16 live tables into `hoie-database` (`DEPLOYMENT.md` §11).
+- Column types use `hoie-database`'s type system: `Text`, `Int` (64-bit),
+  `Float`, `Bool`, `Bytes`, `Uuid`, `Timestamp` (UTC microseconds,
+  `default_now()`), `Json`, and `List<Text>`. Because `hoie-database` has no
+  regular expressions, 64-character lowercase hex checks (`is_hex64(col)`)
+  are expressed as `length(col) = 64` and stripping all 16 lowercase hex
+  digits (`0`–`9`, `a`–`f`) via `replace` yields `""`; trimmed non-empty
+  checks (`is_trimmed_nonempty(col)`) are `col <> '' AND col = trim(col)`.
+- Every `hoie-database` table requires a primary key. Identifiers:
+  `sources.id` is the deterministic 64-char lowercase hex digest from the
+  client; `clips.id` is a client-minted UUIDv4 the farm never mints;
+  `consents`, `source_attribution`, `model_training_sources`, and
+  `model_training_source_pages` use natural/composite primary keys; every
+  other table — including `label_candidates` and `synonym_candidates`, which
+  gained surrogate `id: Uuid` primary keys during the `hoie-database`
+  migration — uses `Uuid` with `default_random_uuid()`.
+- Transactions and concurrency: `hoie-database` serves consistent snapshot
+  reads (readers never wait) and commits one writer at a time per database
+  (`db.exclusive` holds the write lock for the transaction; `db.transaction`
+  runs optimistically and retries automatically, escalating to exclusive on
+  conflict). There are no row locks (`FOR UPDATE`), no `LOCK TABLE`, and no
+  deadlocks.
 - No PII columns anywhere (see §8).
 
 ## 3. Tables
 
-```sql
-CREATE TABLE users (
-  id          TEXT PRIMARY KEY,
-  -- Sign in with Apple `sub` claim: per-app opaque pseudonymous subject.
-  -- No name, email, or other Apple profile data is stored.
-  reputation  DOUBLE PRECISION NOT NULL DEFAULT 1.0,
-  -- Unused: reputation is not computed from contributions (§1.2.17, §9 Q2).
-  is_blocked  BOOLEAN NOT NULL DEFAULT FALSE,
-  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-  last_active_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  -- Set at sign-in and, at most hourly, by authenticated requests (§7.1).
-  -- Accounts idle for 24 months are deleted (§1.2.17).
-  apple_refresh_token BYTEA
-  -- Apple refresh token from the sign-in code exchange (§7.1), used only
-  -- to revoke the user's authorization on account deletion (§1.2.15).
-  -- AES-256-GCM under APPLE_REFRESH_TOKEN_KEY with users.id as additional
-  -- authenticated data, stored as 12-byte nonce || ciphertext || 16-byte
-  -- tag. NULL after consent-revoked (§7.3).
-);
+All 16 live tables in topological foreign-key creation order, matching
+`src/server/src/schema.rs` (`tables()`). Columns are `NOT NULL` unless
+marked `nullable`.
 
-CREATE INDEX users_last_active_at_idx ON users (last_active_at);
+```text
+TABLE users
+  id                  Text       PRIMARY KEY
+    -- Sign in with Apple `sub` claim: per-app opaque pseudonymous subject.
+    -- No name, email, or other Apple profile data is stored.
+  reputation          Float      DEFAULT 1.0
+    -- Unused: reputation is not computed from contributions (§1.2.17, §9 Q2).
+  is_blocked          Bool       DEFAULT false
+  created_at          Timestamp  DEFAULT now()
+  updated_at          Timestamp  DEFAULT now()
+  apple_refresh_token Bytes      nullable
+    -- Apple refresh token from the sign-in code exchange (§7.1), used only
+    -- to revoke the user's authorization on account deletion (§1.2.15).
+    -- AES-256-GCM under APPLE_REFRESH_TOKEN_KEY with users.id as additional
+    -- authenticated data, stored as 12-byte nonce || ciphertext || 16-byte
+    -- tag. NULL after consent-revoked (§7.3).
+  last_active_at      Timestamp  DEFAULT now()
+    -- Set at sign-in and, at most hourly, by authenticated requests (§7.1).
+    -- Accounts idle for 24 months are deleted (§1.2.17).
+  INDEX users_last_active_at_idx (last_active_at)
 
-CREATE TABLE consents (
-  user_id            TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  disclosure_version INTEGER NOT NULL CHECK (disclosure_version > 0),
-  -- The contribution disclosure the account agreed to; the app shows it
-  -- with the 16+ confirmation (§7.1).
-  agreed_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-  -- The first agreement to that version; agreeing again keeps it.
+TABLE sessions
+  id           Uuid       PRIMARY KEY DEFAULT random_uuid()
+  user_id      Text       FK -> users(id) ON DELETE CASCADE
+  token_hash   Text
+    -- Lowercase hex SHA-256 of the session token (§7.1). The token itself
+    -- is never stored, so a leaked table or backup yields no credentials.
+  created_at   Timestamp  DEFAULT now()
+  last_used_at Timestamp  DEFAULT now()
+    -- Refreshed at most once a day (§7.1), so reads don't become writes.
+  expires_at   Timestamp
+    -- Idle expiry: 90 days after last_used_at.
+  UNIQUE sessions_token_hash_key (token_hash)
+  INDEX  sessions_user_id_idx (user_id)
+  INDEX  sessions_expires_at_idx (expires_at)
+  CHECK  sessions_token_hash_hex: is_hex64(token_hash)
+
+TABLE consents
+  user_id            Text       FK -> users(id) ON DELETE CASCADE
+  disclosure_version Int
+    -- The contribution disclosure the account agreed to; the app shows it
+    -- with the 16+ confirmation (§7.1).
+  agreed_at          Timestamp  DEFAULT now()
+    -- The first agreement to that version; agreeing again keeps it.
   PRIMARY KEY (user_id, disclosure_version)
-);
+  CHECK consents_disclosure_version_check: disclosure_version > 0
 
-CREATE TABLE sessions (
-  id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  token_hash   CHAR(64) NOT NULL UNIQUE CHECK (token_hash ~ '^[0-9a-f]{64}$'),
-  -- Lowercase hex SHA-256 of the session token (§7.1). The token itself
-  -- is never stored, so a leaked table or backup yields no credentials.
-  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-  last_used_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  -- Refreshed at most once a day (§7.1), so reads don't become writes.
-  expires_at   TIMESTAMPTZ NOT NULL
-  -- Idle expiry: 90 days after last_used_at.
-);
-CREATE INDEX sessions_user_id_idx ON sessions (user_id);
-CREATE INDEX sessions_expires_at_idx ON sessions (expires_at);
+TABLE sources
+  id              Text       PRIMARY KEY
+    -- Deterministic video_id (master plan §1): SHA-256 hex of
+    -- "turnip:phasset:" + PHAsset.localIdentifier (Photos videos) or of the
+    -- file bytes (imports). The farm never mints source identities.
+  frame_count     Int
+    -- Canonical 10 Hz frame count of the stored pose sequence. The client
+    -- computes it from its analysis rate via the POSE_FORMAT.md §6 resampling map;
+    -- clip windows are validated against it, so every index the API
+    -- accepts is canonical.
+  sample_rate     Float
+    -- As-sent analysis rate, provenance only. Stored pose data is canonical
+    -- 10 Hz pose format (see POSE_FORMAT.md §6).
+  keypoint_format Text       DEFAULT 'tkp1'
+  r2_key          Text
+    -- Deterministic: poses/<id>.tkp1.gz. Holds the canonical 10 Hz blob;
+    -- the as-sent upload lands on a staging key and is promoted at ingest
+    -- (§1.2.10). Re-contribution overwrites.
+  sha256          Text       nullable
+    -- SHA-256 of the canonical `.tkp1.gz` blob bytes as stored. Computed
+    -- by the farm at ingest (POSE_FORMAT.md §6 resampling); never client-supplied;
+    -- NULL until the canonical blob is stored. Distinct from `id`
+    -- (digest of the asset identity).
+  created_at      Timestamp  DEFAULT now()
+  updated_at      Timestamp  DEFAULT now()
+  source_key_hash Text
+    -- Lowercase hex SHA-256 of the owner's source key (§1.2.13, §7.2). Set
+    -- by the first contribution, never overwritten. There is no account
+    -- column: the link to an account lives in source_attribution.
+  holdout         Bool       DEFAULT false
+    -- The maintainer's curated holdout (§1.2.28): exported, evaluated on,
+    -- never trained on. Set only by the maintainer: `bun run
+    -- sources:holdout`, or the admin endpoints (§7.3).
+  ingested_at     Timestamp  nullable
+    -- When the ingest worker last stored the canonical blob, set with
+    -- sha256. NULL before the first ingest, and for sources ingested before
+    -- the column existed (the farm kept no record of that time).
+  INDEX sources_created_id_idx (created_at DESC, id DESC)
+    -- Keyset pagination index for GET /api/admin/sources (§7.3).
+  CHECK sources_id_hex:              is_hex64(id)
+  CHECK sources_frame_count_check:   frame_count > 0
+  CHECK sources_sha_hex:             sha256 IS NULL OR is_hex64(sha256)
+  CHECK sources_source_key_hash_hex: is_hex64(source_key_hash)
 
-CREATE TABLE admin_sessions (
-  id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  token_hash    CHAR(64) NOT NULL UNIQUE CHECK (token_hash ~ '^[0-9a-f]{64}$'),
-  -- SHA-256 of the __Host-turnip-admin cookie's token (§7.1 "Admin").
-  auth_sub      TEXT NOT NULL,
-  auth_sid      TEXT NOT NULL,
-  -- The maintainer's user and sign-in at the auth service, so its events
-  -- end the right sessions. An admin is not a farm user: no row here
-  -- refers to users, sessions or sources.
-  username      TEXT NOT NULL,
-  role          TEXT NOT NULL,
-  refresh_token TEXT,
-  -- auth's refresh token, usable only with the client secret (auth's §7.6).
-  recheck_at    TIMESTAMPTZ NOT NULL,
-  -- When the access token expires: the next request refreshes it.
-  verified_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-  -- The last successful check; requests ride out an auth outage for an hour.
-  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-  expires_at    TIMESTAMPTZ NOT NULL
-  -- 12 hours after sign-in; expired rows go with the retention jobs.
-);
-CREATE INDEX admin_sessions_auth_sid_idx ON admin_sessions (auth_sid);
-CREATE INDEX admin_sessions_auth_sub_idx ON admin_sessions (auth_sub);
-CREATE INDEX admin_sessions_expires_at_idx ON admin_sessions (expires_at);
+TABLE source_attribution
+  source_id     Text       PRIMARY KEY FK -> sources(id) ON DELETE CASCADE
+  user_id       Text       FK -> users(id) ON DELETE CASCADE
+    -- The account that last wrote the source (§1.2.17): the only link
+    -- between a contribution and an account, kept for anti-poisoning and
+    -- for account deletion.
+  attributed_at Timestamp  DEFAULT now()
+    -- Refreshed by every contribution write (§4). Deleted with the account,
+    -- or 30 days after it for an account that never agreed to disclosure
+    -- version 3 (§4). The farm keeps no other record of the link.
+  INDEX source_attribution_user_id_idx (user_id)
+  INDEX source_attribution_attributed_at_idx (attributed_at)
 
-CREATE TABLE sources (
-  id              CHAR(64) PRIMARY KEY,
-  -- Deterministic video_id (master plan §1): SHA-256 hex of
-  -- "turnip:phasset:" + PHAsset.localIdentifier (Photos videos) or of the
-  -- file bytes (imports). The farm never mints source identities.
-  source_key_hash CHAR(64) NOT NULL CHECK (source_key_hash ~ '^[0-9a-f]{64}$'),
-  -- Lowercase hex SHA-256 of the owner's source key (§1.2.13, §7.2). Set
-  -- by the first contribution, never overwritten. There is no account
-  -- column: the link to an account lives in source_attribution.
-  frame_count     INTEGER NOT NULL CHECK (frame_count > 0),
-  -- Canonical 10 Hz frame count of the stored pose sequence. The client
-  -- computes it from its analysis rate via the POSE_FORMAT.md §6 resampling map;
-  -- clip windows are validated against it, so every index the API
-  -- accepts is canonical.
-  sample_rate     REAL NOT NULL,
-  -- As-sent analysis rate, provenance only. Stored pose data is canonical
-  -- 10 Hz pose format (see POSE_FORMAT.md §6).
-  keypoint_format TEXT NOT NULL DEFAULT 'tkp1',
-  r2_key          TEXT NOT NULL,
-  -- Deterministic: poses/<id>.tkp1.gz. Holds the canonical 10 Hz blob;
-  -- the as-sent upload lands on a staging key and is promoted at ingest
-  -- (§1.2.10). Re-contribution overwrites.
-  sha256          CHAR(64),
-  -- SHA-256 of the canonical `.tkp1.gz` blob bytes as stored. Computed
-  -- by the farm at ingest (POSE_FORMAT.md §6 resampling); never client-supplied;
-  -- NULL until the canonical blob is stored. Distinct from `id`
-  -- (digest of the asset identity).
-  ingested_at     TIMESTAMPTZ,
-  -- When the ingest worker last stored the canonical blob, set with
-  -- sha256. NULL before the first ingest, and for sources ingested before
-  -- the column existed (the farm kept no record of that time).
-  holdout         BOOLEAN NOT NULL DEFAULT false,
-  -- The maintainer's curated holdout (§1.2.28): exported, evaluated on,
-  -- never trained on. Set only by the maintainer: `bun run
-  -- sources:holdout`, or the admin endpoints (§7.3).
-  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CONSTRAINT sources_id_hex  CHECK (id     ~ '^[0-9a-f]{64}$'),
-  CONSTRAINT sources_sha_hex CHECK (sha256 ~ '^[0-9a-f]{64}$')
-);
-
-CREATE TABLE source_attribution (
-  source_id     CHAR(64) PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
-  user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  -- The account that last wrote the source (§1.2.17): the only link
-  -- between a contribution and an account, kept for anti-poisoning and
-  -- for account deletion.
-  attributed_at TIMESTAMPTZ NOT NULL DEFAULT now()
-  -- Refreshed by every contribution write (§4). Deleted with the account,
-  -- or 30 days after it for an account that never agreed to disclosure
-  -- version 3 (§4). The farm keeps no other record of the link.
-);
-CREATE INDEX source_attribution_user_id_idx ON source_attribution (user_id);
-CREATE INDEX source_attribution_attributed_at_idx
-  ON source_attribution (attributed_at);
-
--- On sources, unused since training segments were removed (§1.2.24):
--- segments_dirty_at and segments_cut_at TIMESTAMPTZ, and the partial
--- index sources_segments_dirty_idx on segments_dirty_at.
-
-CREATE TABLE label_candidates (
-  name         TEXT NOT NULL
-               CHECK (name <> '' AND name = btrim(name) AND char_length(name) <= 64),
-  account_hash CHAR(64) NOT NULL CHECK (account_hash ~ '^[0-9a-f]{64}$'),
-  -- HMAC-SHA-256 of the account id under a server key (§1.2.25): counts
-  -- distinct accounts per name without storing the id.
-  submitted_at TIMESTAMPTZ NOT NULL DEFAULT now()
-  -- The account's first submission of the name; deleted 30 days after it.
-);
-CREATE UNIQUE INDEX label_candidates_name_account_uniq
-  ON label_candidates (lower(name), account_hash);
-CREATE INDEX label_candidates_account_hash_idx ON label_candidates (account_hash);
-CREATE INDEX label_candidates_submitted_at_idx ON label_candidates (submitted_at);
-
-CREATE TABLE synonym_candidates (
-  name         TEXT NOT NULL
-               CHECK (name <> '' AND name = btrim(name) AND char_length(name) <= 64),
-  same_as      TEXT NOT NULL
-               CHECK (same_as <> '' AND same_as = btrim(same_as) AND char_length(same_as) <= 64),
-  -- The name the account wants kept: `name` goes under `same_as` (§1.2.29).
-  account_hash CHAR(64) NOT NULL CHECK (account_hash ~ '^[0-9a-f]{64}$'),
-  -- The same HMAC-SHA-256 of the account id as label_candidates (§1.2.25).
-  submitted_at TIMESTAMPTZ NOT NULL DEFAULT now()
-  -- The account's first submission of the pair; deleted 30 days after it.
-);
-CREATE UNIQUE INDEX synonym_candidates_pair_account_uniq
-  ON synonym_candidates (lower(name), lower(same_as), account_hash);
-CREATE INDEX synonym_candidates_account_hash_idx ON synonym_candidates (account_hash);
-CREATE INDEX synonym_candidates_submitted_at_idx ON synonym_candidates (submitted_at);
-
--- Unused since training segments were removed (§1.2.24) and kept empty
--- because migrations are additive (§2): training_segments,
--- training_segment_labels and segment_sources (created by
--- 20261113130000_training_segments.sql; nothing reads or writes them).
-
-CREATE TABLE clips (
-  id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  -- Client-minted once per clip; recovered from the server after
-  -- reinstall (master plan §5.1), never re-derived, never minted here.
-  source_id     CHAR(64) NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
-  start_frame   INTEGER NOT NULL CHECK (start_frame >= 0),
-  end_frame     INTEGER NOT NULL CHECK (end_frame > start_frame),
-  -- Frame indices into the source's canonical 10 Hz pose sequence.
-  -- end_frame <= sources.frame_count is enforced at the API layer
-  -- (cross-table CHECKs are not expressible in Postgres).
-  auto_detected BOOLEAN NOT NULL DEFAULT FALSE,
-  proposal_model_version TEXT,
-  -- models.version of the trick model that proposed this clip's window or
-  -- names; NULL for the heuristic detector or a manual clip (§1.2.18).
-  suggested_names TEXT[] NOT NULL DEFAULT '{}',
-  -- The names that model pre-filled for the clip, kept or removed. On a
-  -- blind-sample clip, the names it would have pre-filled.
-  suggestions_withheld BOOLEAN NOT NULL DEFAULT FALSE,
-  -- Blind sample: the client showed no model names for this clip, so its
-  -- labels are independent of the model (master plan §6).
-  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CONSTRAINT clips_suggestions_need_model CHECK (
+TABLE clips
+  id                     Uuid        PRIMARY KEY DEFAULT random_uuid()
+    -- Client-minted once per clip; recovered from the server after
+    -- reinstall (master plan §5.1), never re-derived, never minted here.
+  source_id              Text        FK -> sources(id) ON DELETE CASCADE
+  start_frame            Int
+  end_frame              Int
+    -- Frame indices into the source's canonical 10 Hz pose sequence.
+    -- end_frame <= sources.frame_count is enforced at the API layer
+    -- (cross-table checks are not expressible in table constraints).
+  auto_detected          Bool        DEFAULT false
+  created_at             Timestamp   DEFAULT now()
+  updated_at             Timestamp   DEFAULT now()
+  proposal_model_version Text        nullable
+    -- models.version of the trick model that proposed this clip's window or
+    -- names; NULL for the heuristic detector or a manual clip (§1.2.18).
+  suggested_names        List<Text>  DEFAULT []
+    -- The names that model pre-filled for the clip, kept or removed. On a
+    -- blind-sample clip, the names it would have pre-filled.
+  suggestions_withheld   Bool        DEFAULT false
+    -- Blind sample: the client showed no model names for this clip, so its
+    -- labels are independent of the model (master plan §6).
+  INDEX clips_source_id_idx (source_id)
+  CHECK clips_start_frame_check: start_frame >= 0
+  CHECK clips_frame_order:       end_frame > start_frame
+  CHECK clips_suggestions_need_model:
     proposal_model_version IS NOT NULL OR
-    (cardinality(suggested_names) = 0 AND NOT suggestions_withheld)
-  )
-);
-CREATE INDEX clips_source_id_idx ON clips (source_id);
+    (list_len(suggested_names) = 0 AND suggestions_withheld = false)
 
-CREATE TABLE labels (
-  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  clip_id          UUID NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
-  trick_name       TEXT NOT NULL
-                   CHECK (trick_name <> '' AND trick_name = btrim(trick_name)),
-  -- A label_taxonomy raw name (§1.2.25), stored trimmed and as the client
-  -- cased it. Canonicalization happens at training-curation time via
-  -- label_taxonomy.
-  origin           TEXT NOT NULL DEFAULT 'typed'
-                   CHECK (origin IN ('typed', 'vocabulary', 'model')),
-  -- How this name was given (§1.2.18): typed by hand, picked from the
-  -- vocabulary's suggestions, or pre-filled by the trick model and kept.
-  taxonomy_version INTEGER NOT NULL,
-  -- Vocabulary version in effect when THIS name was confirmed.
-  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE UNIQUE INDEX labels_clip_trick_uniq
-  ON labels (clip_id, lower(trick_name));
+TABLE labels
+  id               Uuid       PRIMARY KEY DEFAULT random_uuid()
+  clip_id          Uuid       FK -> clips(id) ON DELETE CASCADE
+  trick_name       Text
+    -- A label_taxonomy raw name (§1.2.25), stored trimmed and as the client
+    -- cased it. Canonicalization happens at training-curation time via
+    -- label_taxonomy.
+  taxonomy_version Int
+    -- Vocabulary version in effect when THIS name was confirmed.
+  created_at       Timestamp  DEFAULT now()
+  updated_at       Timestamp  DEFAULT now()
+  origin           Text       DEFAULT 'typed'
+    -- How this name was given (§1.2.18): typed by hand, picked from the
+    -- vocabulary's suggestions, or pre-filled by the trick model and kept.
+  UNIQUE INDEX labels_clip_trick_uniq (clip_id, lower(trick_name))
+  CHECK labels_trick_name_check: is_trimmed_nonempty(trick_name)
+  CHECK labels_origin_check:     origin IN ('typed', 'vocabulary', 'model')
 
-CREATE TABLE label_taxonomy (
-  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  raw              TEXT NOT NULL,
-  canonical        TEXT NOT NULL,
-  taxonomy_version INTEGER NOT NULL,
-  -- Monotonic int, bumped when canonical names are added or changed.
-  first_seen       TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CONSTRAINT label_taxonomy_raw_version_uniq UNIQUE (raw, taxonomy_version)
-);
-CREATE INDEX label_taxonomy_lookup_idx
-  ON label_taxonomy (raw, taxonomy_version DESC);
+TABLE label_taxonomy
+  id               Uuid       PRIMARY KEY DEFAULT random_uuid()
+  raw              Text
+  canonical        Text
+  taxonomy_version Int
+    -- Monotonic int, bumped when canonical names are added or changed.
+  first_seen       Timestamp  DEFAULT now()
+  UNIQUE label_taxonomy_raw_version_uniq (raw, taxonomy_version)
+  INDEX  label_taxonomy_lookup_idx (raw, taxonomy_version DESC)
 
-CREATE TABLE models (
-  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  version          TEXT NOT NULL UNIQUE,
-  -- e.g. trick-v1.2. Immutable: a version is never re-published.
-  model_type       TEXT NOT NULL DEFAULT 'trick-detection'
-                   CHECK (model_type = 'trick-detection'),
-  taxonomy_version INTEGER NOT NULL,
-  -- Vocabulary version the model trained on.
-  r2_key           TEXT NOT NULL,
-  sha256           CHAR(64) NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
-  -- Digest of the model artifact bytes; shipped in the manifest so the
-  -- client can verify the download.
-  byte_size        BIGINT,
-  -- Artifact size in bytes; the client uses it for the download
-  -- progress UI and a pre-flight storage check.
-  min_client_version TEXT,
-  -- Minimum client build that may install this model (OTA skip gate).
-  input_desc       JSONB,
-  -- Model input descriptor (feature layout, e.g. the T×52 gap-channel
-  -- tensor) so the client can construct the input.
-  output_desc      JSONB,
-  -- Model output descriptor (segment + trick-name schema).
-  holdout_report_r2_key TEXT,
-  -- R2 key of the holdout evaluation report for this version.
-  training_run_id  TEXT,
-  -- Training-pipeline run that produced this version (provenance).
-  val_metrics      JSONB NOT NULL DEFAULT '{}',
-  name_metrics     JSONB NOT NULL DEFAULT '{}',
-  -- Per canonical name: holdout precision and recall plus holdout_count and
-  -- train_count (example counts), e.g. {"gainer": {"precision": 0.9,
-  -- "recall": 0.84, "holdout_count": 31, "train_count": 412}}. Shipped in
-  -- the manifest as the app's impact feedback (master plan §6).
-  promoted_at      TIMESTAMPTZ,
-  -- NULL = trained but not champion. The current model is the row with the
-  -- greatest non-null promoted_at.
-  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+TABLE label_candidates
+  id           Uuid       PRIMARY KEY DEFAULT random_uuid()
+    -- Surrogate primary key added for hoie-database (§2).
+  name         Text
+  account_hash Text
+    -- HMAC-SHA-256 of the account id under a server key (§1.2.25): counts
+    -- distinct accounts per name without storing the id.
+  submitted_at Timestamp  DEFAULT now()
+    -- The account's first submission of the name; deleted 30 days after it.
+  UNIQUE INDEX label_candidates_name_account_uniq (lower(name), account_hash)
+  INDEX        label_candidates_account_hash_idx (account_hash)
+  INDEX        label_candidates_submitted_at_idx (submitted_at)
+  CHECK label_candidates_name_check:       is_trimmed_nonempty(name) AND length(name) <= 64
+  CHECK label_candidates_account_hash_hex: is_hex64(account_hash)
 
-CREATE TABLE model_training_sources (
-  model_version TEXT NOT NULL REFERENCES models(version),
-  source_id     CHAR(64) NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
-  -- The sources a promoted model trained on (§1.2.20). No account column.
+TABLE synonym_candidates
+  id           Uuid       PRIMARY KEY DEFAULT random_uuid()
+    -- Surrogate primary key added for hoie-database (§2).
+  name         Text
+  same_as      Text
+    -- The name the account wants kept: `name` goes under `same_as` (§1.2.29).
+  account_hash Text
+    -- The same HMAC-SHA-256 of the account id as label_candidates (§1.2.25).
+  submitted_at Timestamp  DEFAULT now()
+    -- The account's first submission of the pair; deleted 30 days after it.
+  UNIQUE INDEX synonym_candidates_pair_account_uniq (lower(name), lower(same_as), account_hash)
+  INDEX        synonym_candidates_account_hash_idx (account_hash)
+  INDEX        synonym_candidates_submitted_at_idx (submitted_at)
+  CHECK synonym_candidates_name_check:       is_trimmed_nonempty(name) AND length(name) <= 64
+  CHECK synonym_candidates_same_as_check:    is_trimmed_nonempty(same_as) AND length(same_as) <= 64
+  CHECK synonym_candidates_account_hash_hex: is_hex64(account_hash)
+
+TABLE models
+  id                    Uuid       PRIMARY KEY DEFAULT random_uuid()
+  version               Text
+    -- e.g. trick-v1.2. Immutable: a version is never re-published.
+  model_type            Text       DEFAULT 'trick-detection'
+  taxonomy_version      Int
+    -- Vocabulary version the model trained on.
+  r2_key                Text
+  sha256                Text
+    -- Digest of the model artifact bytes; shipped in the manifest so the
+    -- client can verify the download.
+  byte_size             Int        nullable
+    -- Artifact size in bytes; the client uses it for the download
+    -- progress UI and a pre-flight storage check.
+  min_client_version    Text       nullable
+    -- Minimum client build that may install this model (OTA skip gate).
+  input_desc            Json       nullable
+    -- Model input descriptor (feature layout, e.g. the T×52 gap-channel
+    -- tensor) so the client can construct the input.
+  output_desc           Json       nullable
+    -- Model output descriptor (segment + trick-name schema).
+  holdout_report_r2_key Text       nullable
+    -- R2 key of the holdout evaluation report for this version.
+  training_run_id       Text       nullable
+    -- Training-pipeline run that produced this version (provenance).
+  val_metrics           Json       DEFAULT {}
+  promoted_at           Timestamp  nullable
+    -- NULL = trained but not champion. The current model is the row with the
+    -- greatest non-null promoted_at.
+  created_at            Timestamp  DEFAULT now()
+  name_metrics          Json       DEFAULT {}
+    -- Per canonical name: holdout precision and recall plus holdout_count and
+    -- train_count (example counts), e.g. {"gainer": {"precision": 0.9,
+    -- "recall": 0.84, "holdout_count": 31, "train_count": 412}}. Shipped in
+    -- the manifest as the app's impact feedback (master plan §6).
+  UNIQUE models_version_key (version)
+  INDEX  models_promoted_at_idx (promoted_at DESC) WHERE promoted_at IS NOT NULL
+    -- Direct index for GET /api/models/current (newest promoted model).
+  CHECK models_model_type_check: model_type = 'trick-detection'
+  CHECK models_sha256_hex:       is_hex64(sha256)
+
+TABLE model_training_sources
+  model_version Text  FK -> models(version) ON DELETE RESTRICT
+  source_id     Text  FK -> sources(id) ON DELETE CASCADE
+    -- The sources a promoted model trained on (§1.2.20). No account column.
   PRIMARY KEY (source_id, model_version)
-);
+  INDEX model_training_sources_model_version_idx (model_version)
 
-CREATE TABLE model_training_source_pages (
-  model_version TEXT NOT NULL,
-  model_sha256  CHAR(64) NOT NULL CHECK (model_sha256 ~ '^[0-9a-f]{64}$'),
-  source_id     CHAR(64) NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
-  staged_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-  -- Training sources sent ahead of a publish, keyed by the version and
-  -- the artifact digest it will carry (§7.3). The publish moves them into
-  -- model_training_sources; pages no publish takes are deleted a day
-  -- after they arrive. No account column.
+TABLE model_training_source_pages
+  model_version Text
+  model_sha256  Text
+  source_id     Text       FK -> sources(id) ON DELETE CASCADE
+  staged_at     Timestamp  DEFAULT now()
+    -- Training sources sent ahead of a publish, keyed by the version and
+    -- the artifact digest it will carry (§7.3). The publish moves them into
+    -- model_training_sources; pages no publish takes are deleted a day
+    -- after they arrive. No account column.
   PRIMARY KEY (model_version, model_sha256, source_id)
-);
-CREATE INDEX model_training_source_pages_staged_at_idx
-  ON model_training_source_pages (staged_at);
+  INDEX model_training_source_pages_staged_at_idx (staged_at)
+  CHECK model_training_source_pages_sha_hex: is_hex64(model_sha256)
 
-CREATE TABLE data_quarantine (
-  id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  source_id      CHAR(64) NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
-  -- No user_id: who uploaded the bad data is read from source_attribution
-  -- while it exists (§1.2.17), never copied here.
-  reason         TEXT NOT NULL,
-  metrics        JSONB,
-  -- Snapshot of the regression metrics that triggered the quarantine.
-  quarantined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  resolved_at    TIMESTAMPTZ,
-  resolution     TEXT CHECK (resolution IN ('released', 'purged')),
-  CONSTRAINT quarantine_resolution_consistent CHECK (
-    (resolved_at IS NULL  AND resolution IS NULL) OR
+TABLE data_quarantine
+  id             Uuid       PRIMARY KEY DEFAULT random_uuid()
+  source_id      Text       FK -> sources(id) ON DELETE CASCADE
+    -- No user_id: who uploaded the bad data is read from source_attribution
+    -- while it exists (§1.2.17), never copied here.
+  reason         Text
+  metrics        Json       nullable
+    -- Snapshot of the regression metrics that triggered the quarantine.
+  quarantined_at Timestamp  DEFAULT now()
+  resolved_at    Timestamp  nullable
+  resolution     Text       nullable
+  UNIQUE INDEX data_quarantine_open_uniq (source_id) WHERE resolved_at IS NULL
+  INDEX        data_quarantine_open_idx (quarantined_at) WHERE resolved_at IS NULL
+  CHECK data_quarantine_resolution_check:
+    resolution IS NULL OR resolution IN ('released', 'purged')
+  CHECK quarantine_resolution_consistent:
+    (resolved_at IS NULL AND resolution IS NULL) OR
     (resolved_at IS NOT NULL AND resolution IS NOT NULL)
-  )
-);
-CREATE UNIQUE INDEX data_quarantine_open_uniq
-  ON data_quarantine (source_id) WHERE resolved_at IS NULL;
-CREATE INDEX data_quarantine_open_idx
-  ON data_quarantine (quarantined_at) WHERE resolved_at IS NULL;
 
-CREATE TABLE reports (
-  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  reporter_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  -- Usually the target's own contributor (§1.2.17), so a report is
-  -- deleted 30 days after created_at (§4).
-  target_type      TEXT NOT NULL CHECK (target_type IN ('source', 'clip', 'label')),
-  target_id        TEXT NOT NULL,
-  reason           TEXT NOT NULL,
-  status           TEXT NOT NULL DEFAULT 'open'
-                   CHECK (status IN ('open', 'reviewed', 'dismissed')),
-  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX reports_status_idx ON reports (status, created_at)
-  WHERE status = 'open';
+TABLE reports
+  id               Uuid       PRIMARY KEY DEFAULT random_uuid()
+  reporter_user_id Text       FK -> users(id) ON DELETE CASCADE
+    -- Usually the target's own contributor (§1.2.17), so a report is
+    -- deleted 30 days after created_at (§4).
+  target_type      Text
+  target_id        Text
+  reason           Text
+  status           Text       DEFAULT 'open'
+  created_at       Timestamp  DEFAULT now()
+  INDEX reports_status_idx (status, created_at) WHERE status = 'open'
+  CHECK reports_target_type_check: target_type IN ('source', 'clip', 'label')
+  CHECK reports_status_check:      status IN ('open', 'reviewed', 'dismissed')
+
+TABLE admin_sessions
+  id            Uuid       PRIMARY KEY DEFAULT random_uuid()
+  token_hash    Text
+    -- SHA-256 of the __Host-turnip-admin cookie's token (§7.1 "Admin").
+  auth_sub      Text
+  auth_sid      Text
+    -- The maintainer's user and sign-in at the auth service, so its events
+    -- end the right sessions. An admin is not a farm user: no row here
+    -- refers to users, sessions or sources.
+  username      Text
+  role          Text
+  refresh_token Text       nullable
+    -- auth's refresh token, usable only with the client secret (auth's §7.6).
+  recheck_at    Timestamp
+    -- When the access token expires: the next request refreshes it.
+  verified_at   Timestamp  DEFAULT now()
+    -- The last successful check; requests ride out an auth outage for an hour.
+  created_at    Timestamp  DEFAULT now()
+  expires_at    Timestamp
+    -- 12 hours after sign-in; expired rows go with the retention jobs.
+  UNIQUE admin_sessions_token_hash_key (token_hash)
+  INDEX  admin_sessions_auth_sid_idx (auth_sid)
+  INDEX  admin_sessions_auth_sub_idx (auth_sub)
+  INDEX  admin_sessions_expires_at_idx (expires_at)
+  CHECK  admin_sessions_token_hash_hex: is_hex64(token_hash)
 ```
 
-The seed migration inserts the version-1 taxonomy rows, e.g.:
+`turnip-farm-server migrate` seeds the version-1 taxonomy rows (`SEED_TAXONOMY_V1`
+in `src/server/src/schema.rs`) idempotently with
+`on_conflict_do_nothing_on("label_taxonomy_raw_version_uniq")`:
 
-```sql
-INSERT INTO label_taxonomy (raw, canonical, taxonomy_version) VALUES
-  ('cork', 'cork', 1),
-  ('corkscrew', 'cork', 1),
-  ('gainer', 'gainer', 1),
-  ('cartfull', 'cartfull', 1),
-  ('hook', 'hook', 1),
-  ('scoot', 'scoot', 1)
-ON CONFLICT (raw, taxonomy_version) DO NOTHING;
+```text
+('cork',      'cork',     1)
+('corkscrew', 'cork',     1)
+('gainer',    'gainer',   1)
+('cartfull',  'cartfull', 1)
+('hook',      'hook',     1)
+('scoot',     'scoot',    1)
 ```
 
 (The real seed list comes from the standard tricking vocabulary; the
@@ -814,109 +847,123 @@ lists as a canonical of its own.
 
 Every write is keyed on a client-supplied identity, which is what makes
 re-submission idempotent. No `Idempotency-Key` header is needed; the IDs
-*are* the idempotency keys.
+*are* the idempotency keys. All writes use the typed `hoie-database-client`
+builders (`Insert`, `Update`, `Delete`, `Query`) inside `db.exclusive` or
+`db.transaction` (§2).
 
 **`users`** — identity row, written only at sign-in (§7.1), keyed by the
-Apple `sub`; a re-sign-in replaces only the stored Apple refresh token:
+Apple `sub`; a re-sign-in replaces only the stored Apple refresh token and
+touches `updated_at` / `last_active_at`:
 
-```sql
-INSERT INTO users (id, apple_refresh_token) VALUES ($1, $2)
-ON CONFLICT (id) DO UPDATE SET
-  apple_refresh_token = EXCLUDED.apple_refresh_token,
-  updated_at          = now()
-RETURNING is_blocked;
+```text
+Insert::into("users")
+  .set("id", sub)
+  .set("apple_refresh_token", encrypted_refresh_token)
+  .on_conflict_update(PRIMARY)
+  .update("apple_refresh_token", excluded("apple_refresh_token"))
+  .update("updated_at", now())
+  .update("last_active_at", now())
+  .returning(["is_blocked"])
 ```
 
 Contribution never writes `users`. `reputation` / `is_blocked` change only
 through the moderation path.
 
 **`sessions`** — one row per sign-in; a user may hold several (one per
-device or install). Sign-in purges expired rows, then inserts:
+device or install). Inside the sign-in transaction, expired rows are purged
+before inserting the new session:
 
-```sql
-DELETE FROM sessions WHERE expires_at < now();
-INSERT INTO sessions (user_id, token_hash, expires_at)
-VALUES ($1, $2, now() + interval '90 days');
+```text
+Delete::from("sessions")
+  .index("sessions_expires_at_idx", KeyRange::lt([now()]))
+Insert::into("sessions")
+  .set("user_id", sub)
+  .set("token_hash", token_hash)
+  .set("expires_at", now() + 90 days)
 ```
 
-**`sources`** — full replace on re-contribution, except ownership. `$2`
-is the SHA-256 hex of the presented source key:
+**`sources`** — full replace on re-contribution, except ownership and
+`sha256`. Because `hoie-database` has no Postgres `xmax` system column,
+registration runs inside `db.exclusive` and checks the existing row by
+primary key:
 
-```sql
-INSERT INTO sources
-  (id, source_key_hash, frame_count, sample_rate, keypoint_format, r2_key, updated_at)
-VALUES ($1, $2, $3, $4, $5, 'poses/' || $1 || '.tkp1.gz', now())
-ON CONFLICT (id) DO UPDATE SET
-  -- source_key_hash is deliberately NOT overwritten: first writer wins (§1.2.13).
-  -- sha256 is deliberately NOT overwritten: owned by ingest (§1.2.10).
-  frame_count     = EXCLUDED.frame_count,
-  sample_rate     = EXCLUDED.sample_rate,
-  keypoint_format = EXCLUDED.keypoint_format,
-  r2_key          = EXCLUDED.r2_key,
-  updated_at      = now()
-WHERE sources.source_key_hash = EXCLUDED.source_key_hash
-RETURNING (xmax = 0) AS inserted;
--- no row → claimed under another key → 409 SOURCE_ALREADY_CLAIMED
--- inserted → 201; otherwise → 200
+```text
+in db.exclusive:
+  existing = Query::table("sources").key([video_id])
+  if existing is None:
+    Insert::into("sources")
+      .set("id", video_id)
+      .set("source_key_hash", key_hash)
+      .set("frame_count", frame_count)
+      .set("sample_rate", sample_rate)
+      .set("keypoint_format", "tkp1")
+      .set("r2_key", "poses/<video_id>.tkp1.gz")
+      .set("updated_at", now())
+    -- new row -> 201, blob_present = false
+  else if existing.source_key_hash != key_hash:
+    -- first writer wins (§1.2.13) -> 409 SOURCE_ALREADY_CLAIMED
+  else:
+    -- source_key_hash is deliberately NOT overwritten (§1.2.13).
+    -- sha256 is deliberately NOT overwritten: owned by ingest (§1.2.10).
+    Update::table("sources").key([video_id])
+      .set("frame_count", frame_count)
+      .set("sample_rate", sample_rate)
+      .set("keypoint_format", "tkp1")
+      .set("r2_key", "poses/<video_id>.tkp1.gz")
+      .set("updated_at", now())
+    -- existing row -> 200, blob_present = (existing.sha256 is Some)
 ```
 
 **`source_attribution`** — every contribution write (`POST /api/sources`,
 `POST /api/clips`, `POST /api/clips/:id/labels`) records the caller as
 the source's last writer, in the same transaction:
 
-```sql
-INSERT INTO source_attribution (source_id, user_id) VALUES ($1, $2)
-ON CONFLICT (source_id) DO UPDATE SET
-  user_id       = EXCLUDED.user_id,
-  attributed_at = now();
+```text
+Insert::into("source_attribution")
+  .set("source_id", video_id)
+  .set("user_id", user_id)
+  .on_conflict_update(PRIMARY)
+  .update("user_id", excluded("user_id"))
+  .update("attributed_at", now())
 ```
 
 The row lasts until the account is deleted (§1.2.17). The farm process
-runs its retention jobs at startup and every `RETENTION_INTERVAL_MS` (default hourly)
-(`src/server/src/pipeline/retention.rs`). Reports are deleted 30 days after they are
-filed, and so is the attribution of accounts that only ever agreed to
-the 30-day disclosure (versions before 3):
+runs its retention jobs at startup and every `RETENTION_INTERVAL_MS`
+(default hourly) (`src/server/src/pipeline/retention.rs`):
 
-```sql
-DELETE FROM source_attribution a
-WHERE a.attributed_at < now() - interval '30 days'
-  AND NOT EXISTS (SELECT 1 FROM consents c
-                  WHERE c.user_id = a.user_id AND c.disclosure_version >= 3);
-DELETE FROM reports WHERE created_at < now() - interval '30 days';
-DELETE FROM label_candidates WHERE submitted_at < now() - make_interval(days => 30);
-DELETE FROM synonym_candidates WHERE submitted_at < now() - make_interval(days => 30);
-```
-
-Then accounts idle for 24 months are deleted, up to 100 per run, each
-through the `DELETE /api/account` steps (§7.3); one that fails (Apple
-unreachable, R2 down) is retried on the next run:
-
-```sql
-SELECT id FROM users
-WHERE last_active_at < now() - make_interval(months => 24)
-ORDER BY last_active_at, id
-LIMIT 100;
-```
+- Delete `source_attribution` rows with `attributed_at < now - 30 days`
+  whose `user_id` has no `consents` row with `disclosure_version >= 3`
+  (accounts that only ever agreed to the 30-day disclosure).
+- Delete `reports` with `created_at < now - 30 days`.
+- Delete `label_candidates` and `synonym_candidates` with
+  `submitted_at < now - 30 days`.
+- Delete expired `admin_sessions` (`expires_at < now`) and stale
+  `model_training_source_pages` (`staged_at < now - 1 day`).
+- Query up to 100 idle accounts via `users_last_active_at_idx` with
+  `last_active_at < sub_calendar_months(now, 24)` (`src/server/src/db.rs`),
+  ordered by `(last_active_at ASC, id ASC)`, and delete each through the
+  `DELETE /api/account` steps (§7.3); one that fails (Apple unreachable,
+  R2 down) is retried on the next run.
 
 Reads of `source_attribution` (account deletion, the moderation lookup)
 take every row; there is no window to filter on.
 
-**`clips`** — batch upsert, one statement for the whole batch:
+**`clips`** — batch upsert inside the write transaction, replacing the
+window and provenance fields on conflict with `PRIMARY`:
 
-```sql
-INSERT INTO clips
-  (id, source_id, start_frame, end_frame, auto_detected,
-   proposal_model_version, suggested_names, suggestions_withheld, updated_at)
-VALUES (...), (...)
-ON CONFLICT (id) DO UPDATE SET
-  source_id              = EXCLUDED.source_id,
-  start_frame            = EXCLUDED.start_frame,
-  end_frame              = EXCLUDED.end_frame,
-  auto_detected          = EXCLUDED.auto_detected,
-  proposal_model_version = EXCLUDED.proposal_model_version,
-  suggested_names        = EXCLUDED.suggested_names,
-  suggestions_withheld   = EXCLUDED.suggestions_withheld,
-  updated_at             = now();
+```text
+Insert::into("clips")
+  ... -- (id, source_id, start_frame, end_frame, auto_detected,
+      --  proposal_model_version, suggested_names, suggestions_withheld, updated_at)
+  .on_conflict_update(PRIMARY)
+  .update("source_id",              excluded("source_id"))
+  .update("start_frame",            excluded("start_frame"))
+  .update("end_frame",              excluded("end_frame"))
+  .update("auto_detected",          excluded("auto_detected"))
+  .update("proposal_model_version", excluded("proposal_model_version"))
+  .update("suggested_names",        excluded("suggested_names"))
+  .update("suggestions_withheld",   excluded("suggestions_withheld"))
+  .update("updated_at",             now())
 ```
 
 The provenance columns are replaced like the window: the client's
@@ -927,72 +974,70 @@ current record of the clip is the truth (§1.2.18).
 
 **`label_taxonomy`** — mappings are immutable per version (curation path):
 
-```sql
-INSERT INTO label_taxonomy (raw, canonical, taxonomy_version)
-VALUES ($1, $2, $3)
-ON CONFLICT (raw, taxonomy_version) DO NOTHING;
+```text
+Insert::into("label_taxonomy")
+  .set("raw", raw)
+  .set("canonical", canonical)
+  .set("taxonomy_version", version)
+  .on_conflict_do_nothing_on("label_taxonomy_raw_version_uniq")
 ```
 
 **`models`** — versions are never re-published:
 
-```sql
-INSERT INTO models
-  (version, taxonomy_version, r2_key, sha256, byte_size, min_client_version,
-   input_desc, output_desc, holdout_report_r2_key, training_run_id,
-   val_metrics, name_metrics, promoted_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
-ON CONFLICT (version) DO NOTHING;
--- rowcount 0 → 409 VERSION_EXISTS
+```text
+Insert::into("models")
+  ... -- (version, taxonomy_version, r2_key, sha256, byte_size, min_client_version,
+      --  input_desc, output_desc, holdout_report_r2_key, training_run_id,
+      --  val_metrics, name_metrics, promoted_at = now())
+  .on_conflict_do_nothing_on("models_version_key")
+-- affected() == 0 -> 409 VERSION_EXISTS
 ```
 
-**`model_training_sources`** — written in the same transaction as the
-`models` insert, only when that insert added a row:
+**`model_training_sources`** — written in the same exclusive transaction as
+the `models` insert, only when that insert added a row: the server gathers
+inline `training_source_ids` and any staged `model_training_source_pages`
+for `(version, sha256)`, verifies which `source_id`s still exist in
+`sources` (skipping ids of sources deleted since the training run,
+§1.2.20), inserts `(model_version, source_id)` with
+`on_conflict_do_nothing()`, and deletes the version's staged pages.
 
-```sql
-INSERT INTO model_training_sources (model_version, source_id)
-SELECT $1, s.id
-FROM sources s
-WHERE s.id = ANY($2::char(64)[])
-ON CONFLICT DO NOTHING;
--- $2 = training_source_ids from POST /api/models; ids of sources deleted
--- since the training run match no row and are skipped (§1.2.20).
-```
-
-**`data_quarantine`** — plain append-only `INSERT`; the partial unique
+**`data_quarantine`** — plain append-only `Insert` with
+`on_conflict_do_nothing_on("data_quarantine_open_uniq")`; the partial unique
 index rejects a second open quarantine for the same source.
 
 ## 5. Label-set replacement transaction
 
 `POST /api/clips` (batch) and `POST /api/clips/:id/labels` converge on one
 primitive: **replace the label set of a clip**. It runs inside the same
-transaction as the clip upserts, so a batch is all-or-nothing:
+`db.exclusive` transaction as the clip upserts, so a batch is
+all-or-nothing. Because `db.exclusive` holds the database write lock for
+the duration of the transaction (§2), concurrent replaces on the same clip
+serialize automatically without `SELECT ... FOR UPDATE` and never collide
+on `labels_clip_trick_uniq`:
 
-```sql
-BEGIN;
+```text
+in db.exclusive:
+  -- 1. current taxonomy version, once per transaction
+  v_tax = max(taxonomy_version) from label_taxonomy
 
--- 1. current taxonomy version, once per transaction
-SELECT max(taxonomy_version) INTO v_tax FROM label_taxonomy;
+  -- 2. batch clip upserts (§4), or single-clip existence + source-key check
 
--- 2. clip upserts (§4)
+  -- 3. per clip in the batch:
+  --    trim and deduplicate incoming labels on lower(trim(name)) in Rust
+  --    before insert (keeping the alphabetically-first trimmed casing per
+  --    group and, for that casing, the alphabetically-first origin; blank
+  --    entries dropped).
+  Delete::from("labels")
+    .index("labels_clip_trick_uniq", KeyRange::eq([clip_id]))
+  for each deduped (name, origin):
+    Insert::into("labels")
+      .set("clip_id", clip_id)
+      .set("trick_name", name)
+      .set("origin", origin)
+      .set("taxonomy_version", v_tax)
+  -- (empty array -> DELETE only; the clip is left unlabeled)
 
--- 3. per clip in the batch; $2 is the clip's labels as sent,
---    [{"name": "cork", "origin": "vocabulary"}, ...]:
-DELETE FROM labels WHERE clip_id = $1;
-INSERT INTO labels (clip_id, trick_name, origin, taxonomy_version)
-SELECT $1, deduped.name, deduped.origin, v_tax
-FROM (
-  SELECT DISTINCT ON (lower(trim(l.name))) trim(l.name) AS name, l.origin
-  FROM jsonb_to_recordset($2::jsonb) AS l(name text, origin text)
-  WHERE trim(l.name) <> ''
-  ORDER BY lower(trim(l.name)), trim(l.name), l.origin
-) AS deduped;
--- (empty array → DELETE only; the clip is left unlabeled)
--- Dedup on lower(trim(name)) BEFORE insert: the unique index on
--- (clip_id, lower(trick_name)) rejects duplicates, it does not collapse
--- them. DISTINCT ON keeps the alphabetically-first casing per group and,
--- for that casing, the alphabetically-first origin.
-
-COMMIT;
+  -- 4. upsert source_attribution for each distinct source in the batch (§4)
 ```
 
 Properties:
@@ -1011,46 +1056,31 @@ The training export serves whole recordings: one row per (source, clip,
 label), each carrying its source's canonical `TKP1` blob reference. It
 must exclude quarantined sources. Because a purge hard-deletes the
 source row (§1.2.3), "quarantined" for training purposes means **has an
-open (unresolved) quarantine row**:
+open (unresolved) quarantine row**.
 
-```sql
--- norm(x) = lower(regexp_replace(btrim(x, E' \t\n\v\f\r'), E'[ \t\n\v\f\r]+', ' ', 'g'))
-WITH raw_map AS (        -- normalized raw → its greatest-version canonical
-  SELECT DISTINCT ON (norm(raw)) norm(raw) AS n, canonical
-  FROM label_taxonomy ORDER BY norm(raw), taxonomy_version DESC
-),
-canonical_map AS (       -- normalized canonical → that canonical
-  SELECT DISTINCT ON (norm(canonical)) norm(canonical) AS n, canonical
-  FROM label_taxonomy ORDER BY norm(canonical), taxonomy_version DESC
-)
-SELECT s.id            AS source_id,
-       s.r2_key,
-       s.sha256        AS blob_sha256,
-       s.holdout,
-       c.id            AS clip_id,
-       c.start_frame,
-       c.end_frame,
-       c.proposal_model_version,
-       c.suggested_names,
-       c.suggestions_withheld,
-       l.trick_name,                    -- raw, as the client sent it
-       COALESCE(rm.canonical, cm.canonical) AS canonical,
-       l.origin,
-       l.taxonomy_version,
-       GREATEST(s.updated_at, c.updated_at, l.updated_at) AS row_cursor
-FROM sources s
-JOIN clips  c ON c.source_id = s.id
-JOIN labels l ON l.clip_id   = c.id
-LEFT JOIN data_quarantine q
-       ON q.source_id = s.id AND q.resolved_at IS NULL
-LEFT JOIN raw_map rm       ON rm.n = norm(l.trick_name)
-LEFT JOIN canonical_map cm ON cm.n = norm(l.trick_name)
-WHERE q.id IS NULL
-  AND s.sha256 IS NOT NULL
-  AND (GREATEST(s.updated_at, c.updated_at, l.updated_at), c.id, l.trick_name)
-      > ($1, $2, $3)  -- since cursor: (row_cursor, clip_id, trick_name)
-ORDER BY row_cursor ASC, clip_id ASC, trick_name ASC
-LIMIT 10000;
+Because `hoie-database` has no SQL or regular expressions, the export runs
+inside a consistent read snapshot (`db.read`) and resolves label names with
+the shared Rust normalizer (`normalize_name` in
+`src/server/src/contrib/validate.rs`, ASCII whitespace only, §1.2.25):
+
+```text
+in db.read:
+  -- 1. Load label_taxonomy ordered by (taxonomy_version DESC, raw ASC).
+  --    Build raw_map (norm(raw) -> greatest-version canonical) and
+  --    canonical_map (norm(canonical) -> greatest-version canonical).
+
+  -- 2. Load open quarantine source_ids from data_quarantine_open_uniq
+  --    (every entry has resolved_at IS NULL).
+
+  -- 3. Read sources with sha256 IS NOT NULL and id not in open_quarantine,
+  --    joined with clips (by clips_source_id_idx) and labels (by
+  --    labels_clip_trick_uniq):
+  --      row_cursor = max(s.updated_at, c.updated_at, l.updated_at)
+  --      canonical  = raw_map.get(norm(l.trick_name))
+  --                     .or_else(|| canonical_map.get(norm(l.trick_name)))
+  --    Filter (row_cursor, c.id, l.trick_name) > since_cursor.
+  --    Sort ascending by (row_cursor, c.id, l.trick_name).
+  --    Take at most 10,000 rows (EXPORT_PAGE_LIMIT).
 ```
 
 Notes:
@@ -1061,21 +1091,21 @@ Notes:
 - Keyset is on `(row_cursor, clip_id, trick_name)`, not `row_cursor`
   alone: `row_cursor` ties are guaranteed, not rare — §5 replaces a
   clip's label set in the same transaction as the clip upserts, and
-  Postgres `now()` returns the transaction start, so every row a batch
-  touches shares the exact same `updated_at`. Keying on `row_cursor`
-  alone with `next_cursor = max(row_cursor)` would silently skip rows
-  sharing the max cursor value past the `LIMIT` boundary. The first
-  page uses `('-infinity', nil UUID, '')` as its lower bound, so one
-  query serves every page.
+  `hoie-database`'s `now()` reads the same throughout a transaction, so
+  every row a batch touches shares the exact same `updated_at`. Keying on
+  `row_cursor` alone with `next_cursor = max(row_cursor)` would silently
+  skip rows sharing the max cursor value past the `LIMIT` boundary. The
+  first page has no lower bound (equivalent to `(-infinity, nil UUID, '')`).
 - `next_cursor` is the opaque encoding of the last returned row's
   `(row_cursor, clip_id, trick_name)`; the training job passes it back
   as `since`. It is non-null whenever `rows` is non-empty and null only
   on an empty page, so the pipeline gets an exact watermark for the cost
   of one extra empty request per pull (maintainer decision 2026-10-14).
-  It carries `row_cursor` at full microsecond precision, formatted by
-  Postgres (`to_char(... AT TIME ZONE 'UTC', ...US"Z")`): `now()` stores
-  microseconds, and a millisecond cursor would make the `>` predicate
-  match the page's last row again, so the cursor would never advance.
+  It carries `row_cursor` at full UTC microsecond precision, formatted as
+  `YYYY-MM-DDTHH:MM:SS.uuuuuuZ` (`format_timestamp_us` in
+  `src/server/src/db.rs`): `Timestamp` stores microseconds, and a
+  millisecond cursor would make the `>` predicate match the page's last
+  row again, so the cursor would never advance.
 - `blob_sha256` is never null in export rows: the query filters
   `s.sha256 IS NOT NULL` explicitly. Label submission already requires
   an ingested blob (`BLOB_MISSING`), so this only states it; the
@@ -1099,29 +1129,27 @@ Notes:
   removed still exports through the name the user gave instead; only a
   clip whose label set was later cleared to `[]` drops out, with its
   provenance.
-- `norm` is the label-name normalization of §1.2.25, with whitespace
-  spelled out as ASCII. Each row's `canonical` resolves its name through
-  the greatest-version raw mapping first, else as a canonical itself;
-  `null` when neither matches (only labels from before §1.2.25). The
-  training job can also canonicalize from the `taxonomy` block shipped
-  with the export response (§7.3 `GET /api/labels/export`). The farm
-  resolves too because `trick_contributors` (§1.2.27) has to be counted
-  per canonical, and only the farm knows the accounts. It is counted
-  over every exported row, not just the page:
+- `norm` is the label-name normalization of §1.2.25 (`normalize_name`),
+  with whitespace spelled out as ASCII. Each row's `canonical` resolves
+  its name through the greatest-version raw mapping first, else as a
+  canonical itself; `null` when neither matches (only labels from before
+  §1.2.25). The training job can also canonicalize from the `taxonomy`
+  block shipped with the export response (§7.3 `GET /api/labels/export`).
+  The farm resolves too because `trick_contributors` (§1.2.27) has to be
+  counted per canonical, and only the farm knows the accounts. It is
+  counted in the same read snapshot over every exported row, not just the
+  page:
 
-```sql
-SELECT COALESCE(rm.canonical, cm.canonical, norm(l.trick_name)) AS canonical,
-       count(DISTINCT a.user_id) AS contributors
-FROM sources s
-JOIN clips  c ON c.source_id = s.id
-JOIN labels l ON l.clip_id   = c.id
-JOIN source_attribution a   ON a.source_id = s.id
-LEFT JOIN data_quarantine q ON q.source_id = s.id AND q.resolved_at IS NULL
-LEFT JOIN raw_map rm        ON rm.n = norm(l.trick_name)
-LEFT JOIN canonical_map cm  ON cm.n = norm(l.trick_name)
-WHERE q.id IS NULL AND s.sha256 IS NOT NULL
-  AND NOT s.holdout       -- the maintainer's own footage (§1.2.28)
-GROUP BY 1 ORDER BY 1;
+```text
+For every exported (source, clip, label) row where
+  s.sha256 IS NOT NULL
+  AND s.id not in open_quarantine
+  AND NOT s.holdout          -- the maintainer's own footage (§1.2.28)
+  AND source_attribution has (s.id -> user_id):
+  key = canonical.unwrap_or_else(|| norm(l.trick_name))
+  add user_id to contributors[key]
+
+Emit sorted by canonical ASC: (canonical, contributors[canonical].len())
 ```
 
 ## 7. API
@@ -2500,7 +2528,7 @@ is in turnip-ios `CONTRIBUTION_DESIGN.md` §8.1.
    counsel:* treat them as personal data and keep the link until
    deletion; built (§1.2.17). Counsel's answer is still wanted.
 10. **Log and backup retention.** §8 caps logs and database backups at
-    30 days; the deployment runbook has to implement that for Postgres
+    30 days; the deployment runbook has to implement that for database
     backups, the farm's logs, and the reverse proxy's access logs.
 11. **Landed or bailed.** An optional per-clip `outcome`
     (`landed | bailed`) is undecided (master plan §9 Q4). It would be

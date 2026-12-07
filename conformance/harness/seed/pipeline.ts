@@ -2,6 +2,7 @@
  * Seeding helpers for pipeline data: models, quarantine rows, extra
  * taxonomy versions, training-source pages.
  */
+import { Insert, json } from "@hoie/database-client";
 import type { Stack } from "../stack";
 import { sha256Hex } from "../tkp1";
 
@@ -25,33 +26,32 @@ export interface SeedModelOptions {
 /** Inserts a `models` row (and its training sources) directly. Returns the model id. */
 export const seedModel = async (stack: Stack, version: string, options: SeedModelOptions = {}): Promise<string> => {
   const sha256 = options.sha256 ?? (await sha256Hex(new TextEncoder().encode(`model:${version}`)));
-  const [row] = await stack.db.query<{ id: string }>(
-    `INSERT INTO models (version, taxonomy_version, r2_key, sha256, byte_size, min_client_version,
-       input_desc, output_desc, val_metrics, name_metrics, holdout_report_r2_key, training_run_id, promoted_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
-    [
-      version,
-      options.taxonomyVersion ?? 1,
-      options.r2Key ?? `models/${version}.onnx`,
-      sha256,
-      options.byteSize === undefined ? 12345 : options.byteSize,
-      options.minClientVersion ?? null,
-      options.inputDesc ? JSON.stringify(options.inputDesc) : null,
-      options.outputDesc ? JSON.stringify(options.outputDesc) : null,
-      JSON.stringify(options.valMetrics ?? {}),
-      JSON.stringify(options.nameMetrics ?? {}),
-      options.holdoutReportR2Key ?? null,
-      options.trainingRunId ?? null,
-      options.promotedAt === undefined ? new Date() : options.promotedAt,
-    ],
+  const inserted = await stack.db.insert(
+    Insert.into("models")
+      .set("version", version)
+      .set("taxonomy_version", options.taxonomyVersion ?? 1)
+      .set("r2_key", options.r2Key ?? `models/${version}.onnx`)
+      .set("sha256", sha256)
+      .set("byte_size", options.byteSize === undefined ? 12345 : options.byteSize)
+      .set("min_client_version", options.minClientVersion ?? null)
+      .set("input_desc", options.inputDesc ? json(options.inputDesc) : null)
+      .set("output_desc", options.outputDesc ? json(options.outputDesc) : null)
+      .set("val_metrics", json(options.valMetrics ?? {}))
+      .set("name_metrics", json(options.nameMetrics ?? {}))
+      .set("holdout_report_r2_key", options.holdoutReportR2Key ?? null)
+      .set("training_run_id", options.trainingRunId ?? null)
+      .set("promoted_at", options.promotedAt === undefined ? new Date() : options.promotedAt)
+      .returning(["id"]),
   );
   for (const sourceId of options.trainingSourceIds ?? []) {
-    await stack.db.query(
-      `INSERT INTO model_training_sources (model_version, source_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-      [version, sourceId],
+    await stack.db.insert(
+      Insert.into("model_training_sources")
+        .set("model_version", version)
+        .set("source_id", sourceId)
+        .onConflictDoNothing(),
     );
   }
-  return row!.id;
+  return String(inserted.one().get("id"));
 };
 
 /** Inserts an open `data_quarantine` row directly. Returns the quarantine id. */
@@ -60,25 +60,26 @@ export const seedQuarantine = async (
   sourceId: string,
   options: { reason?: string; metrics?: Record<string, unknown> | null; resolvedAt?: Date | null; resolution?: string | null } = {},
 ): Promise<string> => {
-  const [row] = await stack.db.query<{ id: string }>(
-    `INSERT INTO data_quarantine (source_id, reason, metrics, resolved_at, resolution)
-     VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-    [
-      sourceId,
-      options.reason ?? "regression",
-      options.metrics ? JSON.stringify(options.metrics) : null,
-      options.resolvedAt ?? null,
-      options.resolution ?? null,
-    ],
+  const inserted = await stack.db.insert(
+    Insert.into("data_quarantine")
+      .set("source_id", sourceId)
+      .set("reason", options.reason ?? "regression")
+      .set("metrics", options.metrics ? json(options.metrics) : null)
+      .set("resolved_at", options.resolvedAt ?? null)
+      .set("resolution", options.resolution ?? null)
+      .returning(["id"]),
   );
-  return row!.id;
+  return String(inserted.one().get("id"));
 };
 
 /** Inserts one `label_taxonomy` row (an extra version or a rename). */
 export const seedTaxonomyRow = async (stack: Stack, raw: string, canonical: string, version: number): Promise<void> => {
-  await stack.db.query(
-    `INSERT INTO label_taxonomy (raw, canonical, taxonomy_version) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-    [raw, canonical, version],
+  await stack.db.insert(
+    Insert.into("label_taxonomy")
+      .set("raw", raw)
+      .set("canonical", canonical)
+      .set("taxonomy_version", version)
+      .onConflictDoNothing(),
   );
 };
 
@@ -90,9 +91,12 @@ export const seedTrainingSourcePage = async (
   sourceId: string,
   stagedAt?: Date,
 ): Promise<void> => {
-  await stack.db.query(
-    `INSERT INTO model_training_source_pages (model_version, model_sha256, source_id, staged_at)
-     VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
-    [version, modelSha256, sourceId, stagedAt ?? new Date()],
+  await stack.db.insert(
+    Insert.into("model_training_source_pages")
+      .set("model_version", version)
+      .set("model_sha256", modelSha256)
+      .set("source_id", sourceId)
+      .set("staged_at", stagedAt ?? new Date())
+      .onConflictDoNothing(),
   );
 };

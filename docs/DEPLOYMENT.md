@@ -2,12 +2,13 @@
 
 Covers turnip-farm#12. The first production farm: one DigitalOcean Basic
 droplet (Ubuntu 24.04) running the farm's server under systemd, self-hosted
-Postgres 16, Caddy as the TLS reverse proxy, Cloudflare DNS, and R2 for pose
-blobs and model artifacts only — never video (`docs/MASTER_PLAN.md` §1).
+`hoie-database` (`hoie/database:0.1.4`), Caddy as the TLS reverse proxy,
+Cloudflare DNS, and R2 for pose blobs and model artifacts only — never
+video (`docs/MASTER_PLAN.md` §1).
 The API is stateless in the deployment sense (`docs/BACKEND_DESIGN.md`
-§7.1): everything durable lives in Postgres and R2. Budget is roughly
-$15–30/month, including a later cutover to managed Postgres by swapping
-`DATABASE_URL`.
+§7.1): everything durable lives in `hoie-database` and R2. Budget is roughly
+$15–30/month; moving `hoie-database` to a dedicated host later is a
+`database dump` / `database restore` and a `DATABASE_URL` swap (§11).
 
 Production runs the farm's Docker image (`Dockerfile`), which CD
 publishes as `turnip-farm`: the server (`src/server`) plus the client in
@@ -21,7 +22,7 @@ These are decisions, not tasks. They land **before** the first deploy:
 - **Unlinking: final or reversed** (`BACKEND_DESIGN.md` §9 Q9, master plan
   §1). If counsel's answer reverses unlinking contributions from accounts,
   the reversal lands while restoring `sources.user_id` is still a plain
-  additive migration.
+  additive schema change.
 - **Multi-device `video_id`** (master plan §9 Q2). Whether `video_id`
   derives from an identifier that is the same on all of a user's devices
   has to be settled before the first contribution ships — changing the
@@ -51,8 +52,8 @@ These are decisions, not tasks. They land **before** the first deploy:
      bun.sh installer gives `/usr/local/bin/bun` (see `packageManager`
      in `package.json` for the pinned version). Do NOT install as root into
      `/root/.bun` — `/root` is mode `0700`, so the service user gets
-     EACCES on the binary itself. Bun builds the client and runs dbmate
-     and the maintainer scripts.
+     EACCES on the binary itself. Bun builds the client and runs the
+     maintainer scripts.
    - Rust, owned by the service user, which builds the server (§5): as
      root `install -d -o turnip-farm -g turnip-farm /opt/rust`, then as
      `turnip-farm` run the rustup.rs installer with
@@ -61,10 +62,11 @@ These are decisions, not tasks. They land **before** the first deploy:
      installs the version `rust-toolchain.toml` pins. The native
      dependencies also need `build-essential` and `cmake` (as the
      `Dockerfile`'s server stage installs them).
-   - Postgres 16 (`postgresql-16`), `postgresql-client-16` for `pg_dump`.
+   - Docker (to run `hoie/database:0.1.4`, §3; the container image ships the
+     `database` binary, which is both the server and the admin/backup CLI).
+     No separate migration tool is needed — schema setup and the v1
+     taxonomy seed are built into `turnip-farm-server migrate`.
    - Caddy.
-   - `dbmate` is a devDependency (`bun run db:migrate`); no separate
-     install needed.
 
 ## 2. Environment
 
@@ -76,7 +78,7 @@ Keep them in a systemd `EnvironmentFile` (e.g.
 
 | Variable | Source |
 |---|---|
-| `DATABASE_URL` | `postgres://<role>:<password>@localhost:5432/turnip_farm` |
+| `DATABASE_URL` | `database://turnip:<password>@localhost:5454` (optional query parameters: `?pool=20&connect_timeout=10&name=turnip-farm`, `&tls=on` / `&tls_ca=<path>` across hosts, or `?socket=<path>` for a local Unix socket; `BACKEND_DESIGN.md` §2) |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | Cloudflare R2; one bucket for pose blobs and model artifacts |
 | `APP_BUNDLE_ID` | The iOS app's bundle id — the Sign in with Apple `aud` claim (`BACKEND_DESIGN.md` §7.1) |
 | `APPLE_TEAM_ID`, `APPLE_KEY_ID` | Apple Developer account |
@@ -86,24 +88,71 @@ Keep them in a systemd `EnvironmentFile` (e.g.
 | `AUTH_ISSUER`, `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET`, `AUTH_REDIRECT_URI` | Optional, all or none: the `/admin` holdout page's sign-in through the auth service (`BACKEND_DESIGN.md` §7.1 "Admin"). `AUTH_REDIRECT_URI` is `https://<farm host>/auth/callback`. Unset, the admin routes answer 404. See §9 |
 | `AUTH_BACKCHANNEL_URL`, `AUTH_AUDIENCE` | Optional: a private-network URL for the auth service, for the farm's server-to-server calls; and the farm's `aud` when the service name differs from the client id |
 | `PORT` | Optional; defaults to `3000` |
+| `CLIENT_DIR` | Optional; directory holding the built web client served at `/` (`build/client`). Set in the `Dockerfile` and the systemd unit (§4) |
 | `INGEST_POLL_INTERVAL_MS` | Optional; ingest poll interval, defaults to `30000`. `0` disables the poller (e.g. when R2 event notifications drive ingest instead). Values above `2147483647` (~24.8 days, the timer cap) fall back to the default |
 | `RETENTION_INTERVAL_MS` | Optional; retention interval, defaults to `3600000` (1 hour). `0` disables the repeat — the startup run still happens. Values above `2147483647` (~24.8 days, the timer cap) fall back to the default |
 | `CURRENT_DISCLOSURE_VERSION` | Optional; defaults to `3`. The contribution disclosure version an account must have agreed to (`POST /api/consent`) before contributing (`BACKEND_DESIGN.md` §7.3). Raise it only after the app release with the new wording is live: every account is then asked again on its next contribution |
 | `TRUSTED_PROXIES` | Optional; trusted proxy addresses and CIDRs, comma-separated (the server validates the entries at startup and feeds them to the rate-limit client-address walk). Set it to the proxy's subnet when the service sits behind a proxy on a non-loopback network (e.g. the Docker/CD image path) — otherwise every client looks like the proxy's address. Harmless to omit behind Caddy on loopback (`BACKEND_DESIGN.md` §7.2) |
 
-## 3. Postgres
+## 3. hoie-database
 
-1. Create the role and database:
-   `CREATE ROLE turnip_farm LOGIN PASSWORD '<password>';`
-   `CREATE DATABASE turnip_farm OWNER turnip_farm;`
-2. Run migrations: with `DATABASE_URL` in the environment,
-   `bun run db:migrate` (dbmate, `db/migrations/`). Migrations are
-   additive by convention — nothing here rewrites history.
-3. Backups (§8 / §9 Q10 — **30 days max**): nightly
-   `pg_dump --format=custom` to a local directory, then prune anything
-   older than 30 days (`find <dir> -name '*.dump' -mtime +30 -delete`).
-   A backup older than 30 days still holds deleted accounts and their
-   contributions: a privacy defect, not an ops nicety.
+1. Prepare the persistent data and backup directories (as root; the
+   `hoie/database` container runs as uid `1000`, so `/var/lib/turnip-db`
+   must be writable by uid `1000`) and start `hoie/database:0.1.4` bound to
+   loopback only (without TLS the protocol is cleartext, so never publish
+   port `5454` beyond loopback or a private network):
+
+   ```sh
+   install -d -o 1000 -g 1000 /var/lib/turnip-db
+   install -d -m 700 /var/backups/turnip-db
+   docker run -d --name turnip-db --restart unless-stopped \
+     -p 127.0.0.1:5454:5454 \
+     -e DATABASE_ADMIN_PASSWORD='<admin password>' \
+     -v /var/lib/turnip-db:/data \
+     hoie/database:0.1.4
+   ```
+
+2. Create the farm's database once (pass the password through
+   `DATABASE_PASSWORD`, not as a CLI argument):
+
+   ```sh
+   docker exec -e DATABASE_PASSWORD='<password>' turnip-db \
+     database create --if-not-exists turnip
+   ```
+
+3. Apply the declarative schema and seed v1 taxonomy: with `DATABASE_URL`
+   in the environment, run `turnip-farm-server migrate --wait` (or
+   `bun run db:migrate` from a checkout). `--wait` retries connecting for up
+   to 60 seconds while a newly started database initializes, and a
+   server-side advisory lock (`"turnip-farm.migrate"`) serializes concurrent
+   starts. Schema setup and seeding are idempotent (`BACKEND_DESIGN.md` §2),
+   and the `Dockerfile` entrypoint runs `turnip-farm-server migrate --wait`
+   automatically on every container start.
+
+4. Backups (§8 / §9 Q10 — **30 days max**): nightly `database dump` streams
+   a consistent snapshot of the `turnip` database without blocking writers.
+   Compress to `/var/backups/turnip-db` (encrypting with `age` if copied
+   off-host), then prune anything older than 30 days:
+
+   ```sh
+   docker exec turnip-db database dump turnip \
+     | gzip > /var/backups/turnip-db/turnip-$(date -u +%Y%m%d).dump.gz
+   find /var/backups/turnip-db -name '*.dump.gz' -mtime +30 -delete
+   ```
+
+   Restore a backup into `turnip-db` and verify its pages:
+
+   ```sh
+   gunzip -c /var/backups/turnip-db/turnip-<YYYYMMDD>.dump.gz \
+     | docker exec -i turnip-db database restore --replace
+   docker exec turnip-db database check
+   ```
+
+   `database restore` builds the restored database under a temporary name
+   and swaps it in only after the whole checksummed stream passes, so a
+   truncated or damaged dump leaves the running database untouched. A backup
+   older than 30 days still holds deleted accounts and their contributions:
+   a privacy defect, not an ops nicety.
 
 ## 4. The service
 
@@ -118,13 +167,14 @@ systemd unit (`/etc/systemd/system/turnip-farm.service`):
 ```ini
 [Unit]
 Description=Turnip farm API
-After=network.target postgresql.service
+After=network.target docker.service
 
 [Service]
 User=turnip-farm
 WorkingDirectory=/opt/turnip-farm
 EnvironmentFile=/etc/turnip-farm/env
 Environment=CLIENT_DIR=/opt/turnip-farm/build/client
+ExecStartPre=/opt/turnip-farm/build/server/turnip-farm-server migrate --wait
 ExecStart=/opt/turnip-farm/build/server/turnip-farm-server
 Restart=always
 RestartSec=5
@@ -148,33 +198,35 @@ as the deploy user fails with EACCES. Step 4 needs root/sudo (systemd).
 2. `bun install --frozen-lockfile && bun run build`, with Rust from §1 on
    the path:
    `export RUSTUP_HOME=/opt/rust/rustup CARGO_HOME=/opt/rust/cargo PATH=/opt/rust/cargo/bin:$PATH`.
-3. `bun run db:migrate` (with `DATABASE_URL` set).
+3. Verify schema setup with `DATABASE_URL` set:
+   `/opt/turnip-farm/build/server/turnip-farm-server migrate --wait`
+   (or `bun run db:migrate`; `ExecStartPre` also runs it on service start).
 4. `systemctl restart turnip-farm`, then `curl localhost:3000/healthz`.
 
 Rollback: keep the previous `build/` as `build.prev` before step 2
-(`cp -r build build.prev`). To roll back, restore it and restart; run
-`bun run db:rollback` only if the deploy migrated — migrations are
-written additive, so most rollbacks don't touch the database.
+(`cp -r build build.prev`). To roll back, restore it and restart; schema
+changes are additive by convention (`BACKEND_DESIGN.md` §2), so rollbacks
+do not touch the database.
 
 With Docker, roll back by pinning the deployment to an earlier
 `turnip-farm:sha-<7>`: CD pushes one for every build, and the start
-command's migrations are additive, so an older server runs on the newer
-schema.
+command's `turnip-farm-server migrate --wait` is idempotent and additive,
+so an older server runs on the newer schema.
 
 ### Maintainer scripts
 
 The scripts run with Bun from a checkout of this repository, never
-from the Docker image: the image holds only dbmate, the client, the
-migrations and the server binaries (`Dockerfile`), so
-`docker exec <container> bun run ...` does not work on it. From the
-droplet's checkout, as the service user, with the runbook's env file:
+from the Docker image: the image holds only the client and the server
+binaries (`Dockerfile`), so `docker exec <container> bun run ...` does not
+work on it. From the droplet's checkout, as the service user, with the
+runbook's env file:
 
 ```sh
 cd /opt/turnip-farm && bun --env-file=/etc/turnip-farm/env run moderation:block <account_id>
 ```
 
 `/etc/turnip-farm/env` is the runbook's env file (§2), whose
-`DATABASE_URL` points at `localhost:5432`, Postgres on the droplet
+`DATABASE_URL` points at `localhost:5454`, `hoie-database` on the droplet
 itself (§3). Bun expands `$NAME` inside the file's values, quoted or
 not, where systemd does not: a value with a literal `$` (a password,
 say) reaches the script cut short. Give the scripts a copy of the file
@@ -183,11 +235,12 @@ with each such `$` written `\$`. Any other checkout works the same way after
 (and `R2_*`, for the scripts that touch R2) reach production. Check out
 the deployed commit, so the scripts match the schema they run against.
 
-This covers all eight scripts: `moderation:block`,
+This covers the eight operational scripts — `moderation:block`,
 `moderation:source-account`, `labels:candidates`, `labels:promote`,
 `labels:synonyms`, `labels:merge`, `sources:holdout` and
-`segments:purge-blobs`. Holdout and synonym merge also have admin-page
-equivalents, so they can be done without a checkout; blocking an
+`segments:purge-blobs` — plus the one-shot Postgres cutover script
+`db:migrate-from-postgres` (§11). Holdout and synonym merge also have
+admin-page equivalents, so they can be done without a checkout; blocking an
 account does not, so the checkout is required for those. (The
 alternative — a CLI in the server's binary for the scripts — was not
 built; the server's moderation code exists but is not wired to any
@@ -222,20 +275,16 @@ log line ever does, that's a code bug, not a log-config problem.
   changing it is a code change, not an operator knob.
 - The client uploads staged blobs (`staging/<video_id>.tkp1.gz`) with a
   presigned PUT; the ingest worker canonicalizes them (see §8 below).
-- **Once, after deploying the migration that removes training segments**
-  (`20261115120000_delete_training_segments`, `BACKEND_DESIGN.md`
-  §1.2.24): the migration deletes the segment rows but can't reach R2,
-  so delete their blobs under `segments/` with
+- **Once, if a bucket ever held training segments** (`BACKEND_DESIGN.md`
+  §1.2.24): the `training_segment*` tables were emptied and then dropped
+  in the `hoie-database` migration (`BACKEND_DESIGN.md` §2), and any
+  leftover blobs under `segments/` can be removed with
   `bun --env-file=/etc/turnip-farm/env run segments:purge-blobs`, as
   the service user from `/opt/turnip-farm` (§5). It
   needs only the `R2_*` variables, prints how many blobs it deleted, and
   is safe to re-run: it lists the prefix, so a run cut short by an R2
-  error resumes where it stopped. Run it after the restart, so the old
-  build's segmenter can't write a new segment behind it. A bucket that
-  never held segments has nothing under the prefix and it deletes 0.
-  Then `SELECT count(*) FROM training_segments` should read 0; if the old
-  build cut a segment between the migration and the restart, run
-  `DELETE FROM training_segments` and the script again.
+  error resumes where it stopped. A bucket that never held segments has
+  nothing under the prefix and it deletes 0.
 
 ## 8. Ingest trigger: poller vs. R2 event notifications
 
@@ -313,7 +362,7 @@ implements it:
 
 | Data | Implementation |
 |---|---|
-| Postgres backups | Nightly `pg_dump`; prune `> 30` days (§3) |
+| `hoie-database` backups | Nightly `database dump`; prune `> 30` days (§3) |
 | Farm logs | systemd journal with `MaxRetentionSec=30day`, or file + `logrotate` keeping 30 days |
 | Caddy access logs | `logrotate`, 30 days max (§6) |
 
@@ -323,19 +372,61 @@ months are deleted with their attributed contributions
 (`BACKEND_DESIGN.md` §1.2.17). `source_attribution` itself is kept
 until its account is deleted.
 
-## 11. Cutover to managed Postgres
+## 11. Cutover from PostgreSQL 16 (and moving hosts)
 
-When the time comes: provision the managed instance, `pg_dump` /
-`pg_restore` the data, point `DATABASE_URL` at it, run
-`bun run db:migrate` to confirm the schema state, restart the service,
-and verify `/healthz`. Keep the 30-day backup cap on the managed side
-(managed backup retention configured to 30 days, not the provider
-default).
+### One-shot cutover from an existing PostgreSQL 16 instance
+
+For an environment that still holds PostgreSQL 16 data from before the
+`hoie-database` migration (`BACKEND_DESIGN.md` §2):
+
+1. Provision `hoie/database:0.1.4` and create the `turnip` database (§3).
+2. Stop the farm service so no writes land in PostgreSQL while the copy
+   runs (`systemctl stop turnip-farm`).
+3. Initialize the 16 live tables and v1 seed on the target `hoie-database`:
+
+   ```sh
+   DATABASE_URL='database://turnip:<password>@localhost:5454' \
+     /opt/turnip-farm/build/server/turnip-farm-server migrate --wait
+   ```
+
+4. Run the one-shot migrator (`scripts/migrate-from-postgres.ts`) from the
+   checkout as the service user, passing the source PostgreSQL URL in
+   `SOURCE_POSTGRES_URL` and the target `hoie-database` URL in
+   `TARGET_DATABASE_URL` (both read only by this script, never by
+   `turnip-farm-server`):
+
+   ```sh
+   cd /opt/turnip-farm && \
+   SOURCE_POSTGRES_URL='postgres://<role>:<password>@localhost:5432/turnip_farm' \
+   TARGET_DATABASE_URL='database://turnip:<password>@localhost:5454' \
+   bun run db:migrate-from-postgres
+   ```
+
+   The script copies all 16 live tables in topological foreign-key order
+   (minting surrogate UUID `id`s on `label_candidates` and
+   `synonym_candidates`, and skipping the dropped `training_segment*`
+   tables and `sources.segments_*` columns) and verifies row counts.
+5. Update `DATABASE_URL` in `/etc/turnip-farm/env` to
+   `database://turnip:<password>@localhost:5454`, start the new
+   `turnip-farm` service, and run §12.
+6. Remove the old PostgreSQL data directory and any PostgreSQL backups
+   within the 30-day retention cap (§10).
+
+### Moving `hoie-database` to a dedicated host
+
+When the time comes: provision `hoie/database:0.1.4` on the new host with
+TLS (`DATABASE_TLS_CERT` / `DATABASE_TLS_KEY`), stream a backup with
+`database dump` / `database restore` (§3), update `DATABASE_URL` (adding
+`?tls=on` or `?tls_ca=<path>`), run `turnip-farm-server migrate --wait`
+to confirm the schema state, restart the service, and verify `/healthz`.
+Keep the 30-day backup cap on the new host.
 
 ## 12. Verify the deploy
 
 1. `curl https://farm.example.com/healthz` → `{"status":"ok"}`.
-2. `bun run db:status` — all migrations applied.
+2. `docker exec turnip-db database ping` and `docker exec turnip-db database check`,
+   then `curl https://farm.example.com/api/taxonomy/current` (confirms the
+   server reaches `hoie-database` and the v1 taxonomy seed is present).
 3. Sign in with Apple in a dev build against the farm URL; confirm a
    staged upload ingests (`sources.sha256` set, staged object gone).
 4. Confirm the 30-day prunes ran at least once (backup dir, log ages).

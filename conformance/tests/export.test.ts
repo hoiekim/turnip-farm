@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Query, Update, Uuid, col, now } from "@hoie/database-client";
 import { consented, randomSub, sourceKey, videoId } from "../harness/apple";
-import { seedClip, seedConsent, seedSession, seedSource } from "../harness/seed/contrib";
+import { parseTimestamp } from "../harness/database";
+import { seedClip, seedSession, seedSource } from "../harness/seed/contrib";
 import { seedQuarantine, seedTaxonomyRow } from "../harness/seed/pipeline";
 import { startStack, type Stack } from "../harness/stack";
 import { encodeStagedTkp1, sha256Hex } from "../harness/tkp1";
@@ -52,13 +54,16 @@ describe("export", () => {
 
   /** Pin every row's updated_at to the same instant, so the export cursor ties. */
   const tieTimestamps = async (sourceIds: string[], at = "2026-01-02T03:04:05.123456Z") => {
-    const ids = `{${sourceIds.join(",")}}`;
-    await stack.db.query(`UPDATE sources SET updated_at = $1 WHERE id = ANY($2::char(64)[])`, [at, ids]);
-    await stack.db.query(`UPDATE clips SET updated_at = $1 WHERE source_id = ANY($2::char(64)[])`, [at, ids]);
-    await stack.db.query(
-      `UPDATE labels SET updated_at = $1 WHERE clip_id IN (SELECT id FROM clips WHERE source_id = ANY($2::char(64)[]))`,
-      [at, ids],
-    );
+    if (sourceIds.length === 0) return;
+    const ts = parseTimestamp(at);
+    await stack.db.update(Update.table("sources").filter(col("id").inList(sourceIds)).set("updated_at", ts));
+    await stack.db.update(Update.table("clips").filter(col("source_id").inList(sourceIds)).set("updated_at", ts));
+    const clipIds = (
+      await stack.db.query(Query.table("clips").filter(col("source_id").inList(sourceIds)).columns(["id"]))
+    ).column("id") as Uuid[];
+    if (clipIds.length > 0) {
+      await stack.db.update(Update.table("labels").filter(col("clip_id").inList(clipIds)).set("updated_at", ts));
+    }
   };
 
   test("401 with no key, a wrong key, and a user session token", async () => {
@@ -230,7 +235,12 @@ describe("export", () => {
     const excluded = await stack.pipeline().get("/labels/export");
     expect(excluded.body.rows).toEqual([]);
     expect(excluded.body.trick_contributors).toEqual([]);
-    await stack.db.query(`UPDATE data_quarantine SET resolved_at = now(), resolution = 'released' WHERE id = $1`, [quarantineId]);
+    await stack.db.update(
+      Update.table("data_quarantine")
+        .key([Uuid.parse(quarantineId)])
+        .set("resolved_at", now())
+        .set("resolution", "released"),
+    );
     const included = await stack.pipeline().get("/labels/export");
     expect((included.body.rows as unknown[]).length).toBe(1);
     expect(included.body.trick_contributors).toEqual([{ canonical: "cork", contributors: 1 }]);

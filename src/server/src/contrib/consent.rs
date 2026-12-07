@@ -6,25 +6,25 @@
 
 use std::sync::Arc;
 
+use hoie_database_client::{Db, Insert, PRIMARY};
 use http::StatusCode;
+use hyper::Response;
 use serde_json::{json, Value};
 
 use super::region::{invalid_storefront_country, refuse_storefront};
 use super::validate::as_js_integer;
 use super::{
-    authenticate_client, empty_response, invalid, parse_body_lenient,
+    authenticate_client, db_error, empty_response, invalid, parse_body_lenient, pool,
     require_consent as require_consent_shared, take_user_rate_limit,
 };
 use crate::errors::Body;
-use crate::pipeline::db_error;
 use crate::server::{AppState, Request, MAX_JSON_BODY_BYTES};
-use hyper::Response;
 
 /// The first disclosure version that tells users attribution is kept until
 /// they delete it. A historical fact, not a setting.
 pub const RETENTION_UNTIL_DELETION_DISCLOSURE: u32 = 3;
 
-// Postgres INTEGER.
+// Signed 32-bit integer cap preserved for disclosure_version validation.
 const MAX_DISCLOSURE_VERSION: i64 = 2_147_483_647;
 
 /// `403 CONSENT_REQUIRED` unless the account agreed to the current
@@ -77,15 +77,12 @@ pub async fn handle_post_consent(state: Arc<AppState>, mut req: Request) -> Resp
         return storefront;
     }
 
-    let client = match super::pool_client(&state).await {
-        Ok(client) => client,
-        Err(error) => return error.into_response(),
-    };
-    if let Err(error) = client
-        .execute(
-            "INSERT INTO consents (user_id, disclosure_version) VALUES ($1, $2) \
-             ON CONFLICT (user_id, disclosure_version) DO NOTHING",
-            &[&user_id, &(version as i32)],
+    if let Err(error) = pool(&state)
+        .insert(
+            Insert::into("consents")
+                .set("user_id", user_id.as_str())
+                .set("disclosure_version", version)
+                .on_conflict_do_nothing_on(PRIMARY),
         )
         .await
     {

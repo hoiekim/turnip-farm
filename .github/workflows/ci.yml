@@ -18,24 +18,22 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     services:
-      postgres:
-        image: postgres:16-alpine
+      database:
+        image: hoie/database:0.1.4
         env:
-          POSTGRES_USER: turnip
-          POSTGRES_PASSWORD: turnip
-          POSTGRES_DB: turnip
+          DATABASE_ADMIN_PASSWORD: turnip
         ports:
-          - 5432:5432
+          - 5454:5454
         options: >-
-          --health-cmd "pg_isready -U turnip -d turnip"
+          --health-cmd "database ping"
           --health-interval 2s
           --health-timeout 5s
           --health-retries 15
     env:
-      DATABASE_URL: postgres://turnip:turnip@localhost:5432/turnip?sslmode=disable
-      TEST_DATABASE_URL: postgres://turnip:turnip@localhost:5432/turnip?sslmode=disable
+      DATABASE_URL: database://turnip:turnip@localhost:5454
+      TEST_DATABASE_URL: database://turnip:turnip@localhost:5454
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -44,20 +42,23 @@ jobs:
       # Installs the Bun version pinned by `packageManager` in package.json.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
+      - name: Setup Rust
+        run: rustup toolchain install
+
+      - name: Provision test database
+        run: docker exec -e DATABASE_PASSWORD=turnip ${{ job.services.database.id }} database create turnip
+
       - name: Install
         run: bun install --frozen-lockfile
 
       - name: Migrate
         run: bun run db:migrate
 
-      # Migrations must be re-runnable (BACKEND_DESIGN.md §2): unrecord the
-      # newest one (its down section is empty) and apply it again. Only the
-      # newest: after the one-time column drop in §2, older migrations can
-      # re-apply only to the schema they produced.
-      - name: Re-run the newest migration
-        run: |
-          bun run db:rollback
-          bun run db:migrate
+      # Schema setup and the v1 taxonomy seed must be idempotent
+      # (BACKEND_DESIGN.md §2): running migrate a second time must succeed
+      # without error or duplicate rows.
+      - name: Re-run migrate
+        run: bun run db:migrate
 
       - name: Typecheck
         run: bun run typecheck
@@ -84,19 +85,22 @@ jobs:
         tz: [UTC, America/Los_Angeles]
     env:
       TZ: ${{ matrix.tz }}
+      CONFORMANCE_DATABASE_ADMIN_URL: database://turnip@127.0.0.1:5454
+      TEST_DATABASE_ADMIN_URL: database://turnip@127.0.0.1:5454
+      TEST_DATABASE_URL: database://turnip:turnip@127.0.0.1:5454
 
     services:
-      postgres:
-        image: postgres:16-alpine
+      database:
+        image: hoie/database:0.1.4
         env:
-          POSTGRES_PASSWORD: postgres
+          DATABASE_ADMIN_PASSWORD: turnip
         ports:
-          - 5432:5432
+          - 5454:5454
         options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
+          --health-cmd "database ping"
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 15
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -107,15 +111,11 @@ jobs:
         with:
           bun-version: 1.4.4
 
+      - name: Provision test database
+        run: docker exec -e DATABASE_PASSWORD=turnip ${{ job.services.database.id }} database create turnip
+
       - name: Install
         run: bun install --frozen-lockfile
-
-      # Every started server keeps a pool.
-      - name: Raise the Postgres connection limit
-        run: |
-          docker exec ${{ job.services.postgres.id }} psql -U postgres -c "ALTER SYSTEM SET max_connections = 400"
-          docker restart ${{ job.services.postgres.id }}
-          until docker exec ${{ job.services.postgres.id }} pg_isready -U postgres; do sleep 1; done
 
       # Kept out of the repo's `typecheck`, which the Docker build runs
       # without the conformance suite.
@@ -133,19 +133,19 @@ jobs:
       - name: Rust unit tests
         run: |
           # The database-backed tests (db.rs pool checkout, clips.rs
-          # lock test, worker.rs ingest test) run against the Postgres
-          # service above and skip silently without one; fail loudly if
-          # any of them skipped, so a missing database is caught here.
+          # concurrency test, worker.rs ingest test) run against the
+          # hoie-database service above and skip silently without one;
+          # fail loudly if any of them skipped, so a missing database is
+          # caught here.
           set -o pipefail
           cargo test -- --nocapture 2>&1 | tee /tmp/cargo-test.log
           if grep -q "skipping " /tmp/cargo-test.log; then
-            echo "::error::a database-backed Rust test skipped; Postgres must be up for cargo test"
+            echo "::error::a database-backed Rust test skipped; hoie-database must be up for cargo test"
             exit 1
           fi
 
       # run.ts builds the server and the client itself, so no separate
-      # build step is needed. `bun install --frozen-lockfile` provides the
-      # `dbmate` binary the harness invokes.
+      # build step is needed.
       - name: Conformance suite
         run: bun conformance/run.ts --tz "$TZ"
 
@@ -153,9 +153,9 @@ jobs:
   # Dockerfile fails the PR instead of CD after merge. CD runs only once
   # CI passes, and publishes it as turnip-farm. This job also boots the
   # image as a container and smoke-tests it (below), because the
-  # conformance suite runs the debug
-  # binary directly and never exercises the image's start command, its
-  # healthcheck binary, its non-root user, or its CA roots.
+  # conformance suite runs the debug binary directly and never exercises
+  # the image's start command, its healthcheck binary, its non-root user,
+  # or its CA roots.
   image:
     runs-on: ubuntu-latest
     # The image builds a release binary from a cold cache (the native
@@ -163,16 +163,14 @@ jobs:
     # `conformance` job, not in this build.
     timeout-minutes: 30
     services:
-      postgres:
-        image: postgres:16-alpine
+      database:
+        image: hoie/database:0.1.4
         env:
-          POSTGRES_USER: turnip
-          POSTGRES_PASSWORD: turnip
-          POSTGRES_DB: turnip
+          DATABASE_ADMIN_PASSWORD: turnip
         ports:
-          - 5432:5432
+          - 5454:5454
         options: >-
-          --health-cmd "pg_isready -U turnip -d turnip"
+          --health-cmd "database ping"
           --health-interval 2s
           --health-timeout 5s
           --health-retries 15
@@ -181,40 +179,34 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Provision smoke database
+        run: docker exec -e DATABASE_PASSWORD=turnip ${{ job.services.database.id }} database create turnip
+
       - name: Build image
         run: docker build --tag turnip-farm:ci .
 
-      # The service Postgres is reachable on the runner at localhost:5432
+      # The service database is reachable on the runner at localhost:5454
       # (mapped port), and the container runs with --network host so it
-      # sees the same localhost:5432; the healthcheck binary connects to
-      # localhost:$PORT, which is the same address either way. A
-      # user-defined bridge network would need host.docker.internal
-      # instead; host networking keeps one address for both sides.
+      # sees the same localhost:5454; the healthcheck binary connects to
+      # localhost:$PORT, which is the same address either way.
       # INGEST_POLL_INTERVAL_MS=0 disables the ingest poller, so no
-      # ingest runs during the smoke test. The image's CMD runs dbmate
-      # migrations before starting the server, so no separate migrate
-      # step is needed — dbmate --wait rides out a starting database.
+      # ingest runs during the smoke test. The image's CMD runs
+      # `turnip-farm-server migrate --wait` before starting the server.
       # The server validates APPLE_PRIVATE_KEY at startup (config.rs):
       # it must be a valid ES256 PKCS#8 PEM, so generate one here rather
       # than committing a test key. The config resolves literal `\n`
       # escapes, so the one-line form passes through the environment.
       # APPLE_REFRESH_TOKEN_KEY is 32 random bytes base64; the rest are
       # fixed dummy strings — nothing here talks to a real upstream.
-      # The key is generated inside this step, never written to the repo,
-      # and dies with the runner. It must stay inside this step: Actions
-      # prints a step's `env:` block and the substituted `run:` script,
-      # so passing a secret through a step output or `env:` would publish
-      # it in the job log — only values from `secrets.*` or registered
-      # with `::add-mask::` are redacted, and a generated value is
-      # neither. Shell variables set and used inside the step are never
-      # printed, so the key never appears in the log.
+      # The key stays inside this step's shell variables and is never
+      # written to the repo or passed via env/outputs.
       - name: Start the image
         run: |
           pem=$(openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null | openssl pkcs8 -topk8 -nocrypt)
           pem_one_line=${pem//$'\n'/'\n'}
           refresh_key=$(openssl rand -base64 32)
           cat > /tmp/smoke.env <<EOF
-          DATABASE_URL=postgres://turnip:turnip@localhost:5432/turnip?sslmode=disable
+          DATABASE_URL=database://turnip:turnip@localhost:5454
           R2_ACCOUNT_ID=dummy
           R2_ACCESS_KEY_ID=dummy
           R2_SECRET_ACCESS_KEY=dummy
@@ -231,7 +223,7 @@ jobs:
             --env-file /tmp/smoke.env turnip-farm:ci
 
       # The HEALTHCHECK has --start-period=30s, and the first check runs
-      # after it, so allow 120s: dbmate migrations plus the server start,
+      # after it, so allow 120s: schema migrate plus the server start,
       # then the healthcheck's own first pass.
       - name: Wait for the image to turn healthy
         run: |
@@ -249,18 +241,15 @@ jobs:
 
       # /healthz proves the server answers; /api/taxonomy/current is
       # public and database-backed, so it proves the server reached
-      # Postgres through the container's dbmate + server path.
+      # hoie-database through the container's migrate + server path.
       - name: Smoke-test the image
         run: |
           curl --fail --show-error http://localhost:3000/healthz | grep '"status":"ok"'
           curl --fail --show-error http://localhost:3000/api/taxonomy/current
 
       # Runs even if the smoke test failed, so a failed run does not leave
-      # the container behind. `docker stop` exiting 0 is not the
-      # assertion: it returns 0 whether the container exits 0 on SIGTERM
-      # or is SIGKILLed after the 10 s grace period (exit 137). Assert
-      # the container's own exit code is 0, which proves the server shut
-      # down cleanly on SIGTERM (the tokio::signal handler).
+      # the container behind. Assert the container's own exit code is 0,
+      # which proves the server shut down cleanly on SIGTERM.
       - name: Stop the image
         if: always()
         run: |

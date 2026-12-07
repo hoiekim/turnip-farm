@@ -5,9 +5,11 @@
 //! `scripts/source-holdout.ts` makes the same write against the database
 //! directly (`setHoldout` in `scripts/lib/holdout.ts`).
 
+use hoie_database_client::{Db, Query, Update, col, now};
+
 use crate::db::DbPool;
 use crate::errors::ApiError;
-use crate::pipeline::{checkout, db_error};
+use crate::pipeline::db_error;
 
 /// What setting or clearing the flag did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,21 +29,22 @@ pub async fn set_holdout(
     source_id: &str,
     holdout: bool,
 ) -> Result<HoldoutOutcome, ApiError> {
-    let client = checkout(pool).await?;
-    let updated = client
-        .query_opt(
-            "UPDATE sources SET holdout = $1, updated_at = now() \
-             WHERE id = $2 AND holdout <> $1 \
-             RETURNING id",
-            &[&holdout, &source_id],
+    let updated = pool
+        .update(
+            Update::table("sources")
+                .key([source_id])
+                .filter(col("holdout").ne(holdout))
+                .set("holdout", holdout)
+                .set("updated_at", now())
+                .returning(["id"]),
         )
         .await
         .map_err(db_error)?;
-    if updated.is_some() {
+    if !updated.is_empty() {
         return Ok(HoldoutOutcome::Changed);
     }
-    let existing = client
-        .query_opt("SELECT id FROM sources WHERE id = $1", &[&source_id])
+    let existing = pool
+        .query_opt(Query::table("sources").key([source_id]).columns(["id"]))
         .await
         .map_err(db_error)?;
     Ok(if existing.is_some() {

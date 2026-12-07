@@ -6,9 +6,10 @@
  * endpoint checks); the full flow lives in admin.test.ts. A seeded
  * session has `recheck_at` in the future, so no refresh runs — tests
  * that need the refresh path must sign in for real, then move the row's
- * `recheck_at` / `verified_at` with SQL.
+ * `recheck_at` / `verified_at` directly in the database.
  */
 import { randomBytes } from "node:crypto";
+import { Insert } from "@hoie/database-client";
 import type { ApiClient } from "./client";
 import type { Stack } from "./stack";
 import { sha256Hex } from "./tkp1";
@@ -95,20 +96,17 @@ export const seedAdminSession = async (
   const recheckAt = new Date(now + (options.recheckInSec ?? 600) * 1000);
   const expiresAt = new Date(now + (options.expiresInSec ?? 12 * 60 * 60) * 1000);
   const verifiedAt = options.verifiedAt ?? new Date(now);
-  await stack.db.query(
-    `INSERT INTO admin_sessions (token_hash, auth_sub, auth_sid, username, role, refresh_token, recheck_at, verified_at, expires_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-    [
-      await sha256Hex(new TextEncoder().encode(token)),
-      options.authSub ?? "admin-sub-1",
-      options.authSid ?? "admin-sid-1",
-      options.username ?? "maintainer",
-      options.role ?? "admin",
-      options.refreshToken ?? null,
-      recheckAt,
-      verifiedAt,
-      expiresAt,
-    ],
+  await stack.db.insert(
+    Insert.into("admin_sessions")
+      .set("token_hash", await sha256Hex(new TextEncoder().encode(token)))
+      .set("auth_sub", options.authSub ?? "admin-sub-1")
+      .set("auth_sid", options.authSid ?? "admin-sid-1")
+      .set("username", options.username ?? "maintainer")
+      .set("role", options.role ?? "admin")
+      .set("refresh_token", options.refreshToken ?? null)
+      .set("recheck_at", recheckAt)
+      .set("verified_at", verifiedAt)
+      .set("expires_at", expiresAt),
   );
   const client = stack.anonymous();
   client.cookies.set(ADMIN_COOKIE, token);

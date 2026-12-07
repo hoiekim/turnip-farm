@@ -1,6 +1,6 @@
 // Maintainer moderation (BACKEND_DESIGN.md §1.2.16, §1.2.17, §8; master
-// plan §6; issue #11). Run from the scripts in scripts/, against the
-// database directly; nothing here is reachable over HTTP.
+// plan §6). Run from the scripts in scripts/, against the database
+// directly; nothing here is reachable over HTTP.
 //
 // During quarantine review the maintainer resolves a source to the account
 // that last wrote it, then decides whether to block that account. Blocking
@@ -13,7 +13,7 @@
 // attribution, so the CLI prints the account id without the source id or
 // anything else about the source.
 
-import type { SQL } from "bun";
+import { type Db, Query, Update, col, now } from "@hoie/database-client";
 import { isVideoId } from "./validate";
 
 export interface AttributedAccount {
@@ -24,28 +24,34 @@ export interface AttributedAccount {
 // The account that last wrote the source, or null when the source is
 // unknown or has no attribution (its account was deleted, or the 30-day
 // purge removed it, §1.2.17).
-export async function attributedAccount(sql: SQL, sourceId: string): Promise<AttributedAccount | null> {
-  const [row] = await sql`
-    SELECT a.user_id, u.is_blocked
-    FROM source_attribution a
-    JOIN users u ON u.id = a.user_id
-    WHERE a.source_id = ${sourceId}`;
-  return row ? { userId: row.user_id as string, isBlocked: row.is_blocked as boolean } : null;
+export async function attributedAccount(db: Db, sourceId: string): Promise<AttributedAccount | null> {
+  const row = await db.queryOpt(
+    Query.table("source_attribution")
+      .alias("a")
+      .key([sourceId])
+      .join(Query.table("users").alias("u").key([col("a.user_id")]))
+      .columns(["a.user_id", "u.is_blocked"]),
+  );
+  return row ? { userId: row.get("user_id") as string, isBlocked: row.get("is_blocked") as boolean } : null;
 }
 
 // Sets or clears users.is_blocked. "unchanged" when the account was already
 // in that state; "unknown" when there is no such account.
 export async function setBlocked(
-  sql: SQL,
+  db: Db,
   userId: string,
   blocked: boolean,
 ): Promise<"changed" | "unchanged" | "unknown"> {
-  const [updated] = await sql`
-    UPDATE users SET is_blocked = ${blocked}, updated_at = now()
-    WHERE id = ${userId} AND is_blocked <> ${blocked}
-    RETURNING id`;
-  if (updated) return "changed";
-  const [existing] = await sql`SELECT id FROM users WHERE id = ${userId}`;
+  const updated = await db.update(
+    Update.table("users")
+      .key([userId])
+      .filter(col("is_blocked").ne(blocked))
+      .set("is_blocked", blocked)
+      .set("updated_at", now())
+      .returning(["id"]),
+  );
+  if (updated.length > 0) return "changed";
+  const existing = await db.queryOpt(Query.table("users").key([userId]).columns(["id"]));
   return existing ? "unchanged" : "unknown";
 }
 
@@ -56,13 +62,13 @@ export interface Output {
 
 // scripts/source-account.ts <source_id>. Exit status: 0 found, 1 no
 // attributed account, 2 usage.
-export async function sourceAccountCli(args: string[], sql: SQL, io: Output): Promise<number> {
+export async function sourceAccountCli(args: string[], db: Db, io: Output): Promise<number> {
   const [sourceId] = args;
   if (args.length !== 1 || !isVideoId(sourceId)) {
     io.err("usage: bun run moderation:source-account <source_id>  (64-char lowercase hex)");
     return 2;
   }
-  const account = await attributedAccount(sql, sourceId);
+  const account = await attributedAccount(db, sourceId);
   if (account === null) {
     io.err("No account: the source is unknown or no longer attributed to an account.");
     return 1;
@@ -75,7 +81,7 @@ export async function sourceAccountCli(args: string[], sql: SQL, io: Output): Pr
 
 // scripts/block-account.ts [--clear] <account_id>. Exit status: 0 done
 // (or already so), 1 no such account, 2 usage.
-export async function blockAccountCli(args: string[], sql: SQL, io: Output): Promise<number> {
+export async function blockAccountCli(args: string[], db: Db, io: Output): Promise<number> {
   const clear = args[0] === "--clear";
   const rest = clear ? args.slice(1) : args;
   const [userId] = rest;
@@ -83,7 +89,7 @@ export async function blockAccountCli(args: string[], sql: SQL, io: Output): Pro
     io.err("usage: bun run moderation:block [--clear] <account_id>");
     return 2;
   }
-  const result = await setBlocked(sql, userId, !clear);
+  const result = await setBlocked(db, userId, !clear);
   if (result === "unknown") {
     io.err(`No account ${userId}.`);
     return 1;

@@ -157,7 +157,7 @@ describe("boot", () => {
 
   test("an unreachable database still starts and answers /healthz", async () => {
     const { child, port, output } = await spawnServer({
-      DATABASE_URL: "postgres://postgres:postgres@127.0.0.1:1/conformance_never_created?sslmode=disable",
+      DATABASE_URL: "database://turnip:secret@127.0.0.1:1",
     });
     try {
       await waitHealthy(port);

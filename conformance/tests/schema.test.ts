@@ -1,48 +1,81 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { DbError, ErrorCode, Insert, Query, Uuid, col, float } from "@hoie/database-client";
 import { startStack, type Stack } from "../harness/stack";
+
+const LIVE_TABLES = [
+  "admin_sessions",
+  "clips",
+  "consents",
+  "data_quarantine",
+  "label_candidates",
+  "label_taxonomy",
+  "labels",
+  "model_training_source_pages",
+  "model_training_sources",
+  "models",
+  "reports",
+  "sessions",
+  "source_attribution",
+  "sources",
+  "synonym_candidates",
+  "users",
+];
+
+const expectDbError = async (work: Promise<unknown>, code: ErrorCode, constraint?: string): Promise<void> => {
+  try {
+    await work;
+  } catch (error) {
+    expect(error).toBeInstanceOf(DbError);
+    const dbError = error as DbError;
+    expect(dbError.code).toBe(code);
+    if (constraint !== undefined) expect(dbError.constraint).toBe(constraint);
+    return;
+  }
+  throw new Error(`expected DbError(${code}${constraint ? `, ${constraint}` : ""}), but succeeded`);
+};
 
 describe("schema", () => {
   let stack: Stack;
+  let clipUuid: Uuid;
+
   beforeAll(async () => {
     stack = await startStack({});
-    // One source + clip so the label CHECK tests have a real parent row:
-    // a dangling clip_id would fail the foreign key instead of the CHECK.
-    await stack.db.query(
-      `INSERT INTO sources (id, source_key_hash, frame_count, sample_rate, keypoint_format, r2_key) VALUES ($1, $2, 100, 10, 'tkp1', 'poses/schema.tkp1.gz') ON CONFLICT DO NOTHING`,
-      ["e".repeat(64), "0".repeat(64)],
+    // One source + clip so the label CHECK and UNIQUE tests have a real parent
+    // row: a dangling clip_id would fail the foreign key instead.
+    await stack.db.insert(
+      Insert.into("sources")
+        .set("id", "e".repeat(64))
+        .set("source_key_hash", "0".repeat(64))
+        .set("frame_count", 100)
+        .set("sample_rate", float(10))
+        .set("keypoint_format", "tkp1")
+        .set("r2_key", "poses/schema.tkp1.gz")
+        .onConflictDoNothing(),
     );
-    await stack.db.query(`INSERT INTO clips (source_id, start_frame, end_frame) VALUES ($1, 0, 10)`, ["e".repeat(64)]);
+    const inserted = await stack.db.insert(
+      Insert.into("clips")
+        .set("source_id", "e".repeat(64))
+        .set("start_frame", 0)
+        .set("end_frame", 10)
+        .returning(["id"]),
+    );
+    clipUuid = inserted.one().get("id") as Uuid;
   });
   afterAll(() => stack?.stop());
 
-  test("all 16 migrations are applied", async () => {
-    const rows = await stack.db.query<{ version: string }>(`SELECT version FROM schema_migrations ORDER BY version`, []);
-    expect(rows.map((r) => r.version)).toEqual([
-      "20261011043547",
-      "20261011043548",
-      "20261012205902",
-      "20261016130000",
-      "20261017200538",
-      "20261018080000",
-      "20261113120000",
-      "20261113130000",
-      "20261113140000",
-      "20261114050000",
-      "20261115120000",
-      "20261115130000",
-      "20261117120000",
-      "20261117120100",
-      "20261119050000",
-      "20261119120000",
-    ]);
+  test("all 16 live tables exist", async () => {
+    const tables = await stack.db.client.describe();
+    expect(tables.map((t) => t.name).sort()).toEqual(LIVE_TABLES);
   });
 
   test("the v1 taxonomy seed rows exist", async () => {
-    const rows = await stack.db.query<{ raw: string; canonical: string; taxonomy_version: number }>(
-      `SELECT raw, canonical, taxonomy_version FROM label_taxonomy WHERE taxonomy_version = 1 ORDER BY raw`,
-      [],
+    const rows = await stack.db.query(
+      Query.table("label_taxonomy")
+        .filter(col("taxonomy_version").eq(1))
+        .orderBy(col("raw").asc())
+        .columns(["raw", "canonical", "taxonomy_version"]),
     );
-    expect(rows).toEqual([
+    expect(rows.objects()).toEqual([
       { raw: "cartfull", canonical: "cartfull", taxonomy_version: 1 },
       { raw: "cork", canonical: "cork", taxonomy_version: 1 },
       { raw: "corkscrew", canonical: "cork", taxonomy_version: 1 },
@@ -52,45 +85,95 @@ describe("schema", () => {
     ]);
   });
 
-  test("labels reject a trick_name with surrounding whitespace (btrim check)", async () => {
-    const clip = await stack.db.one<{ id: string }>(`SELECT id FROM clips LIMIT 1`);
-    await expect(
-      stack.db.query(`INSERT INTO labels (clip_id, trick_name, origin, taxonomy_version) VALUES ($1, ' cork ', 'typed', 1)`, [
-        clip!.id,
-      ]),
-    ).rejects.toThrow(/check constraint|violates check/i);
+  test("labels reject a trick_name with surrounding whitespace (trim check)", async () => {
+    await expectDbError(
+      stack.db.insert(
+        Insert.into("labels")
+          .set("clip_id", clipUuid)
+          .set("trick_name", " cork ")
+          .set("origin", "typed")
+          .set("taxonomy_version", 1),
+      ),
+      ErrorCode.CheckViolation,
+      "labels_trick_name_check",
+    );
   });
 
   test("labels reject an empty trick_name", async () => {
-    const clip = await stack.db.one<{ id: string }>(`SELECT id FROM clips LIMIT 1`);
-    await expect(
-      stack.db.query(`INSERT INTO labels (clip_id, trick_name, origin, taxonomy_version) VALUES ($1, '', 'typed', 1)`, [clip!.id]),
-    ).rejects.toThrow(/check constraint|violates check/i);
+    await expectDbError(
+      stack.db.insert(
+        Insert.into("labels")
+          .set("clip_id", clipUuid)
+          .set("trick_name", "")
+          .set("origin", "typed")
+          .set("taxonomy_version", 1),
+      ),
+      ErrorCode.CheckViolation,
+      "labels_trick_name_check",
+    );
   });
 
   test("sources reject a non-hex id", async () => {
-    await expect(
-      stack.db.query(
-        `INSERT INTO sources (id, source_key_hash, frame_count, sample_rate, keypoint_format, r2_key) VALUES ('not-hex', $1, 10, 10, 'tkp1', 'poses/not-hex.tkp1.gz')`,
-        ["0".repeat(64)],
+    await expectDbError(
+      stack.db.insert(
+        Insert.into("sources")
+          .set("id", "not-hex")
+          .set("source_key_hash", "0".repeat(64))
+          .set("frame_count", 10)
+          .set("sample_rate", float(10))
+          .set("keypoint_format", "tkp1")
+          .set("r2_key", "poses/not-hex.tkp1.gz"),
       ),
-    ).rejects.toThrow(/check constraint|violates check/i);
+      ErrorCode.CheckViolation,
+      "sources_id_hex",
+    );
   });
 
   test("clips reject end_frame <= start_frame", async () => {
-    await stack.db.query(
-      `INSERT INTO sources (id, source_key_hash, frame_count, sample_rate, keypoint_format, r2_key) VALUES ($1, $2, 100, 10, 'tkp1', 'poses/schema.tkp1.gz') ON CONFLICT DO NOTHING`,
-      ["e".repeat(64), "0".repeat(64)],
+    await expectDbError(
+      stack.db.insert(
+        Insert.into("clips")
+          .set("source_id", "e".repeat(64))
+          .set("start_frame", 10)
+          .set("end_frame", 10),
+      ),
+      ErrorCode.CheckViolation,
+      "clips_frame_order",
     );
-    await expect(
-      stack.db.query(`INSERT INTO clips (source_id, start_frame, end_frame) VALUES ($1, 10, 10)`, ["e".repeat(64)]),
-    ).rejects.toThrow(/check constraint|violates check/i);
   });
 
-  test("the dead training-segment tables still exist but hold no rows", async () => {
-    for (const table of ["training_segments", "training_segment_labels", "segment_sources"]) {
-      const row = await stack.db.one<{ n: number }>(`SELECT count(*)::int AS n FROM ${table}`);
-      expect(row?.n).toBe(0);
-    }
+  test("labels enforce case-insensitive uniqueness per clip", async () => {
+    await stack.db.insert(
+      Insert.into("labels")
+        .set("clip_id", clipUuid)
+        .set("trick_name", "cork")
+        .set("origin", "typed")
+        .set("taxonomy_version", 1),
+    );
+    await expectDbError(
+      stack.db.insert(
+        Insert.into("labels")
+          .set("clip_id", clipUuid)
+          .set("trick_name", "CORK")
+          .set("origin", "typed")
+          .set("taxonomy_version", 1),
+      ),
+      ErrorCode.UniqueViolation,
+      "labels_clip_trick_uniq",
+    );
+  });
+
+  test("labels enforce foreign key to clips", async () => {
+    await expectDbError(
+      stack.db.insert(
+        Insert.into("labels")
+          .set("clip_id", Uuid.parse(crypto.randomUUID()))
+          .set("trick_name", "gainer")
+          .set("origin", "typed")
+          .set("taxonomy_version", 1),
+      ),
+      ErrorCode.ForeignKeyViolation,
+      "labels_clip_id_fkey",
+    );
   });
 });

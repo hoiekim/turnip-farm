@@ -8,7 +8,8 @@
  *   afterAll(() => stack.stop());
  *
  * The server does not migrate its own schema, so each stack creates a
- * fresh database and runs `dbmate migrate` against it before starting.
+ * fresh database and runs `turnip-farm-server migrate --wait` against it
+ * before starting.
  * The ingest poller is off by default (INGEST_POLL_INTERVAL_MS=0);
  * ingest tests pass a short interval. Retention repeats hourly by
  * default; retention tests pass a short RETENTION_INTERVAL_MS the same way.
@@ -19,7 +20,6 @@ import {
   APPLE_TEAM_ID,
   APP_BUNDLE_ID,
   CLIENT_DIR,
-  POSTGRES,
   PIPELINE_KEY,
   R2_ACCESS_KEY_ID,
   R2_ACCOUNT_ID,
@@ -32,7 +32,7 @@ import {
   serverCommand,
 } from "./config";
 import { ApiClient } from "./client";
-import { Database } from "./postgres";
+import { Database, databaseUrlFor } from "./database";
 import { describeViolations, UpstreamHub } from "./upstreams/hub";
 import { FakeApple } from "./upstreams/apple";
 import { FakeR2 } from "./upstreams/r2";
@@ -59,7 +59,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const callerTestFile = (): string => {
   const stack = new Error().stack ?? "";
   const match = /\/conformance\/tests\/([^\s:)]+\.test\.ts)/.exec(stack);
-  return match ? match[1] : "unknown";
+  return match?.[1] ?? "unknown";
 };
 
 /**
@@ -67,13 +67,16 @@ const callerTestFile = (): string => {
  * proxy/CA settings (those need a running hub; `startStack` adds them).
  * Shared by `startStack` and the boot tests.
  */
-export const validFarmEnv = async (dbName: string): Promise<Record<string, string | undefined>> => {
+export const validFarmEnv = async (
+  dbName: string,
+  dbPassword = "conformance",
+): Promise<Record<string, string | undefined>> => {
   const appleKey = await getFarmAppleKey();
   return {
     PATH: process.env.PATH,
     HOME: process.env.HOME,
     TZ: process.env.TZ ?? "UTC",
-    DATABASE_URL: `postgres://${POSTGRES.user}:${POSTGRES.password}@${POSTGRES.host}:${POSTGRES.port}/${dbName}?sslmode=disable`,
+    DATABASE_URL: databaseUrlFor(dbName, dbPassword),
     R2_ACCOUNT_ID,
     R2_ACCESS_KEY_ID,
     R2_SECRET_ACCESS_KEY,
@@ -89,22 +92,19 @@ export const validFarmEnv = async (dbName: string): Promise<Record<string, strin
   };
 };
 
-const runDbmate = async (databaseUrl: string): Promise<void> => {
-  const child = Bun.spawn(
-    ["node_modules/.bin/dbmate", "--wait", "--no-dump-schema", "migrate"],
-    {
-      cwd: REPO_ROOT,
-      env: { ...process.env, DATABASE_URL: databaseUrl },
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  );
+const runMigrate = async (databaseUrl: string): Promise<void> => {
+  const child = Bun.spawn([...serverCommand(), "migrate", "--wait"], {
+    cwd: REPO_ROOT,
+    env: { ...process.env, DATABASE_URL: databaseUrl },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   const [out, err, code] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
     child.exited,
   ]);
-  if (code !== 0) throw new Error(`dbmate migrate failed (exit ${code}):\n${out}\n${err}`);
+  if (code !== 0) throw new Error(`turnip-farm-server migrate failed (exit ${code}):\n${out}\n${err}`);
 };
 
 export class Stack {
@@ -141,7 +141,7 @@ export class Stack {
       stack.port = await serverPort();
       stack.env = await stack.buildEnv(options);
       const databaseUrl = stack.env.DATABASE_URL!;
-      await runDbmate(databaseUrl);
+      await runMigrate(databaseUrl);
       await options.beforeStart?.(stack);
       await stack.spawn();
     } catch (error) {
@@ -157,7 +157,7 @@ export class Stack {
 
   private async buildEnv(options: StackOptions): Promise<Record<string, string>> {
     const env: Record<string, string | undefined> = {
-      ...(await validFarmEnv(this.db.name)),
+      ...(await validFarmEnv(this.db.name, this.db.password)),
       PORT: String(this.port),
       // Outbound HTTPS goes to the fakes; the database and the auth
       // back channel are reached directly.

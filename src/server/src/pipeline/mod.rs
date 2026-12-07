@@ -28,27 +28,46 @@ pub use retention::{IdleAccountDeleter, RetentionHandle, run_retention_once, sta
 pub use stats::{DayCount, coarsen};
 pub use taxonomy::{TaxonomyRow, VocabularyEntry, build_vocabulary};
 
-use crate::db::DbPool;
 use crate::errors::{ApiError, Body};
 use crate::r2::{R2Client, R2Config};
 use crate::server::{AppState, Request};
-use deadpool_postgres::Client as PgClient;
+use hoie_database_client::DbError;
 use hyper::Response;
 
 /// A database failure is a 500, never a dropped connection (handlers
 /// return responses, never errors).
-pub fn db_error(error: tokio_postgres::Error) -> ApiError {
+pub fn db_error(error: DbError) -> ApiError {
     // A 500 with no log line is undebuggable in production.
     eprintln!("database error: {error:?}");
     ApiError::internal()
 }
 
-/// Checks a client out of the pool; a pool failure is a 500.
-pub async fn checkout(pool: &DbPool) -> Result<PgClient, ApiError> {
-    pool.get().await.map_err(|error| {
-        eprintln!("database pool error: {error:?}");
-        ApiError::internal()
-    })
+/// Error type for database transactions that may abort with a domain
+/// `ApiError` in addition to a `DbError`.
+pub(crate) enum TxError {
+    Db(DbError),
+    Api(ApiError),
+}
+
+impl From<DbError> for TxError {
+    fn from(error: DbError) -> Self {
+        TxError::Db(error)
+    }
+}
+
+impl From<ApiError> for TxError {
+    fn from(error: ApiError) -> Self {
+        TxError::Api(error)
+    }
+}
+
+impl From<TxError> for ApiError {
+    fn from(error: TxError) -> Self {
+        match error {
+            TxError::Db(error) => db_error(error),
+            TxError::Api(error) => error,
+        }
+    }
 }
 
 /// The R2 client for this request, built from the server config and the
@@ -188,7 +207,7 @@ mod test_support {
         AppState {
             config: std::sync::Arc::new(crate::config::Config {
                 port: 3000,
-                database_url: "postgres://postgres:postgres@127.0.0.1:1/farm".to_string(),
+                database_url: "database://turnip:turnip@127.0.0.1:1".to_string(),
                 r2: crate::config::R2Config {
                     account_id: "a".to_string(),
                     access_key_id: "b".to_string(),
@@ -210,8 +229,7 @@ mod test_support {
                 retention_interval_ms: 3_600_000,
                 client_dir: None,
             }),
-            pool: crate::db::create_pool("postgres://postgres:postgres@127.0.0.1:1/farm")
-                .unwrap(),
+            pool: crate::db::create_pool("database://turnip:turnip@127.0.0.1:1").unwrap(),
             http_client: crate::server::build_http_client(),
             admin_http_client: crate::server::build_admin_http_client(),
             limits: RateLimits::new(vec![]),

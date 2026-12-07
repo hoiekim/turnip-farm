@@ -12,7 +12,7 @@ How it fits with the other repos:
 - [`turnip-ios`](https://github.com/hoiekim/turnip-ios) captures video, runs
   pose detection on-device, and lets the user confirm clips and trick names.
   On confirm it contributes keypoints and labels to the farm.
-- **`turnip-farm`** (this repo) is a Rust API over Postgres (metadata and
+- **`turnip-farm`** (this repo) is a Rust API over `hoie-database` (metadata and
   labels) and Cloudflare R2 (pose blobs and model artifacts), with a
   TypeScript web client and maintainer scripts run with Bun.
 - [`turnip-ml`](https://github.com/hoiekim/turnip-ml) pulls the labeled
@@ -24,7 +24,7 @@ The design documents are the contract. Read them before changing behavior:
 
 - [`docs/MASTER_PLAN.md`](docs/MASTER_PLAN.md): purpose, privacy boundary,
   and phased rollout across all three repos.
-- [`docs/BACKEND_DESIGN.md`](docs/BACKEND_DESIGN.md): Postgres schema, upsert
+- [`docs/BACKEND_DESIGN.md`](docs/BACKEND_DESIGN.md): database schema, upsert
   semantics, and the full REST API.
 - [`docs/POSE_FORMAT.md`](docs/POSE_FORMAT.md): the `TKP1` pose wire and
   storage format.
@@ -36,8 +36,9 @@ out the open ops decisions rather than settling them.
 ## Status
 
 Every BACKEND_DESIGN.md §7.3 endpoint is in place. The service validates
-its configuration and serves `GET /healthz`; the Postgres schema (§3) is
-in place as dbmate migrations.
+its configuration and serves `GET /healthz`; the `hoie-database` schema (§3) is
+defined declaratively in `src/server/src/schema.rs` and applied by
+`turnip-farm-server migrate`.
 
 - **Accounts (§7.1):** Sign in with Apple and farm sessions
   (`POST /api/auth/apple`, `POST /api/auth/signout`), account deletion
@@ -97,7 +98,8 @@ src/
       errors.rs      the API error shape (BACKEND_DESIGN.md §7.2)
       ratelimit.rs   per-user and per-IP token buckets, and the client address they key on (§7.2)
       static_files.rs  the built client at `/`
-      db.rs          the Postgres pool
+      db.rs          the hoie-database client pool
+      schema.rs      declarative schema and idempotent migrate subcommand
       auth/          Sign in with Apple, sessions, account deletion, Apple notifications,
                      and the maintainer's /admin sign-in through the auth service (§7.1)
       contrib/       sources, clips, labels and candidates, consent, region, reports,
@@ -119,15 +121,15 @@ src/
                    and the synonyms view
 scripts/           maintainer scripts, run with bun run (see Moderation)
   lib/             what they run: moderation, vocabulary candidates and merges, the
-                   holdout flag, the segment-blob purge (§1.2.24); tests next to the code
+                   holdout flag, the segment-blob purge (§1.2.24), and the one-shot
+                   Postgres-to-hoie-database migrator; tests next to the code
 conformance/       the HTTP test suite, run against the server (conformance/README.md)
 db/
-  migrations/      dbmate migrations, additive only (BACKEND_DESIGN.md §2)
   schema.test.ts   checks a migrated database against BACKEND_DESIGN.md §3
   testing.ts       helpers for tests that need a database
 docs/              design documents (see above)
 Dockerfile         the production image (see Deployment)
-.github/workflows/ CI: install, migrate, re-run newest migration, typecheck, test, build
+.github/workflows/ CI: install, migrate, re-run migrate, typecheck, test, build
                    the client; the server's Clippy, unit tests and the conformance suite;
                    and build the image; CD: publish the image and deploy it once CI
                    passes on main
@@ -163,26 +165,22 @@ http://localhost:5173 (the status page at /status). In production
 | `bun run build`       | Build the server (release) and the web client into `build/` |
 | `bun run start`       | Build, then run `build/server/turnip-farm-server` (serves the client at `/`) |
 | `bun run dev`         | API + Vite dev server on :5173 (proxies `/api`) |
-| `bun run db:migrate`  | Apply pending migrations to `DATABASE_URL`    |
-| `bun run db:rollback` | Unrecord the newest migration (down is empty) |
-| `bun run db:status`   | List applied and pending migrations           |
-| `bun run db:new`      | Create a migration: `bun run db:new <name>`   |
+| `bun run db:migrate`  | Create tables/indexes and seed v1 taxonomy on `DATABASE_URL` |
+| `bun run db:migrate-from-postgres` | Copy existing Postgres 16 data (`POSTGRES_URL`) into `DATABASE_URL` |
 
 ### Database
 
-Migrations run with [dbmate](https://github.com/amacneil/dbmate), installed
-as a pinned dev dependency, against `DATABASE_URL`. A throwaway local
-Postgres 16:
+Schema setup and the v1 taxonomy seed live in `src/server/src/schema.rs` and
+run idempotently via `turnip-farm-server migrate` against `DATABASE_URL`. A
+throwaway local `hoie/database` server:
 
 ```sh
-docker run -d --name turnip-pg -p 5432:5432 \
-  -e POSTGRES_USER=turnip -e POSTGRES_PASSWORD=turnip -e POSTGRES_DB=turnip \
-  postgres:16-alpine
-bun run db:migrate
+docker run -d --name turnip-db -p 5454:5454 \
+  -e DATABASE_ADMIN_PASSWORD=turnip \
+  hoie/database:0.1.4
+docker exec -e DATABASE_PASSWORD=turnip turnip-db database create turnip
+DATABASE_URL=database://turnip:turnip@localhost:5454 bun run db:migrate
 ```
-
-dbmate refuses a server without TLS unless the URL ends in
-`?sslmode=disable`, as the one in `.env.example` does.
 
 Tests that need a database (`db/schema.test.ts` and the maintainer
 scripts' tests) run only when `TEST_DATABASE_URL` names a migrated database. They never
@@ -259,7 +257,7 @@ with status 1 and lists every problem at once.
 | Variable                  | Required | Purpose                                                       |
 | ------------------------- | -------- | ------------------------------------------------------------- |
 | `PORT`                    | no       | HTTP listen port (default `3000`)                             |
-| `DATABASE_URL`            | yes      | Postgres connection string                                    |
+| `DATABASE_URL`            | yes      | `hoie-database` connection URL (`database://...`)             |
 | `R2_ACCOUNT_ID`           | yes      | Cloudflare account that owns the R2 bucket                    |
 | `R2_ACCESS_KEY_ID`        | yes      | R2 API token access key                                       |
 | `R2_SECRET_ACCESS_KEY`    | yes      | R2 API token secret                                           |
@@ -282,9 +280,9 @@ farm also ships as a Docker image, `turnip-farm`, built from the
 `Dockerfile`: the server (`src/server`) and the client in the `build/`
 layout.
 
-- On start it applies pending migrations with dbmate, waiting for a
-  database that is still starting, then runs the server. Migrations are
-  additive and re-runnable (BACKEND_DESIGN.md §2), so every restart is
+- On start it runs `turnip-farm-server migrate --wait`, waiting for a
+  database that is still starting, then runs the server. Schema setup and
+  the v1 seed are idempotent (BACKEND_DESIGN.md §2), so every restart is
   safe.
 - Configuration is the environment in [Configuration](#configuration);
   the image holds no `.env`. The healthcheck (`GET /healthz`) follows

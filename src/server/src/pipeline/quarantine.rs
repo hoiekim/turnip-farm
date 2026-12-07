@@ -18,10 +18,13 @@
 
 use std::sync::Arc;
 
+use hoie_database_client::{
+    Batch, Db, DbError, Delete, Insert, KeyRange, Query, Update, Value, now,
+};
+
 use crate::errors::{ApiError, Body, ErrorCode};
 use crate::pipeline::{
-    authenticate_pipeline, checkout, db_error, is_video_id, js_len, js_trim, r2_client,
-    run_handler,
+    authenticate_pipeline, db_error, is_video_id, js_len, js_trim, r2_client, run_handler,
 };
 use crate::r2::staging_key_for;
 use crate::server::{body_cap_for, read_json_body, AppState, BodyError, Request};
@@ -121,44 +124,46 @@ async fn post_quarantine(state: Arc<AppState>, mut request: Request) -> Result<R
     let cap = body_cap_for(&request.method, &request.path);
     let body = read_json_body(&mut request, cap).await?;
     let input = read_quarantine_input(&body)?;
-    // The JSON text, null included, bound through `::text::jsonb`, so null
-    // metrics is the jsonb value `null` (`metrics::text` reads back as
-    // "null"), not SQL NULL.
-    let metrics_json = serde_json::to_string(&input.metrics).map_err(|_| ApiError::internal())?;
-    let mut client = checkout(&state.pool).await?;
-    let tx = client.transaction().await.map_err(db_error)?;
-    let mut quarantined: Vec<String> = Vec::new();
-    let mut already_open: Vec<String> = Vec::new();
-    let mut unknown: Vec<String> = Vec::new();
-    for id in &input.source_ids {
-        let source = tx
-            .query_opt("SELECT id FROM sources WHERE id = $1", &[id])
-            .await
-            .map_err(db_error)?;
-        if source.is_none() {
-            // Reported, not fatal: a source can be owner-deleted between the
-            // pipeline's export pull and this call, and quarantining a deleted
-            // source is meaningless.
-            unknown.push(id.clone());
-            continue;
-        }
-        let inserted = tx
-            .query_opt(
-                "INSERT INTO data_quarantine (source_id, reason, metrics) \
-                 VALUES ($1, $2, $3::text::jsonb) \
-                 ON CONFLICT (source_id) WHERE resolved_at IS NULL DO NOTHING \
-                 RETURNING id",
-                &[id, &input.reason, &metrics_json],
-            )
-            .await
-            .map_err(db_error)?;
-        if inserted.is_some() {
-            quarantined.push(id.clone());
-        } else {
-            already_open.push(id.clone());
-        }
-    }
-    tx.commit().await.map_err(db_error)?;
+    // Preserve JSON `null` (`Value::Json(serde_json::Value::Null)`) distinct
+    // from SQL `NULL` (`Value::Null`).
+    let input_ref = &input;
+    let (quarantined, already_open, unknown) = state
+        .pool
+        .transaction(|tx| async move {
+            let mut quarantined: Vec<String> = Vec::new();
+            let mut already_open: Vec<String> = Vec::new();
+            let mut unknown: Vec<String> = Vec::new();
+            for id in &input_ref.source_ids {
+                let source = tx
+                    .query_opt(Query::table("sources").key([id.as_str()]).columns(["id"]))
+                    .await?;
+                if source.is_none() {
+                    // Reported, not fatal: a source can be owner-deleted between the
+                    // pipeline's export pull and this call, and quarantining a deleted
+                    // source is meaningless.
+                    unknown.push(id.clone());
+                    continue;
+                }
+                let inserted = tx
+                    .insert(
+                        Insert::into("data_quarantine")
+                            .set("source_id", id.as_str())
+                            .set("reason", input_ref.reason.as_str())
+                            .set("metrics", Value::Json(input_ref.metrics.clone()))
+                            .on_conflict_do_nothing_on("data_quarantine_open_uniq")
+                            .returning(["id"]),
+                    )
+                    .await?;
+                if !inserted.is_empty() {
+                    quarantined.push(id.clone());
+                } else {
+                    already_open.push(id.clone());
+                }
+            }
+            Ok::<_, DbError>((quarantined, already_open, unknown))
+        })
+        .await
+        .map_err(db_error)?;
     Ok(crate::errors::json_response(
         http::StatusCode::OK,
         serde_json::json!({
@@ -190,18 +195,21 @@ async fn release_quarantine(
     if !is_video_id(&source_id) {
         return Err(not_found());
     }
-    let client = checkout(&state.pool).await?;
-    let row = client
-        .query_opt(
-            "UPDATE data_quarantine \
-             SET resolved_at = now(), resolution = 'released' \
-             WHERE source_id = $1 AND resolved_at IS NULL \
-             RETURNING id",
-            &[&source_id],
+    let updated = state
+        .pool
+        .update(
+            Update::table("data_quarantine")
+                .index(
+                    "data_quarantine_open_uniq",
+                    KeyRange::eq([source_id.as_str()]),
+                )
+                .set("resolved_at", now())
+                .set("resolution", "released")
+                .returning(["id"]),
         )
         .await
         .map_err(db_error)?;
-    if row.is_none() {
+    if updated.is_empty() {
         return Err(not_found());
     }
     Ok(crate::errors::json_response(
@@ -232,25 +240,34 @@ async fn purge_quarantine(
     if !is_video_id(&source_id) {
         return Err(not_found());
     }
-    let mut client = checkout(&state.pool).await?;
-    let quarantine = client
+    let quarantine = state
+        .pool
         .query_opt(
-            "SELECT id FROM data_quarantine WHERE source_id = $1 AND resolved_at IS NULL",
-            &[&source_id],
+            Query::table("data_quarantine")
+                .index(
+                    "data_quarantine_open_uniq",
+                    KeyRange::eq([source_id.as_str()]),
+                )
+                .columns(["id"]),
         )
         .await
         .map_err(db_error)?;
     if quarantine.is_none() {
         return Err(not_found());
     }
-    let source = client
-        .query_opt("SELECT r2_key FROM sources WHERE id = $1", &[&source_id])
+    let source = state
+        .pool
+        .query_opt(
+            Query::table("sources")
+                .key([source_id.as_str()])
+                .columns(["r2_key"]),
+        )
         .await
         .map_err(db_error)?;
     let Some(source) = source else {
         return Err(not_found());
     };
-    let r2_key: String = source.get("r2_key");
+    let r2_key: String = source.get("r2_key").map_err(db_error)?;
 
     // R2 first, then the row (the DELETE /api/sources/:id order): if either
     // delete throws, the source row survives so the call can be retried.
@@ -263,22 +280,26 @@ async fn purge_quarantine(
             "Could not delete the stored blob; retry later",
         ));
     }
-    let tx = client.transaction().await.map_err(db_error)?;
     // The purge transition, then the hard delete (§1.2.3): the source row
     // is gone entirely, and the quarantine row cascades with it — a purged
     // source has nothing left to exclude.
-    tx.execute(
-        "UPDATE data_quarantine \
-         SET resolved_at = now(), resolution = 'purged' \
-         WHERE source_id = $1 AND resolved_at IS NULL",
-        &[&source_id],
-    )
-    .await
-    .map_err(db_error)?;
-    tx.execute("DELETE FROM sources WHERE id = $1", &[&source_id])
+    state
+        .pool
+        .batch(
+            Batch::new()
+                .add(
+                    Update::table("data_quarantine")
+                        .index(
+                            "data_quarantine_open_uniq",
+                            KeyRange::eq([source_id.as_str()]),
+                        )
+                        .set("resolved_at", now())
+                        .set("resolution", "purged"),
+                )
+                .add(Delete::from("sources").key([source_id.as_str()])),
+        )
         .await
         .map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
     let mut response = Response::new(crate::errors::empty());
     *response.status_mut() = http::StatusCode::NO_CONTENT;
     Ok(response)

@@ -7,27 +7,30 @@
 //! names an app user marks as one trick go to POST /api/labels/synonyms
 //! (§1.2.29), kept the same way.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use hmac::{Hmac, Mac};
+use hoie_database_client::{
+    Db, DbError, Insert, KeyRange, Query, Timestamp, Uuid, col, exists, greatest, list, val,
+};
+use http::StatusCode;
+use hyper::Response;
 use serde_json::{json, Value};
 use sha2::Sha256;
 
+use crate::db::format_timestamp_us;
 use crate::errors::{ApiError, Body, ErrorCode};
-use crate::pipeline::db_error;
 use crate::server::{AppState, Request, MAX_JSON_BODY_BYTES};
-use hyper::Response;
 
 use super::validate::{collapse_ascii_whitespace, js_len, normalize_name, trim_ascii_whitespace};
 use super::{
-    authenticate_client, authenticate_pipeline, empty_response, heavy_jobs, invalid,
-    parse_body_lenient, pool_client, take_user_rate_limit,
+    authenticate_client, authenticate_pipeline, db_error, empty_response, heavy_jobs, invalid,
+    parse_body_lenient, pool, take_user_rate_limit,
 };
-use http::StatusCode;
 
 /// Candidate names expire this long after an account first submits them.
 pub const LABEL_CANDIDATE_TTL_DAYS: u32 = 30;
@@ -44,8 +47,6 @@ pub const HOLD_BACK_MIN_CONTRIBUTORS: i32 = 5;
 
 /// A page is 10,000 rows in production (§7.3).
 pub const EXPORT_PAGE_LIMIT: i64 = 10_000;
-/// A page is read from a server-side cursor this many rows at a time.
-pub const EXPORT_FETCH_ROWS: i64 = 1000;
 
 // ---------------------------------------------------------------------------
 // Vocabulary
@@ -55,18 +56,18 @@ pub const EXPORT_FETCH_ROWS: i64 = 1000;
 /// in label_taxonomy, at any version. A canonical counts even with no raw
 /// row of its own, since the app lists it.
 pub async fn vocabulary(state: &AppState) -> Result<HashSet<String>, ApiError> {
-    let client = pool_client(state).await?;
-    let rows = client
-        .query(
-            "SELECT raw AS name FROM label_taxonomy UNION SELECT canonical FROM label_taxonomy",
-            &[],
-        )
+    let rows = pool(state)
+        .query(Query::table("label_taxonomy").columns(["raw", "canonical"]))
         .await
         .map_err(db_error)?;
-    Ok(rows
-        .iter()
-        .map(|r| normalize_name(&r.get::<_, String>("name")))
-        .collect())
+    let mut vocab = HashSet::with_capacity(rows.len() * 2);
+    for row in &rows {
+        let raw: String = row.get("raw").map_err(db_error)?;
+        let canonical: String = row.get("canonical").map_err(db_error)?;
+        vocab.insert(normalize_name(&raw));
+        vocab.insert(normalize_name(&canonical));
+    }
+    Ok(vocab)
 }
 
 /// The names, in order and without duplicates, whose normalized form the
@@ -112,25 +113,31 @@ struct Mapping {
 /// normalized canonical at any version that no raw spells, mapped to
 /// itself.
 async fn current_mappings(state: &AppState) -> Result<Vec<Mapping>, ApiError> {
-    let client = pool_client(state).await?;
-    let rows = client
+    let rows = pool(state)
         .query(
-            "SELECT raw, canonical FROM label_taxonomy ORDER BY taxonomy_version DESC, raw",
-            &[],
+            Query::table("label_taxonomy")
+                .columns(["raw", "canonical"])
+                .order_by(col("taxonomy_version").desc())
+                .order_by(col("raw").asc()),
         )
         .await
         .map_err(db_error)?;
-    Ok(mappings_from_rows(rows))
+    let mut pairs = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let raw: String = row.get("raw").map_err(db_error)?;
+        let canonical: String = row.get("canonical").map_err(db_error)?;
+        pairs.push((raw, canonical));
+    }
+    Ok(mappings_from_pairs(&pairs))
 }
 
-fn mappings_from_rows(rows: Vec<tokio_postgres::Row>) -> Vec<Mapping> {
+/// Expects `(raw, canonical)` pairs ordered by `taxonomy_version DESC, raw ASC`.
+fn mappings_from_pairs(pairs: &[(String, String)]) -> Vec<Mapping> {
     let mut by_raw: HashMap<String, Mapping> = HashMap::new();
     let mut canonicals: HashMap<String, String> = HashMap::new();
     let mut ordered: Vec<Mapping> = Vec::new();
-    for row in &rows {
-        let raw: String = row.get("raw");
-        let canonical: String = row.get("canonical");
-        let raw_key = normalize_name(&raw);
+    for (raw, canonical) in pairs {
+        let raw_key = normalize_name(raw);
         if let std::collections::hash_map::Entry::Vacant(entry) = by_raw.entry(raw_key) {
             let mapping = Mapping {
                 raw: raw.clone(),
@@ -139,8 +146,10 @@ fn mappings_from_rows(rows: Vec<tokio_postgres::Row>) -> Vec<Mapping> {
             entry.insert(mapping.clone());
             ordered.push(mapping);
         }
-        let canonical_key = normalize_name(&canonical);
-        canonicals.entry(canonical_key).or_insert(canonical);
+        let canonical_key = normalize_name(canonical);
+        canonicals
+            .entry(canonical_key)
+            .or_insert_with(|| canonical.clone());
     }
     // Canonicals no raw spells, mapped to themselves. Order is unspecified
     // (a HashMap walk); only the mapping matters, never the order.
@@ -160,6 +169,14 @@ fn resolver(mappings: &[Mapping]) -> HashMap<String, String> {
     mappings
         .iter()
         .map(|m| (normalize_name(&m.raw), normalize_name(&m.canonical)))
+        .collect()
+}
+
+/// Normalized name → the stored canonical spelling it resolves to now.
+fn canonical_resolver(mappings: &[Mapping]) -> HashMap<String, String> {
+    mappings
+        .iter()
+        .map(|m| (normalize_name(&m.raw), m.canonical.clone()))
         .collect()
 }
 
@@ -259,16 +276,14 @@ pub async fn handle_post_label_candidates(state: Arc<AppState>, mut req: Request
         &derive_candidate_key(&state.config.apple.refresh_token_key),
         &user_id,
     );
-    let client = match pool_client(&state).await {
-        Ok(client) => client,
-        Err(error) => return error.into_response(),
-    };
+    let db = pool(&state);
     for name in &fresh {
-        if let Err(error) = client
-            .execute(
-                "INSERT INTO label_candidates (name, account_hash) VALUES ($1, $2) \
-                 ON CONFLICT (lower(name), account_hash) DO NOTHING",
-                &[&name, &account_hash],
+        if let Err(error) = db
+            .insert(
+                Insert::into("label_candidates")
+                    .set("name", name.as_str())
+                    .set("account_hash", account_hash.as_str())
+                    .on_conflict_do_nothing_on("label_candidates_name_account_uniq"),
             )
             .await
         {
@@ -346,20 +361,19 @@ pub async fn handle_post_label_synonyms(state: Arc<AppState>, mut req: Request) 
         &derive_candidate_key(&state.config.apple.refresh_token_key),
         &user_id,
     );
-    let client = match pool_client(&state).await {
-        Ok(client) => client,
-        Err(error) => return error.into_response(),
-    };
+    let db = pool(&state);
     for (name, same_as) in &pairs {
         let trick = resolve.get(&normalize_name(name));
         if trick.is_some() && trick == resolve.get(&normalize_name(same_as)) {
             continue;
         }
-        if let Err(error) = client
-            .execute(
-                "INSERT INTO synonym_candidates (name, same_as, account_hash) VALUES ($1, $2, $3) \
-                 ON CONFLICT (lower(name), lower(same_as), account_hash) DO NOTHING",
-                &[&name, &same_as, &account_hash],
+        if let Err(error) = db
+            .insert(
+                Insert::into("synonym_candidates")
+                    .set("name", name.as_str())
+                    .set("same_as", same_as.as_str())
+                    .set("account_hash", account_hash.as_str())
+                    .on_conflict_do_nothing_on("synonym_candidates_pair_account_uniq"),
             )
             .await
         {
@@ -374,10 +388,9 @@ pub async fn handle_post_label_synonyms(state: Arc<AppState>, mut req: Request) 
 // ---------------------------------------------------------------------------
 
 /// Opaque cursor: base64url of the JSON triple. The pipeline treats it as
-/// opaque. `row_cursor` is row_cursor_iso, formatted by Postgres at full
-/// microsecond precision: updated_at comes from now(), and a millisecond
-/// timestamp would truncate it, so the keyset predicate would match the
-/// page's last row again.
+/// opaque. `row_cursor` is formatted at full microsecond precision:
+/// updated_at comes from now(), and a millisecond timestamp would truncate
+/// it, so the keyset predicate would match the page's last row again.
 pub fn encode_cursor(row_cursor: &str, clip_id: &str, trick_name: &str) -> String {
     let text = serde_json::to_string(&[row_cursor, clip_id, trick_name])
         .expect("a cursor triple serializes");
@@ -404,9 +417,7 @@ fn decode_cursor(since: &str) -> Option<Cursor> {
         return None;
     }
     let iso = items[0].as_str()?;
-    if !is_parseable_date(iso) {
-        return None;
-    }
+    parse_cursor_timestamp(iso)?;
     let clip_id = items[1].as_str()?;
     if !super::validate::is_uuid(clip_id) {
         return None;
@@ -422,17 +433,22 @@ fn decode_cursor(since: &str) -> Option<Cursor> {
     })
 }
 
-/// Whether `s` parses as an ISO 8601 date or date-time, for the cursor's
-/// ISO string. The cursors the server mints are RFC 3339 with
-/// microseconds; anything else is rejected.
-fn is_parseable_date(s: &str) -> bool {
-    if DateTime::parse_from_rfc3339(s).is_ok() {
-        return true;
+/// Parses an ISO 8601 date or date-time into a database `Timestamp`. The
+/// cursors the server mints are RFC 3339 with microseconds; anything else
+/// is rejected.
+fn parse_cursor_timestamp(s: &str) -> Option<Timestamp> {
+    if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
+        return Some(Timestamp(dt.timestamp_micros()));
     }
-    if NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f").is_ok() {
-        return true;
+    if let Ok(ndt) = NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f") {
+        return Some(Timestamp(ndt.and_utc().timestamp_micros()));
     }
-    NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
+    if let Ok(nd) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+        return nd
+            .and_hms_opt(0, 0, 0)
+            .map(|ndt| Timestamp(ndt.and_utc().timestamp_micros()));
+    }
+    None
 }
 
 /// Parses the `since` query parameter: `key=value&...`, percent-decoded,
@@ -496,14 +512,9 @@ pub async fn handle_get_labels_export(state: Arc<AppState>, req: Request) -> Res
         return response;
     }
     let since_raw = query_param(&req.query, "since");
-    let mut cursor = Cursor {
-        row_cursor: "-infinity".to_string(),
-        clip_id: "00000000-0000-0000-0000-000000000000".to_string(),
-        trick_name: String::new(),
-    };
-    if let Some(since) = since_raw.filter(|s| !s.is_empty()) {
+    let cursor = if let Some(since) = since_raw.filter(|s| !s.is_empty()) {
         match decode_cursor(&since) {
-            Some(decoded) => cursor = decoded,
+            Some(decoded) => Some(decoded),
             None => {
                 return invalid(
                     "since must be the opaque cursor from a previous next_cursor",
@@ -512,213 +523,199 @@ pub async fn handle_get_labels_export(state: Arc<AppState>, req: Request) -> Res
                 .into_response();
             }
         }
-    }
+    } else {
+        None
+    };
     export_page(&state, cursor).await
 }
 
-const DECLARE_ROW_CURSOR: &str = r#"
-    DECLARE export_rows NO SCROLL CURSOR FOR
-    WITH raw_map AS (
-      SELECT DISTINCT ON (n) n, canonical
-      FROM (SELECT lower(regexp_replace(btrim(raw, E' \t\n\x0B\f\r'), E'[ \t\n\x0B\f\r]+', ' ', 'g')) AS n,
-                   canonical, taxonomy_version
-            FROM label_taxonomy) r
-      ORDER BY n, taxonomy_version DESC
-    ),
-    canonical_map AS (
-      SELECT DISTINCT ON (n) n, canonical
-      FROM (SELECT lower(regexp_replace(btrim(canonical, E' \t\n\x0B\f\r'), E'[ \t\n\x0B\f\r]+', ' ', 'g')) AS n,
-                   canonical, taxonomy_version
-            FROM label_taxonomy) c
-      ORDER BY n, taxonomy_version DESC
-    )
-    SELECT s.id            AS source_id,
-           s.r2_key,
-           s.sha256        AS blob_sha256,
-           s.holdout,
-           c.id::text      AS clip_id,
-           c.start_frame,
-           c.end_frame,
-           c.proposal_model_version,
-           c.suggested_names,
-           c.suggestions_withheld,
-           l.trick_name,
-           COALESCE(rm.canonical, cm.canonical) AS canonical,
-           l.origin,
-           l.taxonomy_version,
-           GREATEST(s.updated_at, c.updated_at, l.updated_at) AS row_cursor,
-           to_char(GREATEST(s.updated_at, c.updated_at, l.updated_at) AT TIME ZONE 'UTC',
-                   'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS row_cursor_iso
-    FROM sources s
-    JOIN clips  c ON c.source_id = s.id
-    JOIN labels l ON l.clip_id   = c.id
-    LEFT JOIN data_quarantine q
-           ON q.source_id = s.id AND q.resolved_at IS NULL
-    LEFT JOIN raw_map rm
-           ON rm.n = lower(regexp_replace(btrim(l.trick_name, E' \t\n\x0B\f\r'), E'[ \t\n\x0B\f\r]+', ' ', 'g'))
-    LEFT JOIN canonical_map cm
-           ON cm.n = lower(regexp_replace(btrim(l.trick_name, E' \t\n\x0B\f\r'), E'[ \t\n\x0B\f\r]+', ' ', 'g'))
-    WHERE q.id IS NULL
-      AND s.sha256 IS NOT NULL
-      AND (GREATEST(s.updated_at, c.updated_at, l.updated_at), c.id, l.trick_name)
-          > ($1::text::timestamptz, $2::uuid, $3)
-    ORDER BY row_cursor ASC, clip_id ASC, trick_name ASC
-    LIMIT $4"#;
-
-const CONTRIBUTORS_QUERY: &str = r#"
-    WITH raw_map AS (
-      SELECT DISTINCT ON (n) n, canonical
-      FROM (SELECT lower(regexp_replace(btrim(raw, E' \t\n\x0B\f\r'), E'[ \t\n\x0B\f\r]+', ' ', 'g')) AS n,
-                   canonical, taxonomy_version
-            FROM label_taxonomy) r
-      ORDER BY n, taxonomy_version DESC
-    ),
-    canonical_map AS (
-      SELECT DISTINCT ON (n) n, canonical
-      FROM (SELECT lower(regexp_replace(btrim(canonical, E' \t\n\x0B\f\r'), E'[ \t\n\x0B\f\r]+', ' ', 'g')) AS n,
-                   canonical, taxonomy_version
-            FROM label_taxonomy) c
-      ORDER BY n, taxonomy_version DESC
-    )
-    SELECT COALESCE(rm.canonical, cm.canonical,
-                    lower(regexp_replace(btrim(l.trick_name, E' \t\n\x0B\f\r'), E'[ \t\n\x0B\f\r]+', ' ', 'g'))) AS canonical,
-           count(DISTINCT a.user_id)::int AS contributors
-    FROM sources s
-    JOIN clips  c ON c.source_id = s.id
-    JOIN labels l ON l.clip_id   = c.id
-    JOIN source_attribution a ON a.source_id = s.id
-    LEFT JOIN data_quarantine q ON q.source_id = s.id AND q.resolved_at IS NULL
-    LEFT JOIN raw_map rm
-           ON rm.n = lower(regexp_replace(btrim(l.trick_name, E' \t\n\x0B\f\r'), E'[ \t\n\x0B\f\r]+', ' ', 'g'))
-    LEFT JOIN canonical_map cm
-           ON cm.n = lower(regexp_replace(btrim(l.trick_name, E' \t\n\x0B\f\r'), E'[ \t\n\x0B\f\r]+', ' ', 'g'))
-    WHERE q.id IS NULL
-      AND s.sha256 IS NOT NULL
-      AND NOT s.holdout
-    GROUP BY 1
-    ORDER BY 1"#;
-
-async fn export_page(state: &AppState, cursor: Cursor) -> Response<Body> {
-    // The page is read from a server-side cursor this many rows at a time
-    // and kept only as JSON text, so the page's row objects are never all
-    // alive — here collected as values, which the 10,000-row page bounds.
+async fn export_page(state: &AppState, cursor: Option<Cursor>) -> Response<Body> {
     // The heavy job serializes this with the ingest worker's peaks.
     let _heavy = heavy_jobs().clone().acquire_owned().await;
-    let mut client = match pool_client(state).await {
-        Ok(client) => client,
-        Err(error) => return error.into_response(),
-    };
-    let tx = match client.transaction().await {
-        Ok(tx) => tx,
-        Err(error) => return db_error(error).into_response(),
-    };
-    // The cursor's clip_id is a validated UUID v4 (or the all-zero
-    // default, which parses); the Uuid value is what tokio-postgres
-    // binds to a uuid parameter.
-    let cursor_uuid =
-        uuid::Uuid::parse_str(&cursor.clip_id).expect("the export cursor holds a UUID");
-    if let Err(error) = tx
-        .execute(
-            DECLARE_ROW_CURSOR,
-            &[
-                &cursor.row_cursor,
-                &cursor_uuid,
-                &cursor.trick_name,
-                &EXPORT_PAGE_LIMIT,
-            ],
-        )
-        .await
-    {
-        return db_error(error).into_response();
-    }
-    let mut rows: Vec<Value> = Vec::new();
-    let mut last: Option<(String, String, String)> = None;
-    loop {
-        let fetched = tx
-            .query(&format!("FETCH {EXPORT_FETCH_ROWS} FROM export_rows"), &[])
-            .await;
-        let fetched = match fetched {
-            Ok(rows) => rows,
-            Err(error) => return db_error(error).into_response(),
-        };
-        if fetched.is_empty() {
-            break;
-        }
-        for r in &fetched {
-            let row_cursor_iso: String = r.get("row_cursor_iso");
-            let clip_id: String = r.get("clip_id");
-            let trick_name: String = r.get("trick_name");
-            last = Some((row_cursor_iso, clip_id, trick_name.clone()));
-            rows.push(json!({
-                "source_id": r.get::<_, String>("source_id"),
-                "r2_key": r.get::<_, String>("r2_key"),
-                "blob_sha256": r.get::<_, Option<String>>("blob_sha256"),
-                "holdout": r.get::<_, bool>("holdout"),
-                "clip_id": r.get::<_, String>("clip_id"),
-                "start_frame": r.get::<_, i32>("start_frame"),
-                "end_frame": r.get::<_, i32>("end_frame"),
-                "proposal_model_version": r.get::<_, Option<String>>("proposal_model_version"),
-                "suggested_names": r.get::<_, Vec<String>>("suggested_names"),
-                "suggestions_withheld": r.get::<_, bool>("suggestions_withheld"),
-                "trick_name": trick_name,
-                "canonical": r.get::<_, Option<String>>("canonical"),
-                "origin": r.get::<_, String>("origin"),
-                "taxonomy_version": r.get::<_, i32>("taxonomy_version"),
-            }));
-        }
-    }
-    if let Err(error) = tx.execute("CLOSE export_rows", &[]).await {
-        return db_error(error).into_response();
-    }
-    if let Err(error) = tx.commit().await {
-        return db_error(error).into_response();
-    }
-    drop(_heavy);
-    // Release the transaction's checkout before the taxonomy and
-    // contributor reads below: they check out a second connection, and
-    // holding this one across them would hold two at once.
-    drop(client);
+    let cursor_key = cursor.map(|c| {
+        let ts = parse_cursor_timestamp(&c.row_cursor)
+            .expect("the export cursor holds a validated timestamp");
+        let clip_uuid =
+            Uuid::parse(&c.clip_id).expect("the export cursor holds a validated UUID");
+        (ts, clip_uuid, c.trick_name)
+    });
 
-    // The whole label_taxonomy table, not just the versions present in rows.
-    let client = match pool_client(state).await {
-        Ok(client) => client,
-        Err(error) => return error.into_response(),
-    };
-    let taxonomy = client
-        .query(
-            "SELECT raw, canonical, taxonomy_version FROM label_taxonomy \
-             ORDER BY taxonomy_version ASC, raw ASC",
-            &[],
-        )
+    let snapshot = pool(state)
+        .read(|tx| async move {
+            // The whole label_taxonomy table, not just the versions present in rows.
+            let tax_rows = tx
+                .query(
+                    Query::table("label_taxonomy")
+                        .columns(["raw", "canonical", "taxonomy_version"])
+                        .order_by(col("taxonomy_version").asc())
+                        .order_by(col("raw").asc()),
+                )
+                .await?;
+            let mut tax_entries: Vec<(String, String, i64)> = Vec::with_capacity(tax_rows.len());
+            for r in &tax_rows {
+                tax_entries.push((
+                    r.get::<String>("raw")?,
+                    r.get::<String>("canonical")?,
+                    r.get::<i64>("taxonomy_version")?,
+                ));
+            }
+            let taxonomy: Vec<Value> = tax_entries
+                .iter()
+                .map(|(raw, canonical, version)| {
+                    json!({
+                        "raw": raw,
+                        "canonical": canonical,
+                        "taxonomy_version": version,
+                    })
+                })
+                .collect();
+
+            // Resolve trick names through the greatest-version taxonomy mapping.
+            tax_entries.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+            let pairs: Vec<(String, String)> = tax_entries
+                .into_iter()
+                .map(|(raw, canonical, _)| (raw, canonical))
+                .collect();
+            let canonical_lookup = canonical_resolver(&mappings_from_pairs(&pairs));
+
+            let row_cursor_expr = greatest([
+                col("s.updated_at"),
+                col("c.updated_at"),
+                col("l.updated_at"),
+            ]);
+            let not_quarantined = exists(
+                Query::table("data_quarantine")
+                    .alias("q")
+                    .index("data_quarantine_open_uniq", KeyRange::eq([col("s.id")]))
+                    .filter(col("q.resolved_at").is_null()),
+            )
+            .not();
+
+            let mut export_query = Query::table("sources")
+                .alias("s")
+                .filter(col("s.sha256").is_not_null())
+                .filter(not_quarantined.clone())
+                .join(
+                    Query::table("clips")
+                        .alias("c")
+                        .index("clips_source_id_idx", KeyRange::eq([col("s.id")])),
+                )
+                .join(
+                    Query::table("labels")
+                        .alias("l")
+                        .index("labels_clip_trick_uniq", KeyRange::eq([col("c.id")])),
+                )
+                .select("source_id", col("s.id"))
+                .select("r2_key", col("s.r2_key"))
+                .select("blob_sha256", col("s.sha256"))
+                .select("holdout", col("s.holdout"))
+                .select("clip_id", col("c.id"))
+                .select("start_frame", col("c.start_frame"))
+                .select("end_frame", col("c.end_frame"))
+                .select("proposal_model_version", col("c.proposal_model_version"))
+                .select("suggested_names", col("c.suggested_names"))
+                .select("suggestions_withheld", col("c.suggestions_withheld"))
+                .select("trick_name", col("l.trick_name"))
+                .select("origin", col("l.origin"))
+                .select("taxonomy_version", col("l.taxonomy_version"))
+                .select("row_cursor", row_cursor_expr.clone())
+                .order_by(row_cursor_expr.clone().asc())
+                .order_by(col("c.id").asc())
+                .order_by(col("l.trick_name").asc())
+                .limit(EXPORT_PAGE_LIMIT as u64);
+
+            if let Some((cursor_ts, cursor_uuid, cursor_trick)) = cursor_key {
+                export_query = export_query.filter(
+                    list([row_cursor_expr, col("c.id"), col("l.trick_name")]).gt(list([
+                        val(cursor_ts),
+                        val(cursor_uuid),
+                        val(cursor_trick),
+                    ])),
+                );
+            }
+
+            let fetched = tx.query(export_query).await?;
+            let mut rows: Vec<Value> = Vec::with_capacity(fetched.len());
+            let mut last: Option<(String, String, String)> = None;
+            for r in &fetched {
+                let row_cursor_iso = format_timestamp_us(r.get::<Timestamp>("row_cursor")?);
+                let clip_id = r.get::<Uuid>("clip_id")?.to_string();
+                let trick_name: String = r.get("trick_name")?;
+                let canonical = canonical_lookup.get(&normalize_name(&trick_name)).cloned();
+                last = Some((row_cursor_iso, clip_id.clone(), trick_name.clone()));
+                rows.push(json!({
+                    "source_id": r.get::<String>("source_id")?,
+                    "r2_key": r.get::<String>("r2_key")?,
+                    "blob_sha256": r.get::<Option<String>>("blob_sha256")?,
+                    "holdout": r.get::<bool>("holdout")?,
+                    "clip_id": clip_id,
+                    "start_frame": r.get::<i64>("start_frame")?,
+                    "end_frame": r.get::<i64>("end_frame")?,
+                    "proposal_model_version": r.get::<Option<String>>("proposal_model_version")?,
+                    "suggested_names": r.get::<Vec<String>>("suggested_names")?,
+                    "suggestions_withheld": r.get::<bool>("suggestions_withheld")?,
+                    "trick_name": trick_name,
+                    "canonical": canonical,
+                    "origin": r.get::<String>("origin")?,
+                    "taxonomy_version": r.get::<i64>("taxonomy_version")?,
+                }));
+            }
+
+            // Distinct contributing accounts per canonical trick (§1.2.27), for
+            // the pipeline's hold-back. Counted over every exported row's source
+            // (not just this page's) through its attribution.
+            let contrib_rows = tx
+                .query(
+                    Query::table("sources")
+                        .alias("s")
+                        .filter(col("s.sha256").is_not_null())
+                        .filter(col("s.holdout").eq(false))
+                        .filter(not_quarantined)
+                        .join(
+                            Query::table("source_attribution")
+                                .alias("a")
+                                .key([col("s.id")]),
+                        )
+                        .join(
+                            Query::table("clips")
+                                .alias("c")
+                                .index("clips_source_id_idx", KeyRange::eq([col("s.id")])),
+                        )
+                        .join(
+                            Query::table("labels")
+                                .alias("l")
+                                .index("labels_clip_trick_uniq", KeyRange::eq([col("c.id")])),
+                        )
+                        .select("trick_name", col("l.trick_name"))
+                        .select("user_id", col("a.user_id"))
+                        .distinct(),
+                )
+                .await?;
+            let mut by_canonical: BTreeMap<String, HashSet<String>> = BTreeMap::new();
+            for r in &contrib_rows {
+                let trick_name: String = r.get("trick_name")?;
+                let user_id: String = r.get("user_id")?;
+                let norm = normalize_name(&trick_name);
+                let canonical = canonical_lookup.get(&norm).cloned().unwrap_or(norm);
+                by_canonical.entry(canonical).or_default().insert(user_id);
+            }
+            let contributors: Vec<Value> = by_canonical
+                .into_iter()
+                .map(|(canonical, users)| {
+                    json!({
+                        "canonical": canonical,
+                        "contributors": users.len(),
+                    })
+                })
+                .collect();
+
+            Ok::<_, DbError>((rows, taxonomy, contributors, last))
+        })
         .await;
-    let taxonomy = match taxonomy {
-        Ok(rows) => rows
-            .iter()
-            .map(|r| {
-                json!({
-                    "raw": r.get::<_, String>("raw"),
-                    "canonical": r.get::<_, String>("canonical"),
-                    "taxonomy_version": r.get::<_, i32>("taxonomy_version"),
-                })
-            })
-            .collect::<Vec<_>>(),
-        Err(error) => return db_error(error).into_response(),
-    };
+    drop(_heavy);
 
-    // Distinct contributing accounts per canonical trick (§1.2.27), for
-    // the pipeline's hold-back. Counted over every exported row's source
-    // (not just this page's) through its attribution.
-    let contributors = client.query(CONTRIBUTORS_QUERY, &[]).await;
-    let contributors = match contributors {
-        Ok(rows) => rows
-            .iter()
-            .map(|r| {
-                json!({
-                    "canonical": r.get::<_, String>("canonical"),
-                    "contributors": r.get::<_, i32>("contributors"),
-                })
-            })
-            .collect::<Vec<_>>(),
+    let (rows, taxonomy, contributors, last) = match snapshot {
+        Ok(result) => result,
         Err(error) => return db_error(error).into_response(),
     };
 

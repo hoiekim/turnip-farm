@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Update, days, now } from "@hoie/database-client";
 import { randomSub, sourceKey, videoId } from "../harness/apple";
 import { seedClip, seedSession, seedSource } from "../harness/seed/contrib";
 import { seedQuarantine } from "../harness/seed/pipeline";
@@ -77,7 +78,7 @@ describe("stats", () => {
     await seedCommunity(6);
     // One user from 100 days ago: inside the totals, outside the series.
     const { userId: oldUser } = await seedSession(stack, randomSub());
-    await stack.db.query(`UPDATE users SET created_at = now() - interval '100 days' WHERE id = $1`, [oldUser]);
+    await stack.db.update(Update.table("users").key([oldUser]).set("created_at", now().sub(days(100))));
     const result = await stack.anonymous().get("/stats");
     const body = result.body as {
       totals: { users: number };

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { col } from "@hoie/database-client";
 import { consented, nextAddress, randomSub, sourceKey, videoId } from "../harness/apple";
 import { seedConsent, seedSession } from "../harness/seed/contrib";
 import { startStack, type Stack } from "../harness/stack";
@@ -30,7 +31,7 @@ describe("consent", () => {
   });
 
   test("region gates run before auth: a missing storefront is 403 even with no session", async () => {
-    const sessionsBefore = await stack.db.one<{ n: string }>(`SELECT count(*)::int AS n FROM sessions`);
+    const sessionsBefore = await stack.db.count("sessions");
     for (const body of [{}, { storefront_country: null }, { disclosure_version: 3, age_confirmed: true }]) {
       const result = await stack.anonymous().post("/consent", body);
       expect(result.status).toBe(403);
@@ -42,8 +43,8 @@ describe("consent", () => {
         },
       });
     }
-    const sessionsAfter = await stack.db.one<{ n: string }>(`SELECT count(*)::int AS n FROM sessions`);
-    expect(sessionsAfter?.n).toBe(sessionsBefore?.n);
+    const sessionsAfter = await stack.db.count("sessions");
+    expect(sessionsAfter).toBe(sessionsBefore);
   });
 
   test("every blocked storefront code (all 31, plus lowercase) is 403 storefront_blocked", async () => {
@@ -155,23 +156,20 @@ describe("consent", () => {
     });
     expect(result.status).toBe(204);
     expect(result.text).toBe("");
-    let rows = await stack.db.query(`SELECT * FROM consents WHERE user_id = $1`, [userId]);
-    expect(rows).toHaveLength(1);
+    expect(await stack.db.count("consents", col("user_id").eq(userId))).toBe(1);
     const again = await client.post("/consent", {
       disclosure_version: 3,
       age_confirmed: true,
       storefront_country: "USA",
     });
     expect(again.status).toBe(204);
-    rows = await stack.db.query(`SELECT * FROM consents WHERE user_id = $1`, [userId]);
-    expect(rows).toHaveLength(1);
+    expect(await stack.db.count("consents", col("user_id").eq(userId))).toBe(1);
   });
 
   test("consent to a newer version satisfies an older required version", async () => {
     const { client, userId } = await seedSession(stack, randomSub());
     await consented(client, { disclosureVersion: 4 });
-    const rows = await stack.db.query(`SELECT disclosure_version FROM consents WHERE user_id = $1`, [userId]);
-    expect(rows).toHaveLength(1);
+    expect(await stack.db.count("consents", col("user_id").eq(userId))).toBe(1);
     // Contributing works: the v4 consent satisfies the default v3 requirement.
     const sourceId = await videoId(`consent-newer-${userId}`);
     const result = await client.post("/sources", {

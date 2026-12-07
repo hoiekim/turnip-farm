@@ -10,11 +10,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use hoie_database_client::{Db, DbResult, KeyRange, Query, Rows};
 use serde::Serialize;
 
 use crate::errors::{ApiError, Body};
+use crate::pipeline::{db_error, json_response_headers, run_handler};
 use crate::server::{AppState, Request};
-use crate::pipeline::{checkout, db_error, json_response_headers, run_handler};
 use hyper::Response;
 
 /// One vocabulary entry: a canonical name and every raw that maps to it.
@@ -30,6 +31,24 @@ pub struct TaxonomyRow {
     pub raw: String,
     pub canonical: String,
     pub taxonomy_version: i32,
+}
+
+/// Keeps the first row for each `raw` from a scan ordered by
+/// `(raw ASC, taxonomy_version DESC)` (`label_taxonomy_lookup_idx`).
+pub(crate) fn latest_taxonomy_rows(rows: Rows) -> DbResult<Vec<TaxonomyRow>> {
+    let mut resolved: Vec<TaxonomyRow> = Vec::new();
+    for row in rows {
+        let raw: String = row.get("raw")?;
+        if resolved.last().is_some_and(|prev| prev.raw == raw) {
+            continue;
+        }
+        resolved.push(TaxonomyRow {
+            raw,
+            canonical: row.get("canonical")?,
+            taxonomy_version: row.get("taxonomy_version")?,
+        });
+    }
+    Ok(resolved)
 }
 
 /// Assemble the vocabulary from greatest-version taxonomy mappings, one
@@ -64,31 +83,20 @@ pub async fn handle_get_taxonomy_current(
 }
 
 async fn get_taxonomy_current(state: Arc<AppState>) -> Result<Response<Body>, ApiError> {
-    let client = checkout(&state.pool).await?;
-    // One query: the greatest-version mapping per raw. The current version
-    // is the max over them — every table row belongs to some raw, so the max
-    // over greatest-version rows is the max over the table (§1.2.8).
-    let rows = client
+    // One query: scan `label_taxonomy_lookup_idx` (`raw ASC, taxonomy_version DESC`)
+    // and keep the first row per raw. The current version is the max over them —
+    // every table row belongs to some raw, so the max over greatest-version rows
+    // is the max over the table (§1.2.8).
+    let rows = state
+        .pool
         .query(
-            "SELECT raw, canonical, taxonomy_version \
-             FROM ( \
-               SELECT DISTINCT ON (raw) raw, canonical, taxonomy_version \
-               FROM label_taxonomy \
-               ORDER BY raw, taxonomy_version DESC \
-             ) AS resolved \
-             ORDER BY raw ASC",
-            &[],
+            Query::table("label_taxonomy")
+                .index("label_taxonomy_lookup_idx", KeyRange::all())
+                .columns(["raw", "canonical", "taxonomy_version"]),
         )
         .await
         .map_err(db_error)?;
-    let rows: Vec<TaxonomyRow> = rows
-        .iter()
-        .map(|row| TaxonomyRow {
-            raw: row.get("raw"),
-            canonical: row.get("canonical"),
-            taxonomy_version: row.get("taxonomy_version"),
-        })
-        .collect();
+    let rows = latest_taxonomy_rows(rows).map_err(db_error)?;
     // The seed migration defines version 1, so the table is never empty
     // (§7.3). Over no rows the version is null with an ETag of
     // "-Infinity", kept as is (conformance/harness/header-policy.ts pins

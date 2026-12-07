@@ -1,53 +1,92 @@
-// Checks a migrated database against BACKEND_DESIGN.md §3 (with the sessions
-// and unlinking changes). Runs only when TEST_DATABASE_URL is set; see
-// db/testing.ts.
+// Checks a migrated hoie-database instance against the declarative schema in
+// src/server/src/schema.rs (BACKEND_DESIGN.md §3). Runs only when
+// TEST_DATABASE_URL is set; see db/testing.ts.
 
-import { type SavepointSQL, SQL, type TransactionSQL } from "bun";
+import {
+  Client,
+  DbError,
+  Delete,
+  ErrorCode,
+  Insert,
+  KeyRange,
+  type OnDelete,
+  PRIMARY,
+  Query,
+  type Transaction,
+  Update,
+  Uuid,
+  col,
+  count,
+  days,
+  float,
+  now,
+} from "@hoie/database-client";
 import { afterAll, describe, expect, test } from "bun:test";
 import { TEST_DATABASE_URL, inRollback } from "./testing";
 
 const SOURCE_ID = "a".repeat(64);
 const DIGEST = "b".repeat(64);
 const KEY_HASH = "d".repeat(64);
+const ACCOUNT_HASH = "e".repeat(64);
+
+let savepointSeq = 0;
 
 describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
-  const sql = new SQL(TEST_DATABASE_URL ?? "");
-  afterAll(() => sql.close());
+  const db = TEST_DATABASE_URL ? Client.lazy(TEST_DATABASE_URL) : (null as unknown as Client);
+  afterAll(() => db?.close());
 
-  // Runs one statement under a savepoint and returns the name of the
-  // constraint it violated (undefined if it succeeded), leaving the
-  // enclosing transaction usable.
+  // Runs one statement under a savepoint and returns the violated DbError code
+  // and constraint name (undefined if it succeeded), leaving the enclosing
+  // transaction usable.
   async function violation(
-    tx: TransactionSQL,
-    statement: (sp: SavepointSQL) => Promise<unknown>,
-  ): Promise<string | undefined> {
+    tx: Transaction,
+    statement: () => Promise<unknown>,
+  ): Promise<{ code: ErrorCode; constraint: string | null } | undefined> {
+    const sp = `schema_sp_${++savepointSeq}`;
+    await tx.savepoint(sp);
     try {
-      await tx.savepoint(statement);
+      await statement();
+      await tx.release(sp);
       return undefined;
     } catch (err) {
-      if (err instanceof SQL.PostgresError && err.constraint) return err.constraint;
+      await tx.rollbackTo(sp);
+      await tx.release(sp);
+      if (err instanceof DbError) {
+        return { code: err.code, constraint: err.constraint };
+      }
       throw err;
     }
   }
 
   // One source with one clip; returns the clip ID.
-  async function insertClip(tx: TransactionSQL): Promise<string> {
-    await tx`
-      INSERT INTO sources (id, source_key_hash, frame_count, sample_rate, r2_key)
-      VALUES (${SOURCE_ID}, ${KEY_HASH}, 600, 30, ${`poses/${SOURCE_ID}.tkp1.gz`})`;
-    const [clip] = await tx`
-      INSERT INTO clips (source_id, start_frame, end_frame)
-      VALUES (${SOURCE_ID}, 120, 175)
-      RETURNING id`;
-    return clip.id;
+  async function insertClip(tx: Transaction): Promise<Uuid> {
+    await tx.insert(
+      Insert.into("sources")
+        .set("id", SOURCE_ID)
+        .set("source_key_hash", KEY_HASH)
+        .set("frame_count", 600)
+        .set("sample_rate", float(30))
+        .set("r2_key", `poses/${SOURCE_ID}.tkp1.gz`),
+    );
+    const inserted = await tx.insert(
+      Insert.into("clips")
+        .set("source_id", SOURCE_ID)
+        .set("start_frame", 120)
+        .set("end_frame", 175)
+        .returning(["id"]),
+    );
+    return inserted.one().get("id") as Uuid;
   }
 
-  test("has exactly the §3 tables", async () => {
-    const rows = await sql`
-      SELECT table_name FROM information_schema.tables
-      WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
-      ORDER BY table_name`;
-    expect(rows.map((r: { table_name: string }) => r.table_name)).toEqual([
+  async function rowCount(tx: Transaction, table: string, filter?: ReturnType<typeof col>): Promise<number> {
+    const base = Query.table(table).select("n", count());
+    const q = filter ? base.filter(filter) : base;
+    return (await tx.queryOne(q)).int("n");
+  }
+
+  test("has exactly the 16 live §3 tables (no dropped segment tables)", async () => {
+    const tables = await db.describe();
+    expect(tables.map((t) => t.name).sort()).toEqual([
       "admin_sessions",
       "clips",
       "consents",
@@ -59,319 +98,808 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
       "model_training_sources",
       "models",
       "reports",
-      "schema_migrations", // dbmate's applied-version ledger
-      "segment_sources",
       "sessions",
       "source_attribution",
       "sources",
       "synonym_candidates",
-      "training_segment_labels",
-      "training_segments",
       "users",
     ]);
   });
 
-  test("has exactly the §3 indexes, including those behind PK and UNIQUE constraints", async () => {
-    const rows = await sql`
-      SELECT indexdef FROM pg_indexes
-      WHERE schemaname = 'public' AND tablename <> 'schema_migrations'
-      ORDER BY tablename, indexname`;
-    expect(rows.map((r: { indexdef: string }) => r.indexdef)).toEqual([
-      "CREATE INDEX admin_sessions_auth_sid_idx ON public.admin_sessions USING btree (auth_sid)",
-      "CREATE INDEX admin_sessions_auth_sub_idx ON public.admin_sessions USING btree (auth_sub)",
-      "CREATE INDEX admin_sessions_expires_at_idx ON public.admin_sessions USING btree (expires_at)",
-      "CREATE UNIQUE INDEX admin_sessions_pkey ON public.admin_sessions USING btree (id)",
-      "CREATE UNIQUE INDEX admin_sessions_token_hash_key ON public.admin_sessions USING btree (token_hash)",
-      "CREATE UNIQUE INDEX clips_pkey ON public.clips USING btree (id)",
-      "CREATE INDEX clips_source_id_idx ON public.clips USING btree (source_id)",
-      "CREATE UNIQUE INDEX consents_pkey ON public.consents USING btree (user_id, disclosure_version)",
-      "CREATE INDEX data_quarantine_open_idx ON public.data_quarantine USING btree (quarantined_at) WHERE (resolved_at IS NULL)",
-      "CREATE UNIQUE INDEX data_quarantine_open_uniq ON public.data_quarantine USING btree (source_id) WHERE (resolved_at IS NULL)",
-      "CREATE UNIQUE INDEX data_quarantine_pkey ON public.data_quarantine USING btree (id)",
-      "CREATE INDEX label_candidates_account_hash_idx ON public.label_candidates USING btree (account_hash)",
-      "CREATE UNIQUE INDEX label_candidates_name_account_uniq ON public.label_candidates USING btree (lower(name), account_hash)",
-      "CREATE INDEX label_candidates_submitted_at_idx ON public.label_candidates USING btree (submitted_at)",
-      "CREATE INDEX label_taxonomy_lookup_idx ON public.label_taxonomy USING btree (raw, taxonomy_version DESC)",
-      "CREATE UNIQUE INDEX label_taxonomy_pkey ON public.label_taxonomy USING btree (id)",
-      "CREATE UNIQUE INDEX label_taxonomy_raw_version_uniq ON public.label_taxonomy USING btree (raw, taxonomy_version)",
-      "CREATE UNIQUE INDEX labels_clip_trick_uniq ON public.labels USING btree (clip_id, lower(trick_name))",
-      "CREATE UNIQUE INDEX labels_pkey ON public.labels USING btree (id)",
-      "CREATE UNIQUE INDEX model_training_source_pages_pkey ON public.model_training_source_pages USING btree (model_version, model_sha256, source_id)",
-      "CREATE INDEX model_training_source_pages_staged_at_idx ON public.model_training_source_pages USING btree (staged_at)",
-      "CREATE UNIQUE INDEX model_training_sources_pkey ON public.model_training_sources USING btree (source_id, model_version)",
-      "CREATE UNIQUE INDEX models_pkey ON public.models USING btree (id)",
-      "CREATE UNIQUE INDEX models_version_key ON public.models USING btree (version)",
-      "CREATE UNIQUE INDEX reports_pkey ON public.reports USING btree (id)",
-      "CREATE INDEX reports_status_idx ON public.reports USING btree (status, created_at) WHERE (status = 'open'::text)",
-      "CREATE UNIQUE INDEX segment_sources_pkey ON public.segment_sources USING btree (segment_id)",
-      "CREATE INDEX segment_sources_source_id_idx ON public.segment_sources USING btree (source_id)",
-      "CREATE INDEX sessions_expires_at_idx ON public.sessions USING btree (expires_at)",
-      "CREATE UNIQUE INDEX sessions_pkey ON public.sessions USING btree (id)",
-      "CREATE UNIQUE INDEX sessions_token_hash_key ON public.sessions USING btree (token_hash)",
-      "CREATE INDEX sessions_user_id_idx ON public.sessions USING btree (user_id)",
-      "CREATE INDEX source_attribution_attributed_at_idx ON public.source_attribution USING btree (attributed_at)",
-      "CREATE UNIQUE INDEX source_attribution_pkey ON public.source_attribution USING btree (source_id)",
-      "CREATE INDEX source_attribution_user_id_idx ON public.source_attribution USING btree (user_id)",
-      "CREATE UNIQUE INDEX sources_pkey ON public.sources USING btree (id)",
-      "CREATE INDEX sources_segments_dirty_idx ON public.sources USING btree (segments_dirty_at) WHERE (segments_dirty_at IS NOT NULL)",
-      "CREATE INDEX synonym_candidates_account_hash_idx ON public.synonym_candidates USING btree (account_hash)",
-      "CREATE UNIQUE INDEX synonym_candidates_pair_account_uniq ON public.synonym_candidates USING btree (lower(name), lower(same_as), account_hash)",
-      "CREATE INDEX synonym_candidates_submitted_at_idx ON public.synonym_candidates USING btree (submitted_at)",
-      "CREATE UNIQUE INDEX training_segment_labels_pkey ON public.training_segment_labels USING btree (segment_id, trick_name)",
-      "CREATE UNIQUE INDEX training_segments_pkey ON public.training_segments USING btree (id)",
-      "CREATE UNIQUE INDEX training_segments_r2_key_key ON public.training_segments USING btree (r2_key)",
-      "CREATE INDEX users_last_active_at_idx ON public.users USING btree (last_active_at)",
-      "CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)",
+  test("has the expected columns, primary keys, indexes, and foreign keys on all 16 tables", async () => {
+    const tables = await db.describe();
+    const byName = new Map(tables.map((t) => [t.name, t]));
+
+    const expectedColumns: Record<string, string[]> = {
+      users: ["id", "reputation", "is_blocked", "created_at", "updated_at", "apple_refresh_token", "last_active_at"],
+      sessions: ["id", "user_id", "token_hash", "created_at", "last_used_at", "expires_at"],
+      consents: ["user_id", "disclosure_version", "agreed_at"],
+      sources: [
+        "id",
+        "frame_count",
+        "sample_rate",
+        "keypoint_format",
+        "r2_key",
+        "sha256",
+        "created_at",
+        "updated_at",
+        "source_key_hash",
+        "holdout",
+        "ingested_at",
+      ],
+      source_attribution: ["source_id", "user_id", "attributed_at"],
+      clips: [
+        "id",
+        "source_id",
+        "start_frame",
+        "end_frame",
+        "auto_detected",
+        "created_at",
+        "updated_at",
+        "proposal_model_version",
+        "suggested_names",
+        "suggestions_withheld",
+      ],
+      labels: ["id", "clip_id", "trick_name", "taxonomy_version", "created_at", "updated_at", "origin"],
+      label_taxonomy: ["id", "raw", "canonical", "taxonomy_version", "first_seen"],
+      label_candidates: ["id", "name", "account_hash", "submitted_at"],
+      synonym_candidates: ["id", "name", "same_as", "account_hash", "submitted_at"],
+      models: [
+        "id",
+        "version",
+        "model_type",
+        "taxonomy_version",
+        "r2_key",
+        "sha256",
+        "byte_size",
+        "min_client_version",
+        "input_desc",
+        "output_desc",
+        "holdout_report_r2_key",
+        "training_run_id",
+        "val_metrics",
+        "promoted_at",
+        "created_at",
+        "name_metrics",
+      ],
+      model_training_sources: ["model_version", "source_id"],
+      model_training_source_pages: ["model_version", "model_sha256", "source_id", "staged_at"],
+      data_quarantine: ["id", "source_id", "reason", "metrics", "quarantined_at", "resolved_at", "resolution"],
+      reports: ["id", "reporter_user_id", "target_type", "target_id", "reason", "status", "created_at"],
+      admin_sessions: [
+        "id",
+        "token_hash",
+        "auth_sub",
+        "auth_sid",
+        "username",
+        "role",
+        "refresh_token",
+        "recheck_at",
+        "verified_at",
+        "created_at",
+        "expires_at",
+      ],
+    };
+
+    const expectedPks: Record<string, string[]> = {
+      users: ["id"],
+      sessions: ["id"],
+      consents: ["user_id", "disclosure_version"],
+      sources: ["id"],
+      source_attribution: ["source_id"],
+      clips: ["id"],
+      labels: ["id"],
+      label_taxonomy: ["id"],
+      label_candidates: ["id"],
+      synonym_candidates: ["id"],
+      models: ["id"],
+      model_training_sources: ["source_id", "model_version"],
+      model_training_source_pages: ["model_version", "model_sha256", "source_id"],
+      data_quarantine: ["id"],
+      reports: ["id"],
+      admin_sessions: ["id"],
+    };
+
+    const expectedIndexes: Record<string, { name: string; unique: boolean }[]> = {
+      users: [{ name: "users_last_active_at_idx", unique: false }],
+      sessions: [
+        { name: "sessions_expires_at_idx", unique: false },
+        { name: "sessions_token_hash_key", unique: true },
+        { name: "sessions_user_id_idx", unique: false },
+      ],
+      consents: [],
+      sources: [{ name: "sources_created_id_idx", unique: false }],
+      source_attribution: [
+        { name: "source_attribution_attributed_at_idx", unique: false },
+        { name: "source_attribution_user_id_idx", unique: false },
+      ],
+      clips: [{ name: "clips_source_id_idx", unique: false }],
+      labels: [{ name: "labels_clip_trick_uniq", unique: true }],
+      label_taxonomy: [
+        { name: "label_taxonomy_lookup_idx", unique: false },
+        { name: "label_taxonomy_raw_version_uniq", unique: true },
+      ],
+      label_candidates: [
+        { name: "label_candidates_account_hash_idx", unique: false },
+        { name: "label_candidates_name_account_uniq", unique: true },
+        { name: "label_candidates_submitted_at_idx", unique: false },
+      ],
+      synonym_candidates: [
+        { name: "synonym_candidates_account_hash_idx", unique: false },
+        { name: "synonym_candidates_pair_account_uniq", unique: true },
+        { name: "synonym_candidates_submitted_at_idx", unique: false },
+      ],
+      models: [
+        { name: "models_promoted_at_idx", unique: false },
+        { name: "models_version_key", unique: true },
+      ],
+      model_training_sources: [{ name: "model_training_sources_model_version_idx", unique: false }],
+      model_training_source_pages: [{ name: "model_training_source_pages_staged_at_idx", unique: false }],
+      data_quarantine: [
+        { name: "data_quarantine_open_idx", unique: false },
+        { name: "data_quarantine_open_uniq", unique: true },
+      ],
+      reports: [{ name: "reports_status_idx", unique: false }],
+      admin_sessions: [
+        { name: "admin_sessions_auth_sid_idx", unique: false },
+        { name: "admin_sessions_auth_sub_idx", unique: false },
+        { name: "admin_sessions_expires_at_idx", unique: false },
+        { name: "admin_sessions_token_hash_key", unique: true },
+      ],
+    };
+
+    const expectedForeignKeys: Record<
+      string,
+      { name: string; columns: string[]; refTable: string; refColumns: string[]; onDelete: OnDelete }[]
+    > = {
+      users: [],
+      sessions: [
+        { name: "sessions_user_id_fkey", columns: ["user_id"], refTable: "users", refColumns: ["id"], onDelete: "cascade" },
+      ],
+      consents: [
+        { name: "consents_user_id_fkey", columns: ["user_id"], refTable: "users", refColumns: ["id"], onDelete: "cascade" },
+      ],
+      sources: [],
+      source_attribution: [
+        {
+          name: "source_attribution_source_id_fkey",
+          columns: ["source_id"],
+          refTable: "sources",
+          refColumns: ["id"],
+          onDelete: "cascade",
+        },
+        {
+          name: "source_attribution_user_id_fkey",
+          columns: ["user_id"],
+          refTable: "users",
+          refColumns: ["id"],
+          onDelete: "cascade",
+        },
+      ],
+      clips: [
+        { name: "clips_source_id_fkey", columns: ["source_id"], refTable: "sources", refColumns: ["id"], onDelete: "cascade" },
+      ],
+      labels: [
+        { name: "labels_clip_id_fkey", columns: ["clip_id"], refTable: "clips", refColumns: ["id"], onDelete: "cascade" },
+      ],
+      label_taxonomy: [],
+      label_candidates: [],
+      synonym_candidates: [],
+      models: [],
+      model_training_sources: [
+        {
+          name: "model_training_sources_model_version_fkey",
+          columns: ["model_version"],
+          refTable: "models",
+          refColumns: ["version"],
+          onDelete: "restrict",
+        },
+        {
+          name: "model_training_sources_source_id_fkey",
+          columns: ["source_id"],
+          refTable: "sources",
+          refColumns: ["id"],
+          onDelete: "cascade",
+        },
+      ],
+      model_training_source_pages: [
+        {
+          name: "model_training_source_pages_source_id_fkey",
+          columns: ["source_id"],
+          refTable: "sources",
+          refColumns: ["id"],
+          onDelete: "cascade",
+        },
+      ],
+      data_quarantine: [
+        {
+          name: "data_quarantine_source_id_fkey",
+          columns: ["source_id"],
+          refTable: "sources",
+          refColumns: ["id"],
+          onDelete: "cascade",
+        },
+      ],
+      reports: [
+        {
+          name: "reports_reporter_user_id_fkey",
+          columns: ["reporter_user_id"],
+          refTable: "users",
+          refColumns: ["id"],
+          onDelete: "cascade",
+        },
+      ],
+      admin_sessions: [],
+    };
+
+    for (const [tableName, cols] of Object.entries(expectedColumns)) {
+      const table = byName.get(tableName);
+      expect(table).toBeDefined();
+      expect(table!.columns.map((c) => c.name)).toEqual(cols);
+      expect(table!.primaryKey).toEqual(expectedPks[tableName]!);
+      expect(
+        table!.indexes
+          .map((idx) => ({ name: idx.name, unique: idx.unique }))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      ).toEqual(expectedIndexes[tableName]!);
+      expect(
+        table!.foreignKeys
+          .map((fk) => ({
+            name: fk.name,
+            columns: fk.columns,
+            refTable: fk.refTable,
+            refColumns: fk.refColumns,
+            onDelete: fk.onDelete,
+          }))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      ).toEqual(expectedForeignKeys[tableName]!);
+    }
+
+    // Contributions carry no account column (§1.2.17) and no removed segments_* columns.
+    const sourceCols = byName.get("sources")!.columns.map((c) => c.name);
+    expect(sourceCols).toContain("source_key_hash");
+    expect(sourceCols).not.toContain("user_id");
+    expect(sourceCols).not.toContain("segments_dirty_at");
+    expect(sourceCols).not.toContain("segments_cut_at");
+    expect(byName.get("data_quarantine")!.columns.map((c) => c.name)).not.toContain("user_id");
+  });
+
+  test("seeds all 6 taxonomy version 1 rows (§1.2.8)", async () => {
+    const rows = await db.query(
+      Query.table("label_taxonomy")
+        .filter(col("taxonomy_version").eq(1))
+        .columns(["raw", "canonical", "taxonomy_version"])
+        .orderBy(col("raw").asc()),
+    );
+    expect(rows.rows.map((r) => [r.get("raw"), r.get("canonical"), r.int("taxonomy_version")])).toEqual([
+      ["cartfull", "cartfull", 1],
+      ["cork", "cork", 1],
+      ["corkscrew", "cork", 1],
+      ["gainer", "gainer", 1],
+      ["hook", "hook", 1],
+      ["scoot", "scoot", 1],
     ]);
   });
 
-  test("contributions carry no account column (§1.2.17)", async () => {
-    const rows = await sql`
-      SELECT table_name || '.' || column_name AS col FROM information_schema.columns
-      WHERE table_schema = 'public' AND table_name IN ('sources', 'data_quarantine')
-        AND column_name IN ('user_id', 'source_key_hash')
-      ORDER BY 1`;
-    expect(rows.map((r: { col: string }) => r.col)).toEqual(["sources.source_key_hash"]);
-  });
-
-  test("seeds taxonomy version 1, so the current version is always defined (§1.2.8)", async () => {
-    const [{ current }] = await sql`SELECT max(taxonomy_version) AS current FROM label_taxonomy`;
-    expect(current).toBe(1);
-    const [{ canonical }] = await sql`
-      SELECT canonical FROM label_taxonomy WHERE raw = 'corkscrew' AND taxonomy_version = 1`;
-    expect(canonical).toBe("cork");
-  });
-
-  test("sources: hex IDs, key hashes, and digests, NULL digest until ingest", async () => {
-    await inRollback(sql, async (tx) => {
+  test("sources: hex IDs, key hashes, frame_count, and digests, NULL digest until ingest", async () => {
+    await inRollback(db, async (tx) => {
       await insertClip(tx);
-      const insert = (id: string, sha256: string | null, keyHash = KEY_HASH) => (sp: SavepointSQL) =>
-        sp`INSERT INTO sources (id, source_key_hash, frame_count, sample_rate, r2_key, sha256)
-           VALUES (${id}, ${keyHash}, 600, 10, 'k', ${sha256})`;
-      expect(await violation(tx, insert("A".repeat(64), null))).toBe("sources_id_hex");
-      expect(await violation(tx, insert("c".repeat(63), null))).toBe("sources_id_hex");
-      expect(await violation(tx, insert("c".repeat(64), "B".repeat(64)))).toBe("sources_sha_hex");
-      expect(await violation(tx, insert("c".repeat(64), null, "D".repeat(64)))).toBe("sources_source_key_hash_check");
+      const insert = (id: string, sha256: string | null, keyHash = KEY_HASH, frameCount = 600) => () =>
+        tx.insert(
+          Insert.into("sources")
+            .set("id", id)
+            .set("source_key_hash", keyHash)
+            .set("frame_count", frameCount)
+            .set("sample_rate", float(10))
+            .set("r2_key", "k")
+            .set("sha256", sha256),
+        );
+      expect(await violation(tx, insert("A".repeat(64), null))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "sources_id_hex",
+      });
+      expect(await violation(tx, insert("c".repeat(63), null))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "sources_id_hex",
+      });
+      expect(await violation(tx, insert("c".repeat(64), null, KEY_HASH, 0))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "sources_frame_count_check",
+      });
+      expect(await violation(tx, insert("c".repeat(64), "B".repeat(64)))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "sources_sha_hex",
+      });
+      expect(await violation(tx, insert("c".repeat(64), null, "D".repeat(64)))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "sources_source_key_hash_hex",
+      });
+      expect(await violation(tx, insert(SOURCE_ID, null))).toEqual({
+        code: ErrorCode.UniqueViolation,
+        constraint: PRIMARY,
+      });
       expect(await violation(tx, insert("c".repeat(64), DIGEST))).toBeUndefined();
 
-      const [source] = await tx`SELECT sha256, keypoint_format FROM sources WHERE id = ${SOURCE_ID}`;
-      expect(source).toEqual({ sha256: null, keypoint_format: "tkp1" });
+      const source = await tx.queryOne(
+        Query.table("sources").key([SOURCE_ID]).columns(["sha256", "keypoint_format", "holdout", "ingested_at"]),
+      );
+      expect(source.toObject()).toEqual({ sha256: null, keypoint_format: "tkp1", holdout: false, ingested_at: null });
     });
   });
 
-  test("clips: windows are non-empty and start at frame 0 or later", async () => {
-    await inRollback(sql, async (tx) => {
+  test("clips: windows, provenance checks, and source foreign key", async () => {
+    await inRollback(db, async (tx) => {
       await insertClip(tx);
-      const insert = (start: number, end: number) => (sp: SavepointSQL) =>
-        sp`INSERT INTO clips (source_id, start_frame, end_frame) VALUES (${SOURCE_ID}, ${start}, ${end})`;
-      expect(await violation(tx, insert(10, 10))).toBe("clips_check");
-      expect(await violation(tx, insert(-1, 10))).toBe("clips_start_frame_check");
+      const insert = (
+        start: number,
+        end: number,
+        opts?: {
+          sourceId?: string;
+          proposalModelVersion?: string | null;
+          suggestedNames?: string[];
+          suggestionsWithheld?: boolean;
+        },
+      ) => () =>
+        tx.insert(
+          Insert.into("clips")
+            .set("source_id", opts?.sourceId ?? SOURCE_ID)
+            .set("start_frame", start)
+            .set("end_frame", end)
+            .set("proposal_model_version", opts?.proposalModelVersion ?? null)
+            .set("suggested_names", opts?.suggestedNames ?? [])
+            .set("suggestions_withheld", opts?.suggestionsWithheld ?? false),
+        );
+      expect(await violation(tx, insert(10, 10))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "clips_frame_order",
+      });
+      expect(await violation(tx, insert(-1, 10))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "clips_start_frame_check",
+      });
+      expect(await violation(tx, insert(0, 1, { sourceId: "c".repeat(64) }))).toEqual({
+        code: ErrorCode.ForeignKeyViolation,
+        constraint: "clips_source_id_fkey",
+      });
+      expect(await violation(tx, insert(0, 1, { suggestedNames: ["cork"] }))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "clips_suggestions_need_model",
+      });
+      expect(await violation(tx, insert(0, 1, { suggestionsWithheld: true }))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "clips_suggestions_need_model",
+      });
+      expect(await violation(tx, insert(0, 1, { proposalModelVersion: "trick-v1.0", suggestedNames: ["cork"] }))).toBeUndefined();
       expect(await violation(tx, insert(0, 1))).toBeUndefined();
     });
   });
 
-  test("labels: one row per case-insensitive trick name per clip, stored trimmed (§1.2.12)", async () => {
-    await inRollback(sql, async (tx) => {
+  test("labels: case-insensitive uniqueness per clip, trimmed name, valid origin, clip FK", async () => {
+    await inRollback(db, async (tx) => {
       const clipId = await insertClip(tx);
-      const insert = (name: string) => (sp: SavepointSQL) =>
-        sp`INSERT INTO labels (clip_id, trick_name, taxonomy_version) VALUES (${clipId}, ${name}, 1)`;
+      const insert = (name: string, origin = "typed") => () =>
+        tx.insert(
+          Insert.into("labels")
+            .set("clip_id", clipId)
+            .set("trick_name", name)
+            .set("taxonomy_version", 1)
+            .set("origin", origin),
+        );
       expect(await violation(tx, insert("Cork"))).toBeUndefined();
-      expect(await violation(tx, insert("cork"))).toBe("labels_clip_trick_uniq");
-      expect(await violation(tx, insert(" hook"))).toBe("labels_trick_name_check");
-      expect(await violation(tx, insert(""))).toBe("labels_trick_name_check");
-      expect(await violation(tx, insert("hook"))).toBeUndefined();
+      expect(await violation(tx, insert("cork"))).toEqual({
+        code: ErrorCode.UniqueViolation,
+        constraint: "labels_clip_trick_uniq",
+      });
+      expect(await violation(tx, insert(" hook"))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "labels_trick_name_check",
+      });
+      expect(await violation(tx, insert(""))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "labels_trick_name_check",
+      });
+      expect(await violation(tx, insert("hook", "imported"))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "labels_origin_check",
+      });
+      expect(
+        await violation(tx, () =>
+          tx.insert(
+            Insert.into("labels")
+              .set("clip_id", Uuid.parse("00000000-0000-0000-0000-000000000000"))
+              .set("trick_name", "gainer")
+              .set("taxonomy_version", 1),
+          ),
+        ),
+      ).toEqual({
+        code: ErrorCode.ForeignKeyViolation,
+        constraint: "labels_clip_id_fkey",
+      });
+      expect(await violation(tx, insert("hook", "vocabulary"))).toBeUndefined();
 
-      const rows = await tx`SELECT trick_name FROM labels WHERE clip_id = ${clipId} ORDER BY trick_name`;
-      expect(rows.map((r: { trick_name: string }) => r.trick_name)).toEqual(["Cork", "hook"]);
+      const rows = await tx.query(
+        Query.table("labels").filter(col("clip_id").eq(clipId)).columns(["trick_name"]).orderBy(col("trick_name").asc()),
+      );
+      expect(rows.column("trick_name")).toEqual(["Cork", "hook"]);
     });
   });
 
-  test("models: versions are unique and the artifact digest is hex", async () => {
-    await inRollback(sql, async (tx) => {
-      const insert = (version: string, sha256: string, modelType = "trick-detection") =>
-        (sp: SavepointSQL) =>
-          sp`INSERT INTO models (version, model_type, taxonomy_version, r2_key, sha256)
-             VALUES (${version}, ${modelType}, 1, 'models/m.zip', ${sha256})`;
-      expect(await violation(tx, insert("trick-v1.0", DIGEST))).toBeUndefined();
-      expect(await violation(tx, insert("trick-v1.0", DIGEST))).toBe("models_version_key");
-      expect(await violation(tx, insert("trick-v1.1", "z".repeat(64)))).toBe("models_sha256_check");
-      expect(await violation(tx, insert("trick-v1.1", DIGEST, "pose"))).toBe("models_model_type_check");
+  test("label_taxonomy, label_candidates, and synonym_candidates constraints", async () => {
+    await inRollback(db, async (tx) => {
+      expect(
+        await violation(tx, () =>
+          tx.insert(
+            Insert.into("label_taxonomy").set("raw", "cork").set("canonical", "cork").set("taxonomy_version", 1),
+          ),
+        ),
+      ).toEqual({
+        code: ErrorCode.UniqueViolation,
+        constraint: "label_taxonomy_raw_version_uniq",
+      });
 
-      const [model] = await tx`SELECT val_metrics, name_metrics, promoted_at FROM models WHERE version = 'trick-v1.0'`;
-      expect(model).toEqual({ val_metrics: {}, name_metrics: {}, promoted_at: null });
+      const insertCandidate = (name: string, accountHash = ACCOUNT_HASH) => () =>
+        tx.insert(Insert.into("label_candidates").set("name", name).set("account_hash", accountHash));
+      expect(await violation(tx, insertCandidate(""))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "label_candidates_name_check",
+      });
+      expect(await violation(tx, insertCandidate(" raiz"))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "label_candidates_name_check",
+      });
+      expect(await violation(tx, insertCandidate("x".repeat(65)))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "label_candidates_name_check",
+      });
+      expect(await violation(tx, insertCandidate("raiz", "not-hex"))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "label_candidates_account_hash_hex",
+      });
+      expect(await violation(tx, insertCandidate("Raiz"))).toBeUndefined();
+      expect(await violation(tx, insertCandidate("raiz"))).toEqual({
+        code: ErrorCode.UniqueViolation,
+        constraint: "label_candidates_name_account_uniq",
+      });
+
+      const insertSynonym = (name: string, sameAs: string, accountHash = ACCOUNT_HASH) => () =>
+        tx.insert(
+          Insert.into("synonym_candidates").set("name", name).set("same_as", sameAs).set("account_hash", accountHash),
+        );
+      expect(await violation(tx, insertSynonym("", "cork"))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "synonym_candidates_name_check",
+      });
+      expect(await violation(tx, insertSynonym("x".repeat(65), "cork"))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "synonym_candidates_name_check",
+      });
+      expect(await violation(tx, insertSynonym("screw", " cork"))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "synonym_candidates_same_as_check",
+      });
+      expect(await violation(tx, insertSynonym("screw", "x".repeat(65)))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "synonym_candidates_same_as_check",
+      });
+      expect(await violation(tx, insertSynonym("screw", "cork", "not-hex"))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "synonym_candidates_account_hash_hex",
+      });
+      expect(await violation(tx, insertSynonym("Screw", "Cork"))).toBeUndefined();
+      expect(await violation(tx, insertSynonym("screw", "cork"))).toEqual({
+        code: ErrorCode.UniqueViolation,
+        constraint: "synonym_candidates_pair_account_uniq",
+      });
+    });
+  });
+
+  test("models: versions are unique and the artifact digest and model_type are checked", async () => {
+    await inRollback(db, async (tx) => {
+      const insert = (version: string, sha256: string, modelType = "trick-detection") => () =>
+        tx.insert(
+          Insert.into("models")
+            .set("version", version)
+            .set("model_type", modelType)
+            .set("taxonomy_version", 1)
+            .set("r2_key", "models/m.zip")
+            .set("sha256", sha256),
+        );
+      expect(await violation(tx, insert("trick-v1.0", DIGEST))).toBeUndefined();
+      expect(await violation(tx, insert("trick-v1.0", DIGEST))).toEqual({
+        code: ErrorCode.UniqueViolation,
+        constraint: "models_version_key",
+      });
+      expect(await violation(tx, insert("trick-v1.1", "z".repeat(64)))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "models_sha256_hex",
+      });
+      expect(await violation(tx, insert("trick-v1.1", DIGEST, "pose"))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "models_model_type_check",
+      });
+
+      const model = await tx.queryOne(
+        Query.table("models")
+          .index("models_version_key", KeyRange.eq(["trick-v1.0"]))
+          .columns(["val_metrics", "name_metrics", "promoted_at"]),
+      );
+      expect(model.toObject()).toEqual({ val_metrics: {}, name_metrics: {}, promoted_at: null });
     });
   });
 
   test("data_quarantine: one open quarantine per source; resolution set with resolved_at (§1.2.4)", async () => {
-    await inRollback(sql, async (tx) => {
+    await inRollback(db, async (tx) => {
       await insertClip(tx);
-      const quarantine = (sp: SavepointSQL) =>
-        sp`INSERT INTO data_quarantine (source_id, reason) VALUES (${SOURCE_ID}, 'regression')`;
-      expect(await violation(tx, quarantine)).toBeUndefined();
-      expect(await violation(tx, quarantine)).toBe("data_quarantine_open_uniq");
+      const quarantine = (sourceId = SOURCE_ID) => () =>
+        tx.insert(Insert.into("data_quarantine").set("source_id", sourceId).set("reason", "regression"));
+      expect(await violation(tx, quarantine("c".repeat(64)))).toEqual({
+        code: ErrorCode.ForeignKeyViolation,
+        constraint: "data_quarantine_source_id_fkey",
+      });
+      expect(await violation(tx, quarantine())).toBeUndefined();
+      expect(await violation(tx, quarantine())).toEqual({
+        code: ErrorCode.UniqueViolation,
+        constraint: "data_quarantine_open_uniq",
+      });
 
-      const resolve = (resolvedAt: Date | null, resolution: string | null) => (sp: SavepointSQL) =>
-        sp`UPDATE data_quarantine SET resolved_at = ${resolvedAt}, resolution = ${resolution}
-           WHERE source_id = ${SOURCE_ID}`;
-      expect(await violation(tx, resolve(null, "released"))).toBe("quarantine_resolution_consistent");
-      expect(await violation(tx, resolve(new Date(), null))).toBe("quarantine_resolution_consistent");
-      expect(await violation(tx, resolve(new Date(), "ignored"))).toBe("data_quarantine_resolution_check");
+      const resolve = (resolvedAt: Date | null, resolution: string | null) => () =>
+        tx.update(
+          Update.table("data_quarantine")
+            .filter(col("source_id").eq(SOURCE_ID))
+            .set("resolved_at", resolvedAt)
+            .set("resolution", resolution),
+        );
+      expect(await violation(tx, resolve(null, "released"))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "quarantine_resolution_consistent",
+      });
+      expect(await violation(tx, resolve(new Date(), null))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "quarantine_resolution_consistent",
+      });
+      expect(await violation(tx, resolve(new Date(), "ignored"))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "data_quarantine_resolution_check",
+      });
       expect(await violation(tx, resolve(new Date(), "released"))).toBeUndefined();
 
       // Once resolved, the source can be quarantined again.
-      expect(await violation(tx, quarantine)).toBeUndefined();
+      expect(await violation(tx, quarantine())).toBeUndefined();
     });
   });
 
-  test("reports: target types are constrained and new reports are open", async () => {
-    await inRollback(sql, async (tx) => {
-      await tx`INSERT INTO users (id) VALUES ('user-1')`;
-      const insert = (targetType: string) => (sp: SavepointSQL) =>
-        sp`INSERT INTO reports (reporter_user_id, target_type, target_id, reason)
-           VALUES ('user-1', ${targetType}, 'x', 'wrong trick name')`;
-      expect(await violation(tx, insert("video"))).toBe("reports_target_type_check");
+  test("reports: target types, status, and reporter FK are constrained and new reports are open", async () => {
+    await inRollback(db, async (tx) => {
+      await tx.insert(Insert.into("users").set("id", "user-1"));
+      const insert = (targetType: string, status?: string, reporter = "user-1") => () => {
+        let q = Insert.into("reports")
+          .set("reporter_user_id", reporter)
+          .set("target_type", targetType)
+          .set("target_id", "x")
+          .set("reason", "wrong trick name");
+        if (status !== undefined) q = q.set("status", status);
+        return tx.insert(q);
+      };
+      expect(await violation(tx, insert("video"))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "reports_target_type_check",
+      });
+      expect(await violation(tx, insert("clip", "closed"))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "reports_status_check",
+      });
+      expect(await violation(tx, insert("clip", undefined, "missing-user"))).toEqual({
+        code: ErrorCode.ForeignKeyViolation,
+        constraint: "reports_reporter_user_id_fkey",
+      });
       expect(await violation(tx, insert("clip"))).toBeUndefined();
 
-      const [report] = await tx`SELECT status FROM reports WHERE reporter_user_id = 'user-1'`;
-      expect(report.status).toBe("open");
+      const report = await tx.queryOne(
+        Query.table("reports").filter(col("reporter_user_id").eq("user-1")).columns(["status"]),
+      );
+      expect(report.get("status")).toBe("open");
     });
   });
 
-  test("sessions: one row per hashed token", async () => {
-    await inRollback(sql, async (tx) => {
-      await tx`INSERT INTO users (id) VALUES ('user-1')`;
-      const insert = (tokenHash: string) => (sp: SavepointSQL) =>
-        sp`INSERT INTO sessions (user_id, token_hash, expires_at)
-           VALUES ('user-1', ${tokenHash}, now() + interval '90 days')`;
-      expect(await violation(tx, insert(KEY_HASH))).toBeUndefined();
-      expect(await violation(tx, insert(KEY_HASH))).toBe("sessions_token_hash_key");
-      expect(await violation(tx, insert("not-hex"))).toBe("sessions_token_hash_check");
+  test("sessions, consents, source_attribution, and admin_sessions constraints", async () => {
+    await inRollback(db, async (tx) => {
+      await tx.insert(Insert.into("users").set("id", "user-1"));
+      const insertSession = (tokenHash: string, userId = "user-1") => () =>
+        tx.insert(
+          Insert.into("sessions")
+            .set("user_id", userId)
+            .set("token_hash", tokenHash)
+            .set("expires_at", now().add(days(90))),
+        );
+      expect(await violation(tx, insertSession(KEY_HASH, "missing-user"))).toEqual({
+        code: ErrorCode.ForeignKeyViolation,
+        constraint: "sessions_user_id_fkey",
+      });
+      expect(await violation(tx, insertSession(KEY_HASH))).toBeUndefined();
+      expect(await violation(tx, insertSession(KEY_HASH))).toEqual({
+        code: ErrorCode.UniqueViolation,
+        constraint: "sessions_token_hash_key",
+      });
+      expect(await violation(tx, insertSession("not-hex"))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "sessions_token_hash_hex",
+      });
+
+      const insertConsent = (version: number, userId = "user-1") => () =>
+        tx.insert(Insert.into("consents").set("user_id", userId).set("disclosure_version", version));
+      expect(await violation(tx, insertConsent(0))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "consents_disclosure_version_check",
+      });
+      expect(await violation(tx, insertConsent(1, "missing-user"))).toEqual({
+        code: ErrorCode.ForeignKeyViolation,
+        constraint: "consents_user_id_fkey",
+      });
+      expect(await violation(tx, insertConsent(1))).toBeUndefined();
+      expect(await violation(tx, insertConsent(1))).toEqual({
+        code: ErrorCode.UniqueViolation,
+        constraint: PRIMARY,
+      });
+
+      await insertClip(tx);
+      const insertAttr = (sourceId: string, userId: string) => () =>
+        tx.insert(Insert.into("source_attribution").set("source_id", sourceId).set("user_id", userId));
+      expect(await violation(tx, insertAttr("c".repeat(64), "user-1"))).toEqual({
+        code: ErrorCode.ForeignKeyViolation,
+        constraint: "source_attribution_source_id_fkey",
+      });
+      expect(await violation(tx, insertAttr(SOURCE_ID, "missing-user"))).toEqual({
+        code: ErrorCode.ForeignKeyViolation,
+        constraint: "source_attribution_user_id_fkey",
+      });
+      expect(await violation(tx, insertAttr(SOURCE_ID, "user-1"))).toBeUndefined();
+      expect(await violation(tx, insertAttr(SOURCE_ID, "user-1"))).toEqual({
+        code: ErrorCode.UniqueViolation,
+        constraint: PRIMARY,
+      });
+
+      const insertAdmin = (tokenHash: string) => () =>
+        tx.insert(
+          Insert.into("admin_sessions")
+            .set("token_hash", tokenHash)
+            .set("auth_sub", "sub-1")
+            .set("auth_sid", "sid-1")
+            .set("username", "admin")
+            .set("role", "admin")
+            .set("recheck_at", now().add(days(1)))
+            .set("expires_at", now().add(days(7))),
+        );
+      expect(await violation(tx, insertAdmin("not-hex"))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "admin_sessions_token_hash_hex",
+      });
+      expect(await violation(tx, insertAdmin(KEY_HASH))).toBeUndefined();
+      expect(await violation(tx, insertAdmin(KEY_HASH))).toEqual({
+        code: ErrorCode.UniqueViolation,
+        constraint: "admin_sessions_token_hash_key",
+      });
     });
   });
 
   test("deleting a source cascades to clips, labels, quarantine rows, and attribution", async () => {
-    await inRollback(sql, async (tx) => {
+    await inRollback(db, async (tx) => {
       const clipId = await insertClip(tx);
-      await tx`INSERT INTO users (id) VALUES ('user-1')`;
-      await tx`INSERT INTO labels (clip_id, trick_name, taxonomy_version) VALUES (${clipId}, 'cork', 1)`;
-      await tx`INSERT INTO data_quarantine (source_id, reason) VALUES (${SOURCE_ID}, 'regression')`;
-      await tx`INSERT INTO source_attribution (source_id, user_id) VALUES (${SOURCE_ID}, 'user-1')`;
+      await tx.insert(Insert.into("users").set("id", "user-1"));
+      await tx.insert(Insert.into("labels").set("clip_id", clipId).set("trick_name", "cork").set("taxonomy_version", 1));
+      await tx.insert(Insert.into("data_quarantine").set("source_id", SOURCE_ID).set("reason", "regression"));
+      await tx.insert(Insert.into("source_attribution").set("source_id", SOURCE_ID).set("user_id", "user-1"));
 
-      await tx`DELETE FROM sources WHERE id = ${SOURCE_ID}`;
+      await tx.delete(Delete.from("sources").key([SOURCE_ID]));
 
-      const [counts] = await tx`
-        SELECT (SELECT count(*) FROM clips WHERE id = ${clipId})::int                         AS clips,
-               (SELECT count(*) FROM labels WHERE clip_id = ${clipId})::int                   AS labels,
-               (SELECT count(*) FROM data_quarantine WHERE source_id = ${SOURCE_ID})::int     AS quarantine,
-               (SELECT count(*) FROM source_attribution WHERE source_id = ${SOURCE_ID})::int  AS attribution`;
-      expect(counts).toEqual({ clips: 0, labels: 0, quarantine: 0, attribution: 0 });
+      expect({
+        clips: await rowCount(tx, "clips", col("id").eq(clipId)),
+        labels: await rowCount(tx, "labels", col("clip_id").eq(clipId)),
+        quarantine: await rowCount(tx, "data_quarantine", col("source_id").eq(SOURCE_ID)),
+        attribution: await rowCount(tx, "source_attribution", col("source_id").eq(SOURCE_ID)),
+      }).toEqual({ clips: 0, labels: 0, quarantine: 0, attribution: 0 });
     });
   });
 
-  test("deleting a user cascades to sessions, attribution, and reports, but not to sources", async () => {
-    await inRollback(sql, async (tx) => {
+  test("deleting a user cascades to sessions, consents, attribution, and reports, but not to sources", async () => {
+    await inRollback(db, async (tx) => {
       await insertClip(tx);
-      await tx`INSERT INTO users (id) VALUES ('user-1')`;
-      await tx`INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ('user-1', ${KEY_HASH}, now() + interval '1 day')`;
-      await tx`INSERT INTO source_attribution (source_id, user_id) VALUES (${SOURCE_ID}, 'user-1')`;
-      await tx`INSERT INTO reports (reporter_user_id, target_type, target_id, reason) VALUES ('user-1', 'source', ${SOURCE_ID}, 'r')`;
+      await tx.insert(Insert.into("users").set("id", "user-1"));
+      await tx.insert(
+        Insert.into("sessions")
+          .set("user_id", "user-1")
+          .set("token_hash", KEY_HASH)
+          .set("expires_at", now().add(days(1))),
+      );
+      await tx.insert(Insert.into("consents").set("user_id", "user-1").set("disclosure_version", 1));
+      await tx.insert(Insert.into("source_attribution").set("source_id", SOURCE_ID).set("user_id", "user-1"));
+      await tx.insert(
+        Insert.into("reports")
+          .set("reporter_user_id", "user-1")
+          .set("target_type", "source")
+          .set("target_id", SOURCE_ID)
+          .set("reason", "r"),
+      );
 
-      await tx`DELETE FROM users WHERE id = 'user-1'`;
+      await tx.delete(Delete.from("users").key(["user-1"]));
 
-      const [counts] = await tx`
-        SELECT (SELECT count(*) FROM sessions WHERE user_id = 'user-1')::int                 AS sessions,
-               (SELECT count(*) FROM source_attribution WHERE user_id = 'user-1')::int       AS attribution,
-               (SELECT count(*) FROM reports WHERE reporter_user_id = 'user-1')::int         AS reports,
-               (SELECT count(*) FROM sources WHERE id = ${SOURCE_ID})::int                   AS sources`;
-      expect(counts).toEqual({ sessions: 0, attribution: 0, reports: 0, sources: 1 });
+      expect({
+        sessions: await rowCount(tx, "sessions", col("user_id").eq("user-1")),
+        consents: await rowCount(tx, "consents", col("user_id").eq("user-1")),
+        attribution: await rowCount(tx, "source_attribution", col("user_id").eq("user-1")),
+        reports: await rowCount(tx, "reports", col("reporter_user_id").eq("user-1")),
+        sources: await rowCount(tx, "sources", col("id").eq(SOURCE_ID)),
+      }).toEqual({ sessions: 0, consents: 0, attribution: 0, reports: 0, sources: 1 });
     });
   });
 
-  test("model_training_sources: source-level membership, no account column (§1.2.20)", async () => {
-    await inRollback(sql, async (tx) => {
+  test("model_training_sources: source-level membership, restrict model delete, cascade source delete (§1.2.20)", async () => {
+    await inRollback(db, async (tx) => {
       await insertClip(tx);
-      await tx`INSERT INTO models (version, taxonomy_version, r2_key, sha256)
-        VALUES ('trick-v1.3', 1, 'models/trick-v1.3', ${DIGEST})`;
-      const member = (version: string, sourceId: string) => (sp: SavepointSQL) =>
-        sp`INSERT INTO model_training_sources (model_version, source_id)
-           VALUES (${version}, ${sourceId})`;
+      await tx.insert(
+        Insert.into("models")
+          .set("version", "trick-v1.3")
+          .set("taxonomy_version", 1)
+          .set("r2_key", "models/trick-v1.3")
+          .set("sha256", DIGEST),
+      );
+      const member = (version: string, sourceId: string) => () =>
+        tx.insert(Insert.into("model_training_sources").set("model_version", version).set("source_id", sourceId));
       // Unknown model version and unknown source both rejected.
-      expect(await violation(tx, member("trick-v9.9", SOURCE_ID))).toBe(
-        "model_training_sources_model_version_fkey",
-      );
-      expect(await violation(tx, member("trick-v1.3", "c".repeat(64)))).toBe(
-        "model_training_sources_source_id_fkey",
-      );
+      expect(await violation(tx, member("trick-v9.9", SOURCE_ID))).toEqual({
+        code: ErrorCode.ForeignKeyViolation,
+        constraint: "model_training_sources_model_version_fkey",
+      });
+      expect(await violation(tx, member("trick-v1.3", "c".repeat(64)))).toEqual({
+        code: ErrorCode.ForeignKeyViolation,
+        constraint: "model_training_sources_source_id_fkey",
+      });
       expect(await violation(tx, member("trick-v1.3", SOURCE_ID))).toBeUndefined();
       // Same (source, version) pair recorded twice is one row.
-      expect(await violation(tx, member("trick-v1.3", SOURCE_ID))).toBe(
-        "model_training_sources_pkey",
-      );
-      // Deleting the source cascades the membership rows; deleting nothing
-      // else does.
-      await tx`DELETE FROM sources WHERE id = ${SOURCE_ID}`;
-      const [{ count }] = await tx`SELECT count(*)::int AS count FROM model_training_sources`;
-      expect(count).toBe(0);
-      const [{ models }] = await tx`SELECT count(*)::int AS models FROM models`;
-      expect(models).toBe(1);
+      expect(await violation(tx, member("trick-v1.3", SOURCE_ID))).toEqual({
+        code: ErrorCode.UniqueViolation,
+        constraint: PRIMARY,
+      });
+      // Model deletion is restricted while membership rows reference it.
+      expect(
+        await violation(tx, () =>
+          tx.delete(Delete.from("models").index("models_version_key", KeyRange.eq(["trick-v1.3"]))),
+        ),
+      ).toEqual({
+        code: ErrorCode.ForeignKeyViolation,
+        constraint: "model_training_sources_model_version_fkey",
+      });
+      // Deleting the source cascades the membership rows; models stay.
+      await tx.delete(Delete.from("sources").key([SOURCE_ID]));
+      expect(await rowCount(tx, "model_training_sources")).toBe(0);
+      expect(await rowCount(tx, "models", col("version").eq("trick-v1.3"))).toBe(1);
     });
   });
 
-  test("model_training_source_pages: keyed by version and artifact, no account column, cascades with the source", async () => {
-    await inRollback(sql, async (tx) => {
+  test("model_training_source_pages: keyed by version and artifact, cascades with the source", async () => {
+    await inRollback(db, async (tx) => {
       await insertClip(tx);
-      const page = (sha: string, sourceId: string) => (sp: SavepointSQL) =>
-        sp`INSERT INTO model_training_source_pages (model_version, model_sha256, source_id)
-           VALUES ('trick-v1.3', ${sha}, ${sourceId})`;
-      expect(await violation(tx, page("nope", SOURCE_ID))).toBe("model_training_source_pages_model_sha256_check");
-      expect(await violation(tx, page(DIGEST, "c".repeat(64)))).toBe("model_training_source_pages_source_id_fkey");
+      const page = (sha: string, sourceId: string) => () =>
+        tx.insert(
+          Insert.into("model_training_source_pages")
+            .set("model_version", "trick-v1.3")
+            .set("model_sha256", sha)
+            .set("source_id", sourceId),
+        );
+      expect(await violation(tx, page("nope", SOURCE_ID))).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "model_training_source_pages_sha_hex",
+      });
+      expect(await violation(tx, page(DIGEST, "c".repeat(64)))).toEqual({
+        code: ErrorCode.ForeignKeyViolation,
+        constraint: "model_training_source_pages_source_id_fkey",
+      });
       expect(await violation(tx, page(DIGEST, SOURCE_ID))).toBeUndefined();
-      expect(await violation(tx, page(DIGEST, SOURCE_ID))).toBe("model_training_source_pages_pkey");
-      const columns = await tx`
-        SELECT column_name FROM information_schema.columns
-        WHERE table_name = 'model_training_source_pages' ORDER BY column_name`;
-      expect(columns.map((r: { column_name: string }) => r.column_name)).toEqual([
-        "model_sha256",
-        "model_version",
-        "source_id",
-        "staged_at",
-      ]);
-      await tx`DELETE FROM sources WHERE id = ${SOURCE_ID}`;
-      const [{ count }] = await tx`SELECT count(*)::int AS count FROM model_training_source_pages`;
-      expect(count).toBe(0);
-    });
-  });
-
-  test("the segment-removal migration deletes every segment row with its labels and links (§1.2.24)", async () => {
-    const file = await Bun.file(
-      new URL("./migrations/20261115120000_delete_training_segments.sql", import.meta.url),
-    ).text();
-    const up = file.slice(file.indexOf("-- migrate:up"), file.indexOf("-- migrate:down"));
-    await inRollback(sql, async (tx) => {
-      await insertClip(tx);
-      await tx`UPDATE sources SET segments_dirty_at = now() WHERE id = ${SOURCE_ID}`;
-      const [{ before }] = await tx`SELECT updated_at::text AS before FROM sources WHERE id = ${SOURCE_ID}`;
-      for (const [i, linked] of [[1, true], [2, false]] as const) {
-        const id = `123e4567-e89b-42d3-a456-42661417000${i}`;
-        await tx`INSERT INTO training_segments (id, r2_key, sha256, frame_count, window_start, window_end, split_bucket)
-          VALUES (${id}::uuid, ${`segments/${id}.tks1.gz`}, ${DIGEST}, 20, 5, 15, 0)`;
-        await tx`INSERT INTO training_segment_labels (segment_id, trick_name, origin, taxonomy_version)
-          VALUES (${id}::uuid, 'cork', 'typed', 1)`;
-        if (linked) await tx`INSERT INTO segment_sources (segment_id, source_id) VALUES (${id}::uuid, ${SOURCE_ID})`;
-      }
-      await tx.unsafe(up);
-      const [counts] = await tx`
-        SELECT (SELECT count(*) FROM training_segments)::int       AS segments,
-               (SELECT count(*) FROM training_segment_labels)::int AS labels,
-               (SELECT count(*) FROM segment_sources)::int         AS links,
-               (SELECT count(*) FROM sources)::int                 AS sources,
-               (SELECT count(*) FROM clips)::int                   AS clips`;
-      expect(counts).toEqual({ segments: 0, labels: 0, links: 0, sources: 1, clips: 1 });
-      // Nothing left for a segmenter to cut, and the export cursor unmoved.
-      const [after] = await tx`SELECT segments_dirty_at, updated_at::text AS updated FROM sources WHERE id = ${SOURCE_ID}`;
-      expect(after).toEqual({ segments_dirty_at: null, updated: before });
-      // Re-runnable: a second run deletes nothing more and doesn't fail.
-      await tx.unsafe(up);
+      expect(await violation(tx, page(DIGEST, SOURCE_ID))).toEqual({
+        code: ErrorCode.UniqueViolation,
+        constraint: PRIMARY,
+      });
+      await tx.delete(Delete.from("sources").key([SOURCE_ID]));
+      expect(await rowCount(tx, "model_training_source_pages")).toBe(0);
     });
   });
 });

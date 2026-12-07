@@ -3,9 +3,12 @@
 //! session token.
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Utc};
+use hoie_database_client::{
+    Batch, Bound, Db, DbError, Delete, Insert, KeyRange, PRIMARY, Query, Timestamp, Update, Uuid,
+    col, days, excluded, hours, now,
+};
 use http::header::{HeaderValue, WWW_AUTHENTICATE};
 use http::StatusCode;
 use hyper::Response;
@@ -14,12 +17,14 @@ use serde_json::json;
 use crate::auth::apple::{self, AppleError};
 use crate::auth::tokens::{encrypt_refresh_token, new_session_token, sha256_hex};
 use crate::contrib::internal;
+use crate::db::timestamp_to_chrono;
 use crate::errors::{empty, json_response, ApiError, Body, ErrorCode};
-use crate::pipeline::{checkout, db_error};
 use crate::server::{body_cap_for, AppState, BodyError, BodyReadError, Request};
 
-const HOUR: Duration = Duration::from_secs(60 * 60);
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+fn db_error(error: DbError) -> ApiError {
+    eprintln!("database error: {error:?}");
+    ApiError::internal()
+}
 
 /// A 401 always means "sign in again".
 pub fn unauthenticated(message: &str) -> Response<Body> {
@@ -53,10 +58,6 @@ pub fn bearer_token(request: &Request) -> Option<String> {
 
 fn rfc3339(date: DateTime<Utc>) -> String {
     date.format("%Y-%m-%dT%H:%M:%SZ").to_string()
-}
-
-fn system_time_to_utc(time: SystemTime) -> DateTime<Utc> {
-    DateTime::<Utc>::from(time)
 }
 
 fn sign_in_validation_error() -> Response<Body> {
@@ -193,30 +194,38 @@ async fn create_session(
     sealed_refresh_token: Vec<u8>,
     token_hash: &str,
 ) -> anyhow::Result<DateTime<Utc>> {
-    let mut client = state.pool.get().await?;
-    let tx = client.transaction().await?;
-    tx.execute(
-        "INSERT INTO users (id, apple_refresh_token) VALUES ($1, $2)
-         ON CONFLICT (id) DO UPDATE SET
-           apple_refresh_token = EXCLUDED.apple_refresh_token,
-           last_active_at      = now(),
-           updated_at          = now()",
-        &[&user_id, &sealed_refresh_token],
-    )
-    .await?;
-    tx.execute("DELETE FROM sessions WHERE expires_at < now()", &[])
-        .await?;
-    let row = tx
-        .query_one(
-            "INSERT INTO sessions (user_id, token_hash, expires_at)
-             VALUES ($1, $2, now() + interval '90 days')
-             RETURNING expires_at",
-            &[&user_id, &token_hash],
+    let mut results = state
+        .pool
+        .batch(
+            Batch::new()
+                .add(
+                    Insert::into("users")
+                        .set("id", user_id)
+                        .set("apple_refresh_token", sealed_refresh_token)
+                        .on_conflict_update(PRIMARY)
+                        .update("apple_refresh_token", excluded("apple_refresh_token"))
+                        .update("last_active_at", now())
+                        .update("updated_at", now()),
+                )
+                .add(Delete::from("sessions").index(
+                    "sessions_expires_at_idx",
+                    KeyRange::new(Bound::Unbounded, Bound::excluded([now()])),
+                ))
+                .add(
+                    Insert::into("sessions")
+                        .set("user_id", user_id)
+                        .set("token_hash", token_hash)
+                        .set("expires_at", now() + days(90))
+                        .returning(["expires_at"]),
+                ),
         )
         .await?;
-    let expires_at: SystemTime = row.get(0);
-    tx.commit().await?;
-    Ok(system_time_to_utc(expires_at))
+    let expires_at: Timestamp = results
+        .pop()
+        .expect("session creation batch returns three results")
+        .one()?
+        .get("expires_at")?;
+    Ok(timestamp_to_chrono(expires_at))
 }
 
 /// POST /api/auth/signout (§7.3): no auth check, so a client can always
@@ -225,18 +234,16 @@ pub async fn handle_sign_out(state: Arc<AppState>, request: Request) -> Response
     let Some(token) = bearer_token(&request) else {
         return no_content();
     };
-    match checkout(&state.pool).await {
-        Ok(client) => match client
-            .execute(
-                "DELETE FROM sessions WHERE token_hash = $1",
-                &[&sha256_hex(&token)],
-            )
-            .await
-        {
-            Ok(_) => no_content(),
-            Err(error) => db_error(error).into_response(),
-        },
-        Err(error) => error.into_response(),
+    match state
+        .pool
+        .delete(Delete::from("sessions").index(
+            "sessions_token_hash_key",
+            KeyRange::eq([sha256_hex(&token)]),
+        ))
+        .await
+    {
+        Ok(_) => no_content(),
+        Err(error) => db_error(error).into_response(),
     }
 }
 
@@ -268,60 +275,69 @@ pub async fn authenticate_client(
     let Some(token) = bearer_token(request) else {
         return Err(unauthenticated("Missing session token"));
     };
-    let client = checkout(&state.pool)
-        .await
-        .map_err(|error| error.into_response())?;
-    let row = client
+    let row = state
+        .pool
         .query_opt(
-            "SELECT s.id::text, s.user_id, s.last_used_at, u.is_blocked, u.last_active_at
-             FROM sessions s
-             JOIN users u ON u.id = s.user_id
-             WHERE s.token_hash = $1 AND s.expires_at > now()",
-            &[&sha256_hex(&token)],
+            Query::table("sessions")
+                .alias("s")
+                .index("sessions_token_hash_key", KeyRange::eq([sha256_hex(&token)]))
+                .join(Query::table("users").alias("u").key([col("s.user_id")]))
+                .filter(col("s.expires_at").gt(now()))
+                .select("id", col("s.id"))
+                .select("user_id", col("s.user_id"))
+                .select("is_blocked", col("u.is_blocked"))
+                .select("slide_session", col("s.last_used_at").lt(now() - days(1)))
+                .select("touch_user", col("u.last_active_at").lt(now() - hours(1))),
         )
         .await
         .map_err(|error| db_error(error).into_response())?;
-    let Some(row) = row else {
+    let Some(mut row) = row else {
         return Err(unauthenticated("Invalid or expired session"));
     };
-    let session_id: String = row.get(0);
-    let user_id: String = row.get(1);
-    let last_used_at: SystemTime = row.get(2);
-    let is_blocked: bool = row.get(3);
-    let last_active_at: SystemTime = row.get(4);
+    let session_id: Uuid = row
+        .take("id")
+        .map_err(|error| db_error(error).into_response())?;
+    let user_id: String = row
+        .take("user_id")
+        .map_err(|error| db_error(error).into_response())?;
+    let is_blocked: bool = row
+        .take("is_blocked")
+        .map_err(|error| db_error(error).into_response())?;
+    let slide_session: bool = row
+        .take("slide_session")
+        .map_err(|error| db_error(error).into_response())?;
+    let touch_user: bool = row
+        .take("touch_user")
+        .map_err(|error| db_error(error).into_response())?;
     if is_blocked && !allow_blocked {
         return Err(ApiError::new(ErrorCode::AccountBlocked, "Account blocked").into_response());
     }
 
     // Slide the idle expiry at most once a day, so reads don't become
-    // writes. The SQL guard keeps concurrent requests from sliding it
+    // writes. The filter guard keeps concurrent requests from sliding it
     // twice.
-    if SystemTime::now()
-        .duration_since(last_used_at)
-        .unwrap_or(Duration::ZERO)
-        > DAY
-    {
-        let _ = client
-            .execute(
-                "UPDATE sessions
-                 SET last_used_at = now(), expires_at = now() + interval '90 days'
-                 WHERE id = $1::uuid AND last_used_at < now() - interval '1 day'",
-                &[&session_id],
+    if slide_session {
+        let _ = state
+            .pool
+            .update(
+                Update::table("sessions")
+                    .key([session_id])
+                    .filter(col("last_used_at").lt(now() - days(1)))
+                    .set("last_used_at", now())
+                    .set("expires_at", now() + days(90)),
             )
             .await;
     }
     // Account activity for the 24-month idle deletion (§1.2.17), at most
     // hourly for the same reason.
-    if SystemTime::now()
-        .duration_since(last_active_at)
-        .unwrap_or(Duration::ZERO)
-        > HOUR
-    {
-        let _ = client
-            .execute(
-                "UPDATE users SET last_active_at = now()
-                 WHERE id = $1 AND last_active_at < now() - interval '1 hour'",
-                &[&user_id],
+    if touch_user {
+        let _ = state
+            .pool
+            .update(
+                Update::table("users")
+                    .key([user_id.as_str()])
+                    .filter(col("last_active_at").lt(now() - hours(1)))
+                    .set("last_active_at", now()),
             )
             .await;
     }
@@ -334,6 +350,7 @@ mod tests {
     use crate::server::Request as ServerRequest;
     use http::{HeaderMap, Method};
     use std::collections::HashMap;
+    use std::time::{Duration, SystemTime};
 
     fn request_with_auth(header: Option<&str>) -> ServerRequest {
         let mut headers = HeaderMap::new();

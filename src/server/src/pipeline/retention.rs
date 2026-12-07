@@ -24,10 +24,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::FutureExt;
+use hoie_database_client::{Bound, Db, Delete, KeyRange, Query, col, days, exists, now};
 
 use crate::db::DbPool;
 use crate::errors::ApiError;
-use crate::pipeline::{checkout, db_error, models};
+use crate::pipeline::{db_error, models};
 use crate::server::AppState;
 
 /// The disclosure version from which attribution is kept until deletion.
@@ -40,56 +41,57 @@ pub const LABEL_CANDIDATE_TTL_DAYS: i32 = 30;
 /// to a disclosure saying it is kept until deletion, reports older than 30
 /// days (reviewed or not), and label/synonym candidates past their TTL.
 pub async fn purge_expired_attribution(pool: &DbPool) -> Result<(), ApiError> {
-    let client = checkout(pool).await?;
-    client
-        .execute(
-            "DELETE FROM source_attribution a \
-             WHERE a.attributed_at < now() - interval '30 days' \
-               AND NOT EXISTS ( \
-                 SELECT 1 FROM consents c \
-                 WHERE c.user_id = a.user_id \
-                   AND c.disclosure_version >= $1 \
-               )",
-            &[&RETENTION_UNTIL_DELETION_DISCLOSURE],
-        )
+    pool.delete(Delete::rows(
+        Query::table("source_attribution")
+            .alias("a")
+            .index(
+                "source_attribution_attributed_at_idx",
+                KeyRange::new(Bound::Unbounded, Bound::excluded([now() - days(30)])),
+            )
+            .filter(
+                exists(
+                    Query::table("consents")
+                        .alias("c")
+                        .range(KeyRange::within(
+                            [col("a.user_id")],
+                            Bound::included([RETENTION_UNTIL_DELETION_DISCLOSURE]),
+                            Bound::Unbounded,
+                        ))
+                        .columns(["user_id"]),
+                )
+                .not(),
+            ),
+    ))
+    .await
+    .map_err(db_error)?;
+    pool.delete(Delete::from("reports").filter(col("created_at").lt(now() - days(30))))
         .await
         .map_err(db_error)?;
-    client
-        .execute(
-            "DELETE FROM reports WHERE created_at < now() - interval '30 days'",
-            &[],
-        )
-        .await
-        .map_err(db_error)?;
-    client
-        .execute(
-            "DELETE FROM label_candidates \
-             WHERE submitted_at < now() - make_interval(days => $1)",
-            &[&LABEL_CANDIDATE_TTL_DAYS],
-        )
-        .await
-        .map_err(db_error)?;
-    client
-        .execute(
-            "DELETE FROM synonym_candidates \
-             WHERE submitted_at < now() - make_interval(days => $1)",
-            &[&LABEL_CANDIDATE_TTL_DAYS],
-        )
-        .await
-        .map_err(db_error)?;
+    let candidate_cutoff = now() - days(i64::from(LABEL_CANDIDATE_TTL_DAYS));
+    pool.delete(Delete::from("label_candidates").index(
+        "label_candidates_submitted_at_idx",
+        KeyRange::new(Bound::Unbounded, Bound::excluded([candidate_cutoff.clone()])),
+    ))
+    .await
+    .map_err(db_error)?;
+    pool.delete(Delete::from("synonym_candidates").index(
+        "synonym_candidates_submitted_at_idx",
+        KeyRange::new(Bound::Unbounded, Bound::excluded([candidate_cutoff])),
+    ))
+    .await
+    .map_err(db_error)?;
     Ok(())
 }
 
 /// Deletes expired admin sessions; returns how many were deleted.
 pub async fn purge_expired_admin_sessions(pool: &DbPool) -> Result<u64, ApiError> {
-    let client = checkout(pool).await?;
-    client
-        .execute(
-            "DELETE FROM admin_sessions WHERE expires_at <= now()",
-            &[],
-        )
-        .await
-        .map_err(db_error)
+    pool.delete(Delete::from("admin_sessions").index(
+        "admin_sessions_expires_at_idx",
+        KeyRange::new(Bound::Unbounded, Bound::included([now()])),
+    ))
+    .await
+    .map(|rows| rows.affected())
+    .map_err(db_error)
 }
 
 // ---------------------------------------------------------------------------

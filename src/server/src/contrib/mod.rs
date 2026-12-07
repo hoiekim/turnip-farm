@@ -19,6 +19,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 use chrono::{DateTime, SecondsFormat, Utc};
+use hoie_database_client::{
+    Bound, Db, DbError, KeyRange, Query, Update, Uuid, col, days, hours, now,
+};
 use http::StatusCode;
 use hyper::Response;
 use serde_json::{json, Value};
@@ -27,7 +30,6 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use crate::db::DbPool;
 use crate::errors::{empty, error_response_details, json_response, ApiError, Body, ErrorCode};
 use crate::ingest::R2BlobStore;
-use crate::pipeline::{checkout, db_error};
 use crate::r2::{R2Client, R2Config};
 use crate::server::{AppState, BodyError, Request};
 
@@ -72,24 +74,23 @@ pub fn empty_response(status: StatusCode) -> Response<Body> {
     response
 }
 
-/// A checked-out pool client; a checkout failure is a per-request 500,
-/// never a startup failure. Routes through the pipeline's `checkout`,
-/// so the failure is logged the way the pipeline routes log it.
-pub async fn pool_client(state: &AppState) -> Result<deadpool_postgres::Client, ApiError> {
-    checkout(&state.pool).await
+/// Logs a database failure and returns a bare 500. The log line carries only
+/// the database error itself — never request data (§8).
+pub(crate) fn db_error(error: DbError) -> ApiError {
+    eprintln!("database error: {error:?}");
+    ApiError::internal()
 }
 
 /// Log an error that becomes a 500. The log line carries only the error
-/// itself — never request data (§8) — the way the pipeline routes log
-/// theirs (`crate::pipeline::db_error`).
+/// itself — never request data (§8).
 pub fn log_internal(error: impl std::fmt::Debug) {
     eprintln!("internal error: {error:?}");
 }
 
 /// A 500 from an error that is not a database failure (an R2 error, a
 /// value the database returned that cannot parse): log the error, then
-/// the bare 500. Database failures go through `crate::pipeline::db_error`
-/// instead, which logs them the same way.
+/// the bare 500. Database failures go through `db_error` instead, which
+/// logs them the same way.
 pub fn internal(error: impl std::fmt::Debug) -> ApiError {
     log_internal(error);
     ApiError::internal()
@@ -158,8 +159,8 @@ fn unauthenticated(message: &str) -> Response<Body> {
 /// Authenticates a client request by its session token: returns the
 /// caller's user ID, or the error response to send. A blocked account gets
 /// 403 `ACCOUNT_BLOCKED`. The session slides its expiry at most once a
-/// day and the account's activity is touched at most hourly, with the SQL
-/// guards keeping concurrent requests from doing either twice.
+/// day and the account's activity is touched at most hourly, with update
+/// filters keeping concurrent requests from doing either twice.
 pub async fn authenticate_client(
     state: &AppState,
     req: &Request,
@@ -167,58 +168,50 @@ pub async fn authenticate_client(
     let Some(token) = bearer_token(req) else {
         return Err(unauthenticated("Missing session token"));
     };
-    let client = match pool_client(state).await {
-        Ok(client) => client,
-        Err(error) => return Err(error.into_response()),
-    };
-    let row = client
+    let db = pool(state);
+    let row = db
         .query_opt(
-            "SELECT s.id::text AS session_id, s.user_id, \
-             (now() - s.last_used_at > interval '1 day') AS slide, \
-             (now() - u.last_active_at > interval '1 hour') AS touch, \
-             u.is_blocked \
-             FROM sessions s JOIN users u ON u.id = s.user_id \
-             WHERE s.token_hash = $1 AND s.expires_at > now()",
-            &[&sha256_hex(&token)],
+            Query::table("sessions")
+                .alias("s")
+                .index("sessions_token_hash_key", KeyRange::eq([sha256_hex(&token)]))
+                .join(Query::table("users").alias("u").key([col("s.user_id")]))
+                .filter(col("s.expires_at").gt(now()))
+                .select("session_id", col("s.id"))
+                .select("user_id", col("s.user_id"))
+                .select("slide", col("s.last_used_at").lt(now() - days(1)))
+                .select("touch", col("u.last_active_at").lt(now() - hours(1)))
+                .select("is_blocked", col("u.is_blocked")),
         )
         .await
         .map_err(db_error)?;
     let Some(row) = row else {
         return Err(unauthenticated("Invalid or expired session"));
     };
-    let user_id: String = row.get("user_id");
-    if row.get::<_, bool>("is_blocked") {
+    let user_id: String = row.get("user_id").map_err(db_error)?;
+    if row.get::<bool>("is_blocked").map_err(db_error)? {
         return Err(ApiError::new(ErrorCode::AccountBlocked, "Account blocked").into_response());
     }
-    if row.get::<_, bool>("slide") {
-        let session_id: String = row.get("session_id");
-        // Sessions are UUIDs; bind the parsed value (a &str cannot bind
-        // to a uuid parameter, even with with-uuid-1).
-        let Ok(session_uuid) = uuid::Uuid::parse_str(&session_id) else {
-            return Err(internal("session id in the database is not a UUID").into_response());
-        };
-        if let Err(error) = client
-            .execute(
-                "UPDATE sessions SET last_used_at = now(), expires_at = now() + interval '90 days' \
-                 WHERE id = $1::uuid AND last_used_at < now() - interval '1 day'",
-                &[&session_uuid],
-            )
-            .await
-        {
-            return Err(db_error(error).into_response());
-        }
+    if row.get::<bool>("slide").map_err(db_error)? {
+        let session_id: Uuid = row.get("session_id").map_err(db_error)?;
+        db.update(
+            Update::table("sessions")
+                .key([session_id])
+                .filter(col("last_used_at").lt(now() - days(1)))
+                .set("last_used_at", now())
+                .set("expires_at", now() + days(90)),
+        )
+        .await
+        .map_err(db_error)?;
     }
-    if row.get::<_, bool>("touch") {
-        if let Err(error) = client
-            .execute(
-                "UPDATE users SET last_active_at = now() \
-                 WHERE id = $1 AND last_active_at < now() - interval '1 hour'",
-                &[&user_id],
-            )
-            .await
-        {
-            return Err(db_error(error).into_response());
-        }
+    if row.get::<bool>("touch").map_err(db_error)? {
+        db.update(
+            Update::table("users")
+                .key([user_id.as_str()])
+                .filter(col("last_active_at").lt(now() - hours(1)))
+                .set("last_active_at", now()),
+        )
+        .await
+        .map_err(db_error)?;
     }
     Ok(user_id)
 }
@@ -230,14 +223,16 @@ pub async fn authenticate_client(
 /// `403 CONSENT_REQUIRED` unless the account agreed to the current
 /// disclosure version or a later one, else `Ok(())`.
 pub async fn require_consent(state: &AppState, user_id: &str) -> Result<(), Response<Body>> {
-    let client = match pool_client(state).await {
-        Ok(client) => client,
-        Err(error) => return Err(error.into_response()),
-    };
-    let found = client
+    let found = pool(state)
         .query_opt(
-            "SELECT 1 FROM consents WHERE user_id = $1 AND disclosure_version >= $2 LIMIT 1",
-            &[&user_id, &(state.config.current_disclosure_version as i32)],
+            Query::table("consents")
+                .range(KeyRange::within(
+                    [user_id],
+                    Bound::included([i64::from(state.config.current_disclosure_version)]),
+                    Bound::Unbounded,
+                ))
+                .columns(["disclosure_version"])
+                .limit(1),
         )
         .await
         .map_err(db_error)?;

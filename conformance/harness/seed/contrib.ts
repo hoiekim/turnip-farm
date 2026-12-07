@@ -5,6 +5,7 @@
  * read-back assertions.
  */
 import { randomBytes } from "node:crypto";
+import { Insert, PRIMARY, Uuid, float } from "@hoie/database-client";
 import { REFRESH_TOKEN_KEY_B64 } from "../config";
 import type { ApiClient } from "../client";
 import type { Stack } from "../stack";
@@ -36,36 +37,42 @@ export const seedSession = async (
 ): Promise<{ client: ApiClient; token: string; userId: string }> => {
   const token = randomBytes(32).toString("base64url");
   const now = new Date();
-  await stack.db.query(
-    `INSERT INTO users (id, is_blocked, last_active_at) VALUES ($1, $2, $3)
-     ON CONFLICT (id) DO UPDATE SET is_blocked = EXCLUDED.is_blocked, last_active_at = EXCLUDED.last_active_at`,
-    [userId, options.isBlocked ?? false, options.lastActiveAt ?? now],
+  await stack.db.insert(
+    Insert.into("users")
+      .set("id", userId)
+      .set("is_blocked", options.isBlocked ?? false)
+      .set("last_active_at", options.lastActiveAt ?? now)
+      .onConflictUpdate(PRIMARY)
+      .updateExcluded(["is_blocked", "last_active_at"]),
   );
-  await stack.db.query(
-    `INSERT INTO sessions (user_id, token_hash, last_used_at, expires_at) VALUES ($1, $2, $3, $4)`,
-    [
-      userId,
-      await sha256Hex(new TextEncoder().encode(token)),
-      options.lastUsedAt ?? now,
-      new Date(now.getTime() + (options.expiresInSec ?? 90 * 24 * 60 * 60) * 1000),
-    ],
+  await stack.db.insert(
+    Insert.into("sessions")
+      .set("user_id", userId)
+      .set("token_hash", await sha256Hex(new TextEncoder().encode(token)))
+      .set("last_used_at", options.lastUsedAt ?? now)
+      .set("expires_at", new Date(now.getTime() + (options.expiresInSec ?? 90 * 24 * 60 * 60) * 1000)),
   );
   return { client: stack.anonymous().withBearer(token), token, userId };
 };
 
 /** Inserts a blocked user (no session). */
 export const seedBlockedUser = async (stack: Stack, userId: string): Promise<void> => {
-  await stack.db.query(
-    `INSERT INTO users (id, is_blocked) VALUES ($1, true) ON CONFLICT (id) DO UPDATE SET is_blocked = true`,
-    [userId],
+  await stack.db.insert(
+    Insert.into("users")
+      .set("id", userId)
+      .set("is_blocked", true)
+      .onConflictUpdate(PRIMARY)
+      .update("is_blocked", true),
   );
 };
 
 /** Records a consent row for a user. */
 export const seedConsent = async (stack: Stack, userId: string, disclosureVersion = 3): Promise<void> => {
-  await stack.db.query(
-    `INSERT INTO consents (user_id, disclosure_version) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-    [userId, disclosureVersion],
+  await stack.db.insert(
+    Insert.into("consents")
+      .set("user_id", userId)
+      .set("disclosure_version", disclosureVersion)
+      .onConflictDoNothing(),
   );
 };
 
@@ -103,24 +110,27 @@ export const seedSource = async (stack: Stack, sourceId: string, options: SeedSo
     sha256 = await sha256Hex(options.canonicalBytes);
     stack.upstream.r2.put(r2Key, options.canonicalBytes, sha256, "application/gzip");
   }
-  await stack.db.query(
-    `INSERT INTO sources (id, frame_count, sample_rate, keypoint_format, r2_key, sha256, source_key_hash, holdout, created_at, updated_at)
-     VALUES ($1, $2, $3, 'tkp1', $4, $5, $6, $7, $8, $8)`,
-    [
-      sourceId,
-      options.frameCount ?? 100,
-      options.sampleRate ?? 10,
-      r2Key,
-      sha256,
-      await sha256Hex(new TextEncoder().encode(key)),
-      options.holdout ?? false,
-      options.createdAt ?? new Date(),
-    ],
+  const createdAt = options.createdAt ?? new Date();
+  await stack.db.insert(
+    Insert.into("sources")
+      .set("id", sourceId)
+      .set("frame_count", options.frameCount ?? 100)
+      .set("sample_rate", float(options.sampleRate ?? 10))
+      .set("keypoint_format", "tkp1")
+      .set("r2_key", r2Key)
+      .set("sha256", sha256)
+      .set("source_key_hash", await sha256Hex(new TextEncoder().encode(key)))
+      .set("holdout", options.holdout ?? false)
+      .set("created_at", createdAt)
+      .set("updated_at", createdAt),
   );
   if (options.userId !== undefined && (options.attribute ?? true)) {
-    await stack.db.query(
-      `INSERT INTO source_attribution (source_id, user_id) VALUES ($1, $2) ON CONFLICT (source_id) DO UPDATE SET user_id = EXCLUDED.user_id`,
-      [sourceId, options.userId],
+    await stack.db.insert(
+      Insert.into("source_attribution")
+        .set("source_id", sourceId)
+        .set("user_id", options.userId)
+        .onConflictUpdate(PRIMARY)
+        .updateExcluded(["user_id"]),
     );
   }
   return { sourceId, sourceKey: key, r2Key };
@@ -147,26 +157,29 @@ export interface SeedClipOptions {
 /** Inserts a clip row (and its labels) directly. Returns the clip id. */
 export const seedClip = async (stack: Stack, sourceId: string, options: SeedClipOptions = {}): Promise<string> => {
   const clipId = crypto.randomUUID();
+  const clipUuid = Uuid.parse(clipId);
   const suggested = options.suggestedNames ?? [];
-  await stack.db.query(
-    `INSERT INTO clips (id, source_id, start_frame, end_frame, auto_detected, proposal_model_version, suggested_names, suggestions_withheld, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)`,
-    [
-      clipId,
-      sourceId,
-      options.startFrame ?? 0,
-      options.endFrame ?? 10,
-      options.autoDetected ?? false,
-      options.proposalModelVersion ?? null,
-      `{${suggested.map((n) => `"${n.replaceAll('"', '\\"')}"`).join(",")}}`,
-      options.suggestionsWithheld ?? false,
-      options.createdAt ?? new Date(),
-    ],
+  const createdAt = options.createdAt ?? new Date();
+  await stack.db.insert(
+    Insert.into("clips")
+      .set("id", clipUuid)
+      .set("source_id", sourceId)
+      .set("start_frame", options.startFrame ?? 0)
+      .set("end_frame", options.endFrame ?? 10)
+      .set("auto_detected", options.autoDetected ?? false)
+      .set("proposal_model_version", options.proposalModelVersion ?? null)
+      .set("suggested_names", suggested)
+      .set("suggestions_withheld", options.suggestionsWithheld ?? false)
+      .set("created_at", createdAt)
+      .set("updated_at", createdAt),
   );
   for (const label of options.labels ?? []) {
-    await stack.db.query(
-      `INSERT INTO labels (clip_id, trick_name, origin, taxonomy_version) VALUES ($1, $2, $3, $4)`,
-      [clipId, label.name, label.origin ?? "typed", label.taxonomyVersion ?? 1],
+    await stack.db.insert(
+      Insert.into("labels")
+        .set("clip_id", clipUuid)
+        .set("trick_name", label.name)
+        .set("origin", label.origin ?? "typed")
+        .set("taxonomy_version", label.taxonomyVersion ?? 1),
     );
   }
   return clipId;

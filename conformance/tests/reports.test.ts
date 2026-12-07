@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Query, Uuid, col } from "@hoie/database-client";
 import { randomSub, videoId } from "../harness/apple";
 import { seedClip, seedSession, seedSource } from "../harness/seed/contrib";
 import { startStack, type Stack } from "../harness/stack";
@@ -78,11 +79,12 @@ describe("reports", () => {
     });
     expect(result.status).toBe(201);
     expect(typeof result.body.id).toBe("string");
-    const row = await stack.db.one<{ reporter_user_id: string; target_type: string; target_id: string; reason: string; status: string }>(
-      `SELECT reporter_user_id, target_type, target_id, reason, status FROM reports WHERE id = $1`,
-      [result.body.id as string],
+    const row = await stack.db.queryOne(
+      Query.table("reports")
+        .key([Uuid.parse(result.body.id as string)])
+        .columns(["reporter_user_id", "target_type", "target_id", "reason", "status"]),
     );
-    expect(row).toEqual({
+    expect(row.toObject()).toEqual({
       reporter_user_id: userId,
       target_type: "source",
       target_id: sourceId,
@@ -93,8 +95,12 @@ describe("reports", () => {
     const clipId = crypto.randomUUID().toUpperCase();
     const clipReport = await client.post("/reports", { target_type: "clip", target_id: clipId, reason: "bad clip" });
     expect(clipReport.status).toBe(201);
-    const clipRow = await stack.db.one<{ target_id: string }>(`SELECT target_id FROM reports WHERE id = $1`, [clipReport.body.id as string]);
-    expect(clipRow?.target_id).toBe(clipId.toLowerCase());
+    const clipRow = await stack.db.queryOne(
+      Query.table("reports")
+        .key([Uuid.parse(clipReport.body.id as string)])
+        .columns(["target_id"]),
+    );
+    expect(clipRow.get("target_id")).toBe(clipId.toLowerCase());
   });
 
   test("reporting an existing source, clip, and label all work", async () => {
@@ -102,11 +108,13 @@ describe("reports", () => {
     const sourceId = await videoId(`reports-existing-${userId}`);
     await seedSource(stack, sourceId, { userId, canonicalBytes: encodeStagedTkp1({ frameCount: 10, rateHz: 10 }) });
     const clipId = await seedClip(stack, sourceId, { labels: [{ name: "cork" }] });
-    const labelRow = await stack.db.one<{ id: string }>(`SELECT id FROM labels WHERE clip_id = $1`, [clipId]);
+    const labelRow = await stack.db.queryOne(
+      Query.table("labels").filter(col("clip_id").eq(Uuid.parse(clipId))).columns(["id"]),
+    );
     for (const [target_type, target_id] of [
       ["source", sourceId],
       ["clip", clipId],
-      ["label", labelRow!.id],
+      ["label", String(labelRow.get("id"))],
     ] as const) {
       const result = await client.post("/reports", { target_type, target_id, reason: "bad" });
       expect(result.status).toBe(201);

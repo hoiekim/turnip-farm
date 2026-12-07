@@ -1,7 +1,7 @@
 /**
  * Where a conformance run points: which server binary it starts, and the
- * Postgres instance it makes its databases in. Everything is read from the
- * environment.
+ * hoie-database instance it makes its databases in. Everything is read from
+ * the environment.
  */
 import path from "node:path";
 
@@ -16,12 +16,11 @@ export const serverCommand = (): string[] => {
 /** The directory the server serves the built client from (its CLIENT_DIR). */
 export const CLIENT_DIR = path.join(REPO_ROOT, "build", "client");
 
-export const POSTGRES = {
-  host: process.env.CONFORMANCE_PG_HOST || "127.0.0.1",
-  port: Number(process.env.CONFORMANCE_PG_PORT || 5432),
-  user: process.env.CONFORMANCE_PG_USER || "postgres",
-  password: process.env.CONFORMANCE_PG_PASSWORD || "postgres",
-};
+/** Admin connection URL for creating and dropping per-stack databases. */
+export const DATABASE_ADMIN_URL =
+  process.env.CONFORMANCE_DATABASE_ADMIN_URL ||
+  process.env.TEST_DATABASE_ADMIN_URL ||
+  "database://turnip@127.0.0.1:5454";
 
 /** Echo the server's output while tests run. */
 export const VERBOSE = process.env.CONFORMANCE_VERBOSE === "1";

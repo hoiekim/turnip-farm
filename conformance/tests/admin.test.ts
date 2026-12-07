@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Query, Timestamp, Update, col, minutes, now } from "@hoie/database-client";
 import { ADMIN_COOKIE, LOGIN_COOKIE, adminLogin, callbackAdminLogin, postAuthEvent, seedAdminSession, startAdminLogin } from "../harness/admin";
 import { nextAddress } from "../harness/apple";
 import { startStack, type Stack } from "../harness/stack";
@@ -58,19 +59,24 @@ describe("admin auth", () => {
       expect(setCookies).toContain("Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=43200");
       expect(setCookies).toContain(`${LOGIN_COOKIE}=;`);
       expect(setCookies).toContain("Max-Age=0");
-      const rows = await stack.db.query<{ username: string; role: string; auth_sub: string; auth_sid: string; recheck_at: Date; expires_at: Date; refresh_token: string | null }>(
-        `SELECT username, role, auth_sub, auth_sid, recheck_at, expires_at, refresh_token FROM admin_sessions ORDER BY expires_at DESC LIMIT 1`,
-        [],
+      const rows = await stack.db.query(
+        Query.table("admin_sessions")
+          .orderBy(col("expires_at").desc())
+          .limit(1)
+          .columns(["username", "role", "auth_sub", "auth_sid", "recheck_at", "expires_at", "refresh_token"]),
       );
       expect(rows).toHaveLength(1);
-      expect(rows[0]!.username).toBe("maintainer");
-      expect(rows[0]!.role).toBe("admin");
-      expect(rows[0]!.auth_sub).toBe("admin-sub-1");
-      expect(rows[0]!.refresh_token).toBeTruthy();
-      const now = Date.now();
-      expect(rows[0]!.recheck_at.getTime() - now).toBeGreaterThan(590 * 1000);
-      expect(rows[0]!.recheck_at.getTime() - now).toBeLessThanOrEqual(600 * 1000);
-      expect(rows[0]!.expires_at.getTime() - now).toBeGreaterThan(12 * 60 * 60 * 1000 - 60 * 1000);
+      const stored = rows.one();
+      expect(stored.get("username")).toBe("maintainer");
+      expect(stored.get("role")).toBe("admin");
+      expect(stored.get("auth_sub")).toBe("admin-sub-1");
+      expect(stored.get("refresh_token")).toBeTruthy();
+      const nowMs = Date.now();
+      const recheckAt = stored.get("recheck_at") as Timestamp;
+      const expiresAt = stored.get("expires_at") as Timestamp;
+      expect(recheckAt.toDate().getTime() - nowMs).toBeGreaterThan(590 * 1000);
+      expect(recheckAt.toDate().getTime() - nowMs).toBeLessThanOrEqual(600 * 1000);
+      expect(expiresAt.toDate().getTime() - nowMs).toBeGreaterThan(12 * 60 * 60 * 1000 - 60 * 1000);
     });
 
     test("a signed-in admin can read the admin list", async () => {
@@ -119,8 +125,7 @@ describe("admin auth", () => {
       }
       expect(stack.upstream.auth.revoked.length).toBe(revokedBefore + 1);
       // The forbidden login left no session behind.
-      const rows = await stack.db.query(`SELECT 1 FROM admin_sessions WHERE role = 'viewer'`);
-      expect(rows).toHaveLength(0);
+      expect(await stack.db.count("admin_sessions", col("role").eq("viewer"))).toBe(0);
     });
 
     test("a sign-in without mfa is /admin?signin=mfa_required and the refresh token is revoked", async () => {
@@ -275,15 +280,15 @@ describe("admin auth", () => {
       const token = client.cookies.get(ADMIN_COOKIE)!;
       const tokenHash = await sha256Hex(new TextEncoder().encode(token));
       const revokedBefore = stack.upstream.auth.revoked.length;
-      const before = await stack.db.one<{ n: number }>(`SELECT count(*)::int AS n FROM admin_sessions WHERE token_hash = $1`, [tokenHash]);
-      expect(before?.n).toBe(1);
+      const before = await stack.db.count("admin_sessions", col("token_hash").eq(tokenHash));
+      expect(before).toBe(1);
       const result = await client.post("//auth/logout", {}, { headers: { Origin: origin(), "X-Forwarded-For": nextAddress() } });
       expect(result.status).toBe(303);
       expect(result.headers.get("location")).toContain("https://auth.example.test/logout");
       expect(result.headers.get("location")).toContain("post_logout_redirect_uri=");
       expect(result.setCookies.join("\n")).toContain(`${ADMIN_COOKIE}=;`);
-      const after = await stack.db.one<{ n: number }>(`SELECT count(*)::int AS n FROM admin_sessions WHERE token_hash = $1`, [tokenHash]);
-      expect(after?.n).toBe(0);
+      const after = await stack.db.count("admin_sessions", col("token_hash").eq(tokenHash));
+      expect(after).toBe(0);
       expect(stack.upstream.auth.revoked.length).toBeGreaterThan(revokedBefore);
       // The session is gone: the same client is 401 now.
       const gone = await client.get("//api/admin/sources", { headers: { "X-Forwarded-For": nextAddress() } });
@@ -357,32 +362,46 @@ describe("admin auth", () => {
     test("a due session refreshes: the row's verified_at moves and recheck_at stays in the future", async () => {
       const client = await adminLogin(stack);
       const tokenHash = await tokenHashOf(client);
-      const before = await stack.db.one<{ recheck_at: Date; verified_at: Date }>(
-        `SELECT recheck_at, verified_at FROM admin_sessions WHERE token_hash = $1`,
-        [tokenHash],
+      const before = await stack.db.queryOne(
+        Query.table("admin_sessions")
+          .filter(col("token_hash").eq(tokenHash))
+          .columns(["recheck_at", "verified_at"]),
       );
-      await stack.db.query(`UPDATE admin_sessions SET recheck_at = now() - interval '1 minute' WHERE token_hash = $1`, [tokenHash]);
+      await stack.db.update(
+        Update.table("admin_sessions")
+          .filter(col("token_hash").eq(tokenHash))
+          .set("recheck_at", now().sub(minutes(1))),
+      );
       const result = await client.get("//api/admin/sources", { headers: { "X-Forwarded-For": nextAddress() } });
       expect(result.status).toBe(200);
-      const after = await stack.db.one<{ recheck_at: Date; verified_at: Date; username: string; role: string }>(
-        `SELECT recheck_at, verified_at, username, role FROM admin_sessions WHERE token_hash = $1`,
-        [tokenHash],
+      const after = await stack.db.queryOne(
+        Query.table("admin_sessions")
+          .filter(col("token_hash").eq(tokenHash))
+          .columns(["recheck_at", "verified_at", "username", "role"]),
       );
       // The refresh runs (verified_at moves to now) and the next re-check
       // is the new access token's expiry, in the future. recheck_at itself
       // is second-precision, so it need not strictly increase when the
       // login and the refresh fall in the same second.
-      expect(after!.verified_at.getTime()).toBeGreaterThan(before!.verified_at.getTime());
-      expect(after!.recheck_at.getTime()).toBeGreaterThanOrEqual(before!.recheck_at.getTime());
-      expect(after!.recheck_at.getTime()).toBeGreaterThan(Date.now());
-      expect(after!.username).toBe("maintainer");
-      expect(after!.role).toBe("admin");
+      const beforeVerified = before.get("verified_at") as Timestamp;
+      const beforeRecheck = before.get("recheck_at") as Timestamp;
+      const afterVerified = after.get("verified_at") as Timestamp;
+      const afterRecheck = after.get("recheck_at") as Timestamp;
+      expect(afterVerified.micros).toBeGreaterThan(beforeVerified.micros);
+      expect(afterRecheck.micros).toBeGreaterThanOrEqual(beforeRecheck.micros);
+      expect(afterRecheck.toDate().getTime()).toBeGreaterThan(Date.now());
+      expect(after.get("username")).toBe("maintainer");
+      expect(after.get("role")).toBe("admin");
     });
 
     test("a refresh that finds a non-admin role is 401 and the session is deleted", async () => {
       const client = await adminLogin(stack);
       const tokenHash = await tokenHashOf(client);
-      await stack.db.query(`UPDATE admin_sessions SET recheck_at = now() - interval '1 minute' WHERE token_hash = $1`, [tokenHash]);
+      await stack.db.update(
+        Update.table("admin_sessions")
+          .filter(col("token_hash").eq(tokenHash))
+          .set("recheck_at", now().sub(minutes(1))),
+      );
       stack.upstream.auth.state.role = "viewer";
       try {
         const result = await client.get("//api/admin/sources", { headers: { "X-Forwarded-For": nextAddress() } });
@@ -390,18 +409,21 @@ describe("admin auth", () => {
       } finally {
         stack.upstream.auth.state.role = "admin";
       }
-      const rows = await stack.db.query(`SELECT 1 FROM admin_sessions WHERE token_hash = $1`, [tokenHash]);
-      expect(rows).toHaveLength(0);
+      expect(await stack.db.count("admin_sessions", col("token_hash").eq(tokenHash))).toBe(0);
     });
 
     test("a refresh with an unknown refresh token (invalid_grant) is 401 and the session is deleted", async () => {
       const client = await adminLogin(stack);
       const tokenHash = await tokenHashOf(client);
-      await stack.db.query(`UPDATE admin_sessions SET recheck_at = now() - interval '1 minute', refresh_token = 'no-such-token' WHERE token_hash = $1`, [tokenHash]);
+      await stack.db.update(
+        Update.table("admin_sessions")
+          .filter(col("token_hash").eq(tokenHash))
+          .set("recheck_at", now().sub(minutes(1)))
+          .set("refresh_token", "no-such-token"),
+      );
       const result = await client.get("//api/admin/sources", { headers: { "X-Forwarded-For": nextAddress() } });
       expect(result.status).toBe(401);
-      const rows = await stack.db.query(`SELECT 1 FROM admin_sessions WHERE token_hash = $1`, [tokenHash]);
-      expect(rows).toHaveLength(0);
+      expect(await stack.db.count("admin_sessions", col("token_hash").eq(tokenHash))).toBe(0);
     });
 
     test("a due session with no refresh token is 401 and deleted", async () => {
@@ -409,14 +431,17 @@ describe("admin auth", () => {
       const tokenHash = await sha256Hex(new TextEncoder().encode(token));
       const result = await client.get("//api/admin/sources", { headers: { "X-Forwarded-For": nextAddress() } });
       expect(result.status).toBe(401);
-      const rows = await stack.db.query(`SELECT 1 FROM admin_sessions WHERE token_hash = $1`, [tokenHash]);
-      expect(rows).toHaveLength(0);
+      expect(await stack.db.count("admin_sessions", col("token_hash").eq(tokenHash))).toBe(0);
     });
 
     test("auth down with a fresh verified_at passes through; with a stale one it is 503", async () => {
       const fresh = await adminLogin(stack);
       const freshHash = await tokenHashOf(fresh);
-      await stack.db.query(`UPDATE admin_sessions SET recheck_at = now() - interval '1 minute' WHERE token_hash = $1`, [freshHash]);
+      await stack.db.update(
+        Update.table("admin_sessions")
+          .filter(col("token_hash").eq(freshHash))
+          .set("recheck_at", now().sub(minutes(1))),
+      );
       stack.upstream.auth.setUnreachable(true);
       try {
         const ok = await fresh.get("//api/admin/sources", { headers: { "X-Forwarded-For": nextAddress() } });

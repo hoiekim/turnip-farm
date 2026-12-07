@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Insert, Query, Timestamp, col, hours, now } from "@hoie/database-client";
 import { generateKeyPair, jwtVerify } from "jose";
 import { APP_BUNDLE_ID, APPLE_KEY_ID, APPLE_TEAM_ID, APPLE_ISSUER, getFarmAppleKey } from "../harness/config";
 import { nextAddress, randomSub, sha256Hex, signIn } from "../harness/apple";
@@ -109,51 +110,40 @@ describe("auth-apple", () => {
   test("success: 200 with a session token, a users row, and a sessions row; expired sessions purged", async () => {
     const sub = randomSub();
     // An expired session of the same user, purged in the sign-in transaction.
-    await stack.db.query(
-      `INSERT INTO users (id) VALUES ($1) ON CONFLICT DO NOTHING`,
-      [sub],
-    );
-    await stack.db.query(
-      `INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ($1, $2, now() - interval '1 hour')`,
-      [sub, "0".repeat(64)],
+    await stack.db.insert(Insert.into("users").set("id", sub).onConflictDoNothing());
+    await stack.db.insert(
+      Insert.into("sessions")
+        .set("user_id", sub)
+        .set("token_hash", "0".repeat(64))
+        .set("expires_at", now().sub(hours(1))),
     );
     const { client, sessionToken } = await signIn(stack, sub);
     expect(sessionToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    const user = await stack.db.one<{ id: string; apple_refresh_token: Buffer | null }>(
-      `SELECT id, apple_refresh_token FROM users WHERE id = $1`,
-      [sub],
+    const user = await stack.db.get("users", [sub]);
+    expect(user?.get("id")).toBe(sub);
+    const refreshToken = user?.get("apple_refresh_token");
+    expect(refreshToken).toBeInstanceOf(Uint8Array);
+    expect((refreshToken as Uint8Array).byteLength).toBeGreaterThan(0);
+    const session = await stack.db.queryOne(
+      Query.table("sessions").filter(col("user_id").eq(sub)).columns(["token_hash", "expires_at"]),
     );
-    expect(user?.id).toBe(sub);
-    expect(user?.apple_refresh_token).not.toBeNull();
-    expect(Buffer.isBuffer(user?.apple_refresh_token)).toBe(true);
-    const session = await stack.db.one<{ token_hash: string; expires_at: Date }>(
-      `SELECT token_hash, expires_at FROM sessions WHERE user_id = $1`,
-      [sub],
-    );
-    expect(session?.token_hash).toBe(await sha256Hex(new TextEncoder().encode(sessionToken)));
-    const expiresMs = new Date(session!.expires_at).getTime() - Date.now();
+    expect(session.get("token_hash")).toBe(await sha256Hex(new TextEncoder().encode(sessionToken)));
+    const expiresMs = (session.get("expires_at") as Timestamp).toDate().getTime() - Date.now();
     expect(expiresMs).toBeGreaterThan(89 * 24 * 60 * 60 * 1000);
     expect(expiresMs).toBeLessThanOrEqual(90 * 24 * 60 * 60 * 1000);
     // The expired session is gone; the new one remains.
-    const sessions = await stack.db.query(`SELECT token_hash FROM sessions WHERE user_id = $1`, [sub]);
-    expect(sessions).toHaveLength(1);
+    expect(await stack.db.count("sessions", col("user_id").eq(sub))).toBe(1);
     expect(client.bearer).toBe(sessionToken);
   });
 
   test("re-sign-in rotates the stored refresh token; the old session still works", async () => {
     const sub = randomSub();
     const first = await signIn(stack, sub);
-    const before = await stack.db.one<{ apple_refresh_token: Buffer }>(
-      `SELECT apple_refresh_token FROM users WHERE id = $1`,
-      [sub],
-    );
+    const before = (await stack.db.get("users", [sub]))!.get("apple_refresh_token") as Uint8Array;
     const second = await signIn(stack, sub);
     expect(second.sessionToken).not.toBe(first.sessionToken);
-    const after = await stack.db.one<{ apple_refresh_token: Buffer }>(
-      `SELECT apple_refresh_token FROM users WHERE id = $1`,
-      [sub],
-    );
-    expect(Buffer.compare(before!.apple_refresh_token, after!.apple_refresh_token)).not.toBe(0);
+    const after = (await stack.db.get("users", [sub]))!.get("apple_refresh_token") as Uint8Array;
+    expect(Buffer.compare(before, after)).not.toBe(0);
     // The old session still authenticates.
     const result = await first.client.post("/consent", {
       disclosure_version: 3,
@@ -165,7 +155,7 @@ describe("auth-apple", () => {
 
   test("a blocked user still gets a session; other endpoints answer 403 ACCOUNT_BLOCKED", async () => {
     const sub = randomSub();
-    await stack.db.query(`INSERT INTO users (id, is_blocked) VALUES ($1, true)`, [sub]);
+    await stack.db.insert(Insert.into("users").set("id", sub).set("is_blocked", true));
     const { client } = await signIn(stack, sub);
     const result = await client.post("/consent", {
       disclosure_version: 3,

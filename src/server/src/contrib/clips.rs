@@ -9,26 +9,26 @@
 //! mismatch against the stored bytes → 422 BLOB_DIGEST_MISMATCH, blob over
 //! the cap → 422 BLOB_TOO_LARGE.
 //!
-//! **Clip-row lock:** a replace is DELETE + INSERT, so without a lock
-//! concurrent identical label replaces on one clip would collide on
-//! `labels_clip_trick_uniq` and the losers answer 500. The replace locks
-//! the clip row (`SELECT ... FOR UPDATE` on the clip, inside the
-//! transaction) before the DELETE, so concurrent replaces serialize and
-//! every one answers 200.
+//! **Serialized label replacement:** a replace is DELETE + INSERT, so
+//! concurrent identical label replaces on one clip run inside an exclusive
+//! write transaction, serializing them so every one answers 200 without
+//! colliding on `labels_clip_trick_uniq`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use futures::StreamExt;
+use hoie_database_client::{
+    Db, DbError, Delete, Insert, KeyRange, PRIMARY, Query, Uuid, Value as DbValue, col, excluded,
+    max, now,
+};
+use hyper::Response;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use tokio_postgres::Transaction;
 
 use crate::errors::{ApiError, Body, ErrorCode};
-use crate::pipeline::db_error;
 use crate::r2::{R2Error, MAX_CANONICAL_BLOB_BYTES};
 use crate::server::{AppState, Request, MAX_CLIPS_BODY_BYTES, MAX_JSON_BODY_BYTES};
-use hyper::Response;
 
 use super::consent::require_consent;
 use super::labels::{unknown_label_response, unknown_names, vocabulary};
@@ -37,7 +37,7 @@ use super::validate::{
     provenance_problem, read_labels, read_provenance, Label, Provenance,
 };
 use super::{
-    authenticate_client, internal, invalid, json_ok, not_found, parse_body_lenient, pool_client,
+    authenticate_client, db_error, internal, invalid, json_ok, not_found, parse_body_lenient, pool,
     r2_client, sha256_hex, take_blob_verification_slot, take_user_rate_limit,
     BLOB_VERIFICATION_RETRY_AFTER_S,
 };
@@ -127,56 +127,81 @@ fn read_clip_input(raw: &Value, index: usize) -> Result<ClipInput, ApiError> {
 }
 
 /// Replace one clip's label set inside `tx`: DELETE the stored set, then
-/// INSERT the new one. Callers hold the clip-row lock (the batch upsert
-/// takes it via `INSERT ... ON CONFLICT DO UPDATE`; the single-clip
-/// endpoint takes it with `SELECT ... FOR UPDATE`), so two concurrent
-/// replaces on one clip serialize instead of colliding on
+/// INSERT the new one. Callers run inside an exclusive write transaction so
+/// two concurrent replaces on one clip serialize instead of colliding on
 /// `labels_clip_trick_uniq`.
 async fn replace_label_set(
-    tx: &Transaction<'_>,
-    clip_id: &str,
+    tx: &impl Db,
+    clip_uuid: Uuid,
     labels: &[Label],
-    taxonomy_version: i32,
-) -> Result<(), ApiError> {
-    // Clip ids are validated as UUID v4 before any call here, so this
-    // parse cannot fail; the Uuid value is what tokio-postgres binds to a
-    // uuid parameter (a &str cannot — WrongType — without with-uuid-1).
-    let clip_uuid = uuid::Uuid::parse_str(clip_id)
-        .expect("clip ids are validated UUIDs before replace_label_set");
-    tx.execute("DELETE FROM labels WHERE clip_id = $1::uuid", &[&clip_uuid])
-        .await
-        .map_err(db_error)?;
-    for label in labels {
-        tx.execute(
-            "INSERT INTO labels (clip_id, trick_name, origin, taxonomy_version) \
-             VALUES ($1::uuid, $2, $3, $4)",
-            &[&clip_uuid, &label.name, &label.origin, &taxonomy_version],
-        )
-        .await
-        .map_err(db_error)?;
+    taxonomy_version: i64,
+) -> Result<(), DbError> {
+    tx.delete(
+        Delete::from("labels").index("labels_clip_trick_uniq", KeyRange::eq([clip_uuid])),
+    )
+    .await?;
+    if !labels.is_empty() {
+        let mut insert =
+            Insert::into("labels").columns(["clip_id", "trick_name", "origin", "taxonomy_version"]);
+        for label in labels {
+            insert = insert.values([
+                DbValue::from(clip_uuid),
+                DbValue::from(label.name.as_str()),
+                DbValue::from(label.origin.as_str()),
+                DbValue::from(taxonomy_version),
+            ]);
+        }
+        tx.insert(insert).await?;
     }
     Ok(())
 }
 
 async fn record_attribution(
-    tx: &Transaction<'_>,
+    tx: &impl Db,
     source_id: &str,
     user_id: &str,
-) -> Result<(), ApiError> {
-    tx.execute(
-        "INSERT INTO source_attribution (source_id, user_id) VALUES ($1, $2) \
-         ON CONFLICT (source_id) DO UPDATE SET user_id = EXCLUDED.user_id, attributed_at = now()",
-        &[&source_id, &user_id],
+) -> Result<(), DbError> {
+    tx.insert(
+        Insert::into("source_attribution")
+            .set("source_id", source_id)
+            .set("user_id", user_id)
+            .on_conflict_update(PRIMARY)
+            .update("user_id", excluded("user_id"))
+            .update("attributed_at", now()),
     )
-    .await
-    .map_err(db_error)?;
+    .await?;
     Ok(())
 }
 
 struct SourceInfo {
-    frame_count: i32,
+    frame_count: i64,
     sha256: Option<String>,
     r2_key: String,
+}
+
+enum ClipsTxError {
+    NotFound,
+    EmptyTaxonomy,
+    Db(DbError),
+}
+
+impl From<DbError> for ClipsTxError {
+    fn from(error: DbError) -> Self {
+        ClipsTxError::Db(error)
+    }
+}
+
+enum ClipLabelsTxError {
+    NotFound,
+    Invalid(String, String),
+    EmptyTaxonomy,
+    Db(DbError),
+}
+
+impl From<DbError> for ClipLabelsTxError {
+    fn from(error: DbError) -> Self {
+        ClipLabelsTxError::Db(error)
+    }
 }
 
 // POST /api/clips — batch upsert clips + replace their label sets (§7.3).
@@ -232,16 +257,14 @@ pub async fn handle_post_clips(state: Arc<AppState>, mut req: Request) -> Respon
     // First-seen source order (BTreeMap sorts; the blob loop needs
     // insertion order, tracked separately).
     let mut source_order: Vec<String> = Vec::new();
-    let client = match pool_client(&state).await {
-        Ok(client) => client,
-        Err(error) => return error.into_response(),
-    };
+    let db = pool(&state);
     for clip in &inputs {
         if !sources.contains_key(&clip.source_id) {
-            let row = client
+            let row = db
                 .query_opt(
-                    "SELECT frame_count, sha256, r2_key, source_key_hash FROM sources WHERE id = $1",
-                    &[&clip.source_id],
+                    Query::table("sources")
+                        .key([clip.source_id.as_str()])
+                        .columns(["frame_count", "sha256", "r2_key", "source_key_hash"]),
                 )
                 .await;
             let row = match row {
@@ -249,25 +272,42 @@ pub async fn handle_post_clips(state: Arc<AppState>, mut req: Request) -> Respon
                 Ok(None) => return not_found().into_response(),
                 Err(error) => return db_error(error).into_response(),
             };
-            if row.get::<_, String>("source_key_hash") != sha256_hex(&clip.source_key) {
+            let stored_hash: String = match row.get("source_key_hash") {
+                Ok(value) => value,
+                Err(error) => return db_error(error).into_response(),
+            };
+            if stored_hash != sha256_hex(&clip.source_key) {
                 return not_found().into_response();
             }
+            let frame_count: i64 = match row.get("frame_count") {
+                Ok(value) => value,
+                Err(error) => return db_error(error).into_response(),
+            };
+            let sha256: Option<String> = match row.get("sha256") {
+                Ok(value) => value,
+                Err(error) => return db_error(error).into_response(),
+            };
+            let r2_key: String = match row.get("r2_key") {
+                Ok(value) => value,
+                Err(error) => return db_error(error).into_response(),
+            };
             sources.insert(
                 clip.source_id.clone(),
                 SourceInfo {
-                    frame_count: row.get("frame_count"),
-                    sha256: row.get("sha256"),
-                    r2_key: row.get("r2_key"),
+                    frame_count,
+                    sha256,
+                    r2_key,
                 },
             );
             source_order.push(clip.source_id.clone());
         }
-        let clip_uuid = uuid::Uuid::parse_str(&clip.clip_id)
+        let clip_uuid = Uuid::parse(&clip.clip_id)
             .expect("clip ids are validated UUIDs by read_clip_input");
-        let existing = client
+        let existing = db
             .query_opt(
-                "SELECT source_id FROM clips WHERE id = $1::uuid",
-                &[&clip_uuid],
+                Query::table("clips")
+                    .key([clip_uuid])
+                    .columns(["source_id"]),
             )
             .await;
         let existing = match existing {
@@ -275,7 +315,11 @@ pub async fn handle_post_clips(state: Arc<AppState>, mut req: Request) -> Respon
             Err(error) => return db_error(error).into_response(),
         };
         if let Some(existing) = existing {
-            if existing.get::<_, String>("source_id") != clip.source_id {
+            let existing_source_id: String = match existing.get("source_id") {
+                Ok(value) => value,
+                Err(error) => return db_error(error).into_response(),
+            };
+            if existing_source_id != clip.source_id {
                 return not_found().into_response();
             }
         }
@@ -284,7 +328,7 @@ pub async fn handle_post_clips(state: Arc<AppState>, mut req: Request) -> Respon
     // 2. Frame windows are validated against the source's canonical count.
     for (i, clip) in inputs.iter().enumerate() {
         let frame_count = sources.get(&clip.source_id).unwrap().frame_count;
-        if !(clip.start_frame < clip.end_frame && clip.end_frame <= frame_count as i64) {
+        if !(clip.start_frame < clip.end_frame && clip.end_frame <= frame_count) {
             return invalid(
                 format!(
                     "clips[{i}]: end_frame must be > start_frame and <= source frame_count ({frame_count})"
@@ -294,10 +338,6 @@ pub async fn handle_post_clips(state: Arc<AppState>, mut req: Request) -> Respon
             .into_response();
         }
     }
-    // Release the step-1 checkout before the blob verification below:
-    // the R2 fetch is network I/O that must not hold a DB connection,
-    // and the transaction step re-checks out its own connection.
-    drop(client);
 
     // 3. Blob verification, once per distinct source (§1.2.10), still
     //    outside the transaction. The read is bounded at
@@ -374,113 +414,108 @@ pub async fn handle_post_clips(state: Arc<AppState>, mut req: Request) -> Respon
         }
     }
 
-    // 4–6. All-or-nothing writes in one transaction. The source rows are
-    //    re-read inside the transaction: the loads above race a concurrent
+    // 4–6. All-or-nothing writes in one exclusive transaction. The source rows
+    //    are re-read inside the transaction: the loads above race a concurrent
     //    source delete, so the row must still exist under the same key hash
     //    for the writes below to be valid.
-    let mut client = match pool_client(&state).await {
-        Ok(client) => client,
-        Err(error) => return error.into_response(),
-    };
-    let tx = match client.transaction().await {
-        Ok(tx) => tx,
-        Err(error) => return db_error(error).into_response(),
-    };
-    for clip in &inputs {
-        let row = tx
-            .query_opt(
-                "SELECT frame_count FROM sources WHERE id = $1 AND source_key_hash = $2",
-                &[&clip.source_id, &sha256_hex(&clip.source_key)],
-            )
-            .await;
-        let row = match row {
-            Ok(row) => row,
-            Err(error) => return db_error(error).into_response(),
-        };
-        if row.is_none() {
-            return not_found().into_response();
-        }
-        let clip_uuid = uuid::Uuid::parse_str(&clip.clip_id)
-            .expect("clip ids are validated UUIDs by read_clip_input");
-        let existing = tx
-            .query_opt(
-                "SELECT source_id FROM clips WHERE id = $1::uuid",
-                &[&clip_uuid],
-            )
-            .await;
-        let existing = match existing {
-            Ok(existing) => existing,
-            Err(error) => return db_error(error).into_response(),
-        };
-        if let Some(existing) = existing {
-            if existing.get::<_, String>("source_id") != clip.source_id {
-                return not_found().into_response();
+    let inputs_ref = &inputs;
+    let source_order_ref = &source_order;
+    let user_id_ref = user_id.as_str();
+    let tx_result = pool(&state)
+        .exclusive(|tx| async move {
+            for clip in inputs_ref {
+                let row = tx
+                    .query_opt(
+                        Query::table("sources")
+                            .key([clip.source_id.as_str()])
+                            .filter(col("source_key_hash").eq(sha256_hex(&clip.source_key)))
+                            .columns(["frame_count"]),
+                    )
+                    .await?;
+                if row.is_none() {
+                    return Err(ClipsTxError::NotFound);
+                }
+                let clip_uuid = Uuid::parse(&clip.clip_id)
+                    .expect("clip ids are validated UUIDs by read_clip_input");
+                let existing = tx
+                    .query_opt(
+                        Query::table("clips")
+                            .key([clip_uuid])
+                            .columns(["source_id"]),
+                    )
+                    .await?;
+                if let Some(existing) = existing {
+                    if existing.get::<String>("source_id")? != clip.source_id {
+                        return Err(ClipsTxError::NotFound);
+                    }
+                }
             }
-        }
-    }
 
-    // 4–5. Clip upserts (§4) + label-set replacement (§5).
-    let tax = tx
-        .query_one("SELECT max(taxonomy_version) AS v FROM label_taxonomy", &[])
+            // 4–5. Clip upserts (§4) + label-set replacement (§5).
+            let tax = tx
+                .query_one(
+                    Query::table("label_taxonomy").select("v", max(col("taxonomy_version"))),
+                )
+                .await?;
+            let Some(taxonomy_version) = tax.get::<Option<i64>>("v")? else {
+                return Err(ClipsTxError::EmptyTaxonomy);
+            };
+            for clip in inputs_ref {
+                let clip_uuid = Uuid::parse(&clip.clip_id)
+                    .expect("clip ids are validated UUIDs by read_clip_input");
+                let suggested_names = DbValue::List(
+                    clip.suggested_names
+                        .iter()
+                        .cloned()
+                        .map(DbValue::Text)
+                        .collect(),
+                );
+                tx.insert(
+                    Insert::into("clips")
+                        .set("id", clip_uuid)
+                        .set("source_id", clip.source_id.as_str())
+                        .set("start_frame", clip.start_frame)
+                        .set("end_frame", clip.end_frame)
+                        .set("auto_detected", clip.auto_detected)
+                        .set(
+                            "proposal_model_version",
+                            clip.proposal_model_version.clone(),
+                        )
+                        .set("suggested_names", suggested_names)
+                        .set("suggestions_withheld", clip.suggestions_withheld)
+                        .set("updated_at", now())
+                        .on_conflict_update(PRIMARY)
+                        .update_excluded([
+                            "source_id",
+                            "start_frame",
+                            "end_frame",
+                            "auto_detected",
+                            "proposal_model_version",
+                            "suggested_names",
+                            "suggestions_withheld",
+                        ])
+                        .update("updated_at", now()),
+                )
+                .await?;
+                replace_label_set(&tx, clip_uuid, &clip.labels, taxonomy_version).await?;
+            }
+
+            // 6. Attribution for each distinct source (§4).
+            for source_id in source_order_ref {
+                record_attribution(&tx, source_id, user_id_ref).await?;
+            }
+            Ok::<_, ClipsTxError>(taxonomy_version)
+        })
         .await;
-    let tax = match tax {
-        Ok(row) => row,
-        Err(error) => return db_error(error).into_response(),
-    };
-    let Some(taxonomy_version) = tax.get::<_, Option<i32>>("v") else {
-        return internal("label_taxonomy is empty").into_response();
-    };
-    for clip in &inputs {
-        let clip_uuid = uuid::Uuid::parse_str(&clip.clip_id)
-            .expect("clip ids are validated UUIDs by read_clip_input");
-        let upsert = tx
-            .execute(
-                "INSERT INTO clips \
-                   (id, source_id, start_frame, end_frame, auto_detected, \
-                    proposal_model_version, suggested_names, suggestions_withheld, updated_at) \
-                 VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, now()) \
-                 ON CONFLICT (id) DO UPDATE SET \
-                   source_id = EXCLUDED.source_id, \
-                   start_frame = EXCLUDED.start_frame, \
-                   end_frame = EXCLUDED.end_frame, \
-                   auto_detected = EXCLUDED.auto_detected, \
-                   proposal_model_version = EXCLUDED.proposal_model_version, \
-                   suggested_names = EXCLUDED.suggested_names, \
-                   suggestions_withheld = EXCLUDED.suggestions_withheld, \
-                   updated_at = now()",
-                &[
-                    &clip_uuid,
-                    &clip.source_id,
-                    &(clip.start_frame as i32),
-                    &(clip.end_frame as i32),
-                    &clip.auto_detected,
-                    &clip.proposal_model_version,
-                    &clip.suggested_names,
-                    &clip.suggestions_withheld,
-                ],
-            )
-            .await;
-        if let Err(error) = upsert {
-            return db_error(error).into_response();
-        }
-        // The upsert above holds the clip-row lock for this transaction,
-        // so the DELETE + INSERT below cannot race another writer.
-        if let Err(error) =
-            replace_label_set(&tx, &clip.clip_id, &clip.labels, taxonomy_version).await
-        {
-            return error.into_response();
-        }
-    }
 
-    // 6. Attribution for each distinct source (§4).
-    for source_id in &source_order {
-        if let Err(error) = record_attribution(&tx, source_id, &user_id).await {
-            return error.into_response();
+    let taxonomy_version = match tx_result {
+        Ok(version) => version,
+        Err(ClipsTxError::NotFound) => return not_found().into_response(),
+        Err(ClipsTxError::EmptyTaxonomy) => {
+            return internal("label_taxonomy is empty").into_response()
         }
-    }
-    if let Err(error) = tx.commit().await {
-        return db_error(error).into_response();
-    }
+        Err(ClipsTxError::Db(error)) => return db_error(error).into_response(),
+    };
     json_ok(json!({
         "clips": inputs.iter().map(|c| json!({
             "clip_id": c.clip_id,
@@ -541,60 +576,67 @@ pub async fn handle_post_clip_labels(state: Arc<AppState>, mut req: Request) -> 
         return unknown_label_response(unknown, json!({})).into_response();
     }
 
-    let mut client = match pool_client(&state).await {
-        Ok(client) => client,
-        Err(error) => return error.into_response(),
-    };
-    let tx = match client.transaction().await {
-        Ok(tx) => tx,
-        Err(error) => return db_error(error).into_response(),
-    };
-    // Lock the clip row before the DELETE + INSERT below, so
-    // concurrent replaces on one clip serialize instead of colliding on
-    // labels_clip_trick_uniq.
-    let clip_uuid = uuid::Uuid::parse_str(&clip_id).expect("clip_id passed is_uuid above");
-    let clip = tx
-        .query_opt(
-            "SELECT c.id, c.source_id, c.proposal_model_version, c.suggested_names, c.suggestions_withheld \
-             FROM clips c JOIN sources s ON s.id = c.source_id \
-             WHERE c.id = $1::uuid AND s.source_key_hash = $2 FOR UPDATE OF c",
-            &[&clip_uuid, &sha256_hex(source_key)],
-        )
+    let clip_uuid = Uuid::parse(&clip_id).expect("clip_id passed is_uuid above");
+    let source_key_hash = sha256_hex(source_key);
+    let labels_ref = &labels;
+    let user_id_ref = user_id.as_str();
+    let tx_result = pool(&state)
+        .exclusive(|tx| async move {
+            let clip = tx
+                .query_opt(
+                    Query::table("clips")
+                        .alias("c")
+                        .key([clip_uuid])
+                        .join(
+                            Query::table("sources")
+                                .alias("s")
+                                .key([col("c.source_id")])
+                                .filter(col("s.source_key_hash").eq(source_key_hash.as_str())),
+                        )
+                        .select("source_id", col("c.source_id"))
+                        .select("proposal_model_version", col("c.proposal_model_version"))
+                        .select("suggested_names", col("c.suggested_names"))
+                        .select("suggestions_withheld", col("c.suggestions_withheld")),
+                )
+                .await?;
+            let Some(clip) = clip else {
+                return Err(ClipLabelsTxError::NotFound);
+            };
+            // The labels answer to the provenance the clip was contributed with (§7.3).
+            let provenance = Provenance {
+                proposal_model_version: clip.get("proposal_model_version")?,
+                suggested_names: clip.get("suggested_names")?,
+                suggestions_withheld: clip.get("suggestions_withheld")?,
+            };
+            if let Some((field, error)) = provenance_problem(&provenance, labels_ref) {
+                return Err(ClipLabelsTxError::Invalid(field, error));
+            }
+            let tax = tx
+                .query_one(
+                    Query::table("label_taxonomy").select("v", max(col("taxonomy_version"))),
+                )
+                .await?;
+            let Some(taxonomy_version) = tax.get::<Option<i64>>("v")? else {
+                return Err(ClipLabelsTxError::EmptyTaxonomy);
+            };
+            replace_label_set(&tx, clip_uuid, labels_ref, taxonomy_version).await?;
+            let source_id: String = clip.get("source_id")?;
+            record_attribution(&tx, &source_id, user_id_ref).await?;
+            Ok::<_, ClipLabelsTxError>(taxonomy_version)
+        })
         .await;
-    let clip = match clip {
-        Ok(Some(row)) => row,
-        Ok(None) => return not_found().into_response(),
-        Err(error) => return db_error(error).into_response(),
+
+    let taxonomy_version = match tx_result {
+        Ok(version) => version,
+        Err(ClipLabelsTxError::NotFound) => return not_found().into_response(),
+        Err(ClipLabelsTxError::Invalid(field, error)) => {
+            return invalid(format!("{field}: {error}"), json!({ "field": field })).into_response();
+        }
+        Err(ClipLabelsTxError::EmptyTaxonomy) => {
+            return internal("label_taxonomy is empty").into_response()
+        }
+        Err(ClipLabelsTxError::Db(error)) => return db_error(error).into_response(),
     };
-    // The labels answer to the provenance the clip was contributed with (§7.3).
-    let provenance = Provenance {
-        proposal_model_version: clip.get("proposal_model_version"),
-        suggested_names: clip.get("suggested_names"),
-        suggestions_withheld: clip.get("suggestions_withheld"),
-    };
-    if let Some((field, error)) = provenance_problem(&provenance, &labels) {
-        return invalid(format!("{field}: {error}"), json!({ "field": field })).into_response();
-    }
-    let tax = tx
-        .query_one("SELECT max(taxonomy_version) AS v FROM label_taxonomy", &[])
-        .await;
-    let tax = match tax {
-        Ok(row) => row,
-        Err(error) => return db_error(error).into_response(),
-    };
-    let Some(taxonomy_version) = tax.get::<_, Option<i32>>("v") else {
-        return internal("label_taxonomy is empty").into_response();
-    };
-    if let Err(error) = replace_label_set(&tx, &clip_id, &labels, taxonomy_version).await {
-        return error.into_response();
-    }
-    let source_id: String = clip.get("source_id");
-    if let Err(error) = record_attribution(&tx, &source_id, &user_id).await {
-        return error.into_response();
-    }
-    if let Err(error) = tx.commit().await {
-        return db_error(error).into_response();
-    }
     json_ok(json!({
         "clip_id": clip_id,
         "labels": labels.iter().map(|l| json!({ "name": l.name, "origin": l.origin })).collect::<Vec<_>>(),
@@ -607,73 +649,70 @@ mod tests {
     use super::*;
     use crate::contrib::validate::Label;
 
-    /// The concurrent-replace behaviour, at the SQL level: five concurrent replaces of
-    /// the SAME label set on one clip must all succeed and leave exactly
-    /// that set — no 500s from `labels_clip_trick_uniq`, no dupes, no
-    /// dropped label. Needs the local Postgres the conformance suite
-    /// uses (`postgres:postgres@127.0.0.1:5432`); skipped anywhere else
-    /// so `cargo test` stays green without a database.
+    /// The concurrent-replace behaviour: five concurrent replaces of the SAME
+    /// label set on one clip must all succeed and leave exactly that set — no
+    /// 500s from `labels_clip_trick_uniq`, no dupes, no dropped label. Needs a
+    /// local database server; skipped anywhere else so `cargo test` stays green
+    /// without a database.
     #[tokio::test]
     async fn concurrent_same_label_replaces_all_succeed() {
-        let url = "postgres://postgres:postgres@127.0.0.1:5432/postgres";
-        let (client, connection) = match tokio_postgres::connect(url, tokio_postgres::NoTls).await {
-            Ok(pair) => pair,
+        let admin_url = std::env::var("TEST_DATABASE_ADMIN_URL")
+            .or_else(|_| std::env::var("DATABASE_ADMIN_URL"))
+            .or_else(|_| std::env::var("TEST_DATABASE_URL"))
+            .unwrap_or_else(|_| "database://turnip@127.0.0.1:5454".to_string());
+        let mut admin_config = match hoie_database_client::Config::from_url(&admin_url) {
+            Ok(config) => config,
             Err(error) => {
-                eprintln!("skipping label-lock test: no local postgres ({error})");
+                eprintln!("skipping label-lock test: invalid database URL ({error})");
                 return;
             }
         };
-        tokio::spawn(async move {
-            if let Err(error) = connection.await {
-                eprintln!("postgres connection error: {error}");
+        admin_config.database.clear();
+        admin_config.role = None;
+        let admin = match hoie_database_client::Client::connect(admin_config.clone()).await {
+            Ok(client) => client,
+            Err(error) => {
+                eprintln!("skipping label-lock test: no local database ({error})");
+                return;
             }
-        });
-        if client
-            .execute("DROP DATABASE IF EXISTS contrib_lock_test", &[])
-            .await
-            .is_err()
-        {
+        };
+
+        let db_name = format!("contrib_lock_test_{}", uuid::Uuid::new_v4().simple());
+        let db_pass = "testpass";
+        if admin.admin().create_database(&db_name, db_pass).await.is_err() {
             eprintln!("skipping label-lock test: cannot create a scratch database");
             return;
         }
-        client
-            .execute("CREATE DATABASE contrib_lock_test", &[])
+
+        let mut db_config = admin_config;
+        db_config.database = db_name.clone();
+        db_config.password = db_pass.to_string();
+        let db = hoie_database_client::Client::connect(db_config)
             .await
             .unwrap();
-        let db_url = "postgres://postgres:postgres@127.0.0.1:5432/contrib_lock_test";
-        let (db, db_conn) = tokio_postgres::connect(db_url, tokio_postgres::NoTls)
-            .await
-            .unwrap();
-        tokio::spawn(async move {
-            let _ = db_conn.await;
-        });
-        let db = std::sync::Arc::new(db);
-        db.execute(
-            "CREATE TABLE clips (id UUID PRIMARY KEY, source_id CHAR(64) NOT NULL)",
-            &[],
-        )
-        .await
-        .unwrap();
-        db.execute(
-            "CREATE TABLE labels (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), \
-             clip_id UUID NOT NULL REFERENCES clips(id) ON DELETE CASCADE, \
-             trick_name TEXT NOT NULL, origin TEXT NOT NULL, taxonomy_version INTEGER NOT NULL)",
-            &[],
-        )
-        .await
-        .unwrap();
-        db.execute(
-            "CREATE UNIQUE INDEX labels_clip_trick_uniq ON labels (clip_id, lower(trick_name))",
-            &[],
-        )
-        .await
-        .unwrap();
-        let clip_id = "11111111-1111-4111-8111-111111111111";
-        let clip_uuid = uuid::Uuid::parse_str(clip_id).unwrap();
+        crate::schema::migrate(&db).await.unwrap();
+
         let source_id = "a".repeat(64);
-        db.execute(
-            "INSERT INTO clips (id, source_id) VALUES ($1::uuid, $2)",
-            &[&clip_uuid, &source_id],
+        let key_hash = "b".repeat(64);
+        db.insert(
+            Insert::into("sources")
+                .set("id", source_id.as_str())
+                .set("frame_count", 100_i64)
+                .set("sample_rate", 30.0_f64)
+                .set("r2_key", "sources/a.tkp1")
+                .set("source_key_hash", key_hash.as_str()),
+        )
+        .await
+        .unwrap();
+
+        let clip_id = "11111111-1111-4111-8111-111111111111";
+        let clip_uuid = Uuid::parse(clip_id).unwrap();
+        db.insert(
+            Insert::into("clips")
+                .set("id", clip_uuid)
+                .set("source_id", source_id.as_str())
+                .set("start_frame", 0_i64)
+                .set("end_frame", 30_i64),
         )
         .await
         .unwrap();
@@ -684,28 +723,19 @@ mod tests {
         }];
         let mut tasks = Vec::new();
         for _ in 0..5 {
+            let task_db = db.clone();
             let labels = labels.clone();
             let task_uuid = clip_uuid;
             tasks.push(tokio::spawn(async move {
-                // A fresh connection per task: one transaction per replace.
-                let (mut conn, connection) = tokio_postgres::connect(db_url, tokio_postgres::NoTls)
+                task_db
+                    .exclusive(|tx| async move {
+                        let existing = tx.get("clips", [task_uuid]).await?;
+                        assert!(existing.is_some());
+                        replace_label_set(&tx, task_uuid, &labels, 1).await?;
+                        Ok::<_, DbError>(())
+                    })
                     .await
                     .unwrap();
-                tokio::spawn(async move {
-                    let _ = connection.await;
-                });
-                let tx = conn.transaction().await.unwrap();
-                // The clip-row lock: FOR UPDATE on the clip row, as the handler does.
-                let locked = tx
-                    .query_opt(
-                        "SELECT id FROM clips WHERE id = $1::uuid FOR UPDATE",
-                        &[&task_uuid],
-                    )
-                    .await
-                    .unwrap();
-                assert!(locked.is_some());
-                replace_label_set(&tx, clip_id, &labels, 1).await.unwrap();
-                tx.commit().await.unwrap();
             }));
         }
         for task in tasks {
@@ -713,13 +743,19 @@ mod tests {
         }
         let rows = db
             .query(
-                "SELECT trick_name, origin FROM labels WHERE clip_id = $1::uuid",
-                &[&clip_uuid],
+                Query::table("labels")
+                    .index("labels_clip_trick_uniq", KeyRange::eq([clip_uuid]))
+                    .columns(["trick_name", "origin"]),
             )
             .await
             .unwrap();
+
+        db.close();
+        let _ = admin.admin().drop_database_if_exists(&db_name).await;
+
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].get::<_, String>("trick_name"), "cork");
-        assert_eq!(rows[0].get::<_, String>("origin"), "typed");
+        let first = rows.first().unwrap();
+        assert_eq!(first.get::<String>("trick_name").unwrap(), "cork");
+        assert_eq!(first.get::<String>("origin").unwrap(), "typed");
     }
 }

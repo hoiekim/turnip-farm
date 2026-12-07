@@ -20,6 +20,10 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use hoie_database_client::{
+    Bound, Db, DbError, Delete, Insert, KeyRange, Query, Timestamp, Update, Uuid, col, hours, now,
+    seconds,
+};
 use http::header::{CACHE_CONTROL, LOCATION, SET_COOKIE};
 use http::{Method, StatusCode};
 use hyper::Response;
@@ -30,7 +34,6 @@ use crate::auth::tokens::{new_session_token, sha256_hex};
 use crate::contrib::internal;
 use crate::db::DbPool;
 use crate::errors::{empty, json_response, ApiError, Body, ErrorCode};
-use crate::pipeline::{checkout, db_error};
 use crate::server::{AppState, BodyError, BodyReadError, Request};
 
 /// The role on the farm's service that opens the admin endpoints.
@@ -154,18 +157,28 @@ fn is_valid_session_token(token: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+fn db_error(error: DbError) -> ApiError {
+    eprintln!("database error: {error:?}");
+    ApiError::internal()
+}
+
+fn unix_seconds_to_timestamp(secs: f64) -> Timestamp {
+    Timestamp((secs * 1_000_000.0).round() as i64)
+}
+
 async fn delete_session(pool: &DbPool, token_hash: &str) -> Result<Option<String>, ApiError> {
-    let client = checkout(pool).await?;
-    let rows = client
-        .query(
-            "DELETE FROM admin_sessions WHERE token_hash = $1 RETURNING refresh_token",
-            &[&token_hash],
+    let rows = pool
+        .delete(
+            Delete::from("admin_sessions")
+                .index("admin_sessions_token_hash_key", KeyRange::eq([token_hash]))
+                .returning(["refresh_token"]),
         )
         .await
         .map_err(db_error)?;
-    Ok(rows
-        .first()
-        .and_then(|row| row.get::<_, Option<String>>("refresh_token")))
+    match rows.opt() {
+        Some(mut row) => row.take::<Option<String>>("refresh_token").map_err(db_error),
+        None => Ok(None),
+    }
 }
 
 /// The admin session a request carries, or the refusal for it:
@@ -203,35 +216,36 @@ pub async fn require_admin_session(
     };
     let token_hash = sha256_hex(&token);
 
-    let pool_client = checkout(&state.pool).await?;
-    let rows = pool_client
-        .query(
-            "SELECT id::text AS id, username, role, refresh_token,
-                    recheck_at <= now() AS due,
-                    verified_at > now() - interval '1 hour' AS fresh
-             FROM admin_sessions
-             WHERE token_hash = $1 AND expires_at > now()",
-            &[&token_hash],
+    let row = state
+        .pool
+        .query_opt(
+            Query::table("admin_sessions")
+                .index(
+                    "admin_sessions_token_hash_key",
+                    KeyRange::eq([token_hash.as_str()]),
+                )
+                .filter(col("expires_at").gt(now()))
+                .select("id", col("id"))
+                .select("username", col("username"))
+                .select("role", col("role"))
+                .select("refresh_token", col("refresh_token"))
+                .select("due", col("recheck_at").le(now()))
+                .select("fresh", col("verified_at").gt(now() - hours(1))),
         )
         .await
         .map_err(db_error)?;
-    let row = match rows.first() {
-        Some(row) => row,
-        None => return Err(unauthenticated()),
+    let Some(mut row) = row else {
+        return Err(unauthenticated());
     };
+    let id: Uuid = row.take("id").map_err(db_error)?;
     let session = AdminSession {
-        id: row.get("id"),
-        username: row.get("username"),
-        role: row.get("role"),
+        id: id.to_string(),
+        username: row.take("username").map_err(db_error)?,
+        role: row.take("role").map_err(db_error)?,
     };
-    let due: bool = row.get("due");
-    let fresh: bool = row.get("fresh");
-    let refresh_token: Option<String> = row.get("refresh_token");
-    // Release this checkout before the refresh below: refreshing checks
-    // out a second connection (and the failure paths check out a third
-    // inside `delete_session`), and holding this one across them would
-    // hold two pooled connections at once.
-    drop(pool_client);
+    let due: bool = row.take("due").map_err(db_error)?;
+    let fresh: bool = row.take("fresh").map_err(db_error)?;
+    let refresh_token: Option<String> = row.take("refresh_token").map_err(db_error)?;
     if !due {
         return if session.role == ADMIN_ROLE {
             Ok(session)
@@ -255,23 +269,23 @@ pub async fn require_admin_session(
                 delete_session(&state.pool, &token_hash).await?;
                 return Err(unauthenticated());
             }
-            let pool_client = checkout(&state.pool).await?;
-            pool_client
-                .execute(
-                    "UPDATE admin_sessions
-                     SET role = $1, username = $2, refresh_token = $3,
-                         recheck_at = to_timestamp($4), verified_at = now()
-                     WHERE token_hash = $5",
-                    &[
-                        &refreshed.claims.role,
-                        &refreshed.claims.username,
-                        &refreshed
-                            .refresh_token
-                            .clone()
-                            .unwrap_or_else(|| refresh_token.clone()),
-                        &refreshed.claims.exp,
-                        &token_hash,
-                    ],
+            let next_refresh_token = refreshed
+                .refresh_token
+                .clone()
+                .unwrap_or_else(|| refresh_token.clone());
+            state
+                .pool
+                .update(
+                    Update::table("admin_sessions")
+                        .index(
+                            "admin_sessions_token_hash_key",
+                            KeyRange::eq([token_hash.as_str()]),
+                        )
+                        .set("role", refreshed.claims.role.as_str())
+                        .set("username", refreshed.claims.username.as_str())
+                        .set("refresh_token", next_refresh_token)
+                        .set("recheck_at", unix_seconds_to_timestamp(refreshed.claims.exp))
+                        .set("verified_at", now()),
                 )
                 .await
                 .map_err(db_error)?;
@@ -381,26 +395,18 @@ pub async fn handle_admin_callback(state: Arc<AppState>, req: Request) -> Respon
     }
 
     let token = new_session_token();
-    let pool_client = match checkout(&state.pool).await {
-        Ok(client) => client,
-        Err(error) => return error.into_response(),
-    };
-    let inserted = pool_client
-        .execute(
-            "INSERT INTO admin_sessions
-               (token_hash, auth_sub, auth_sid, username, role, refresh_token, recheck_at, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7),
-                     now() + ($8::bigint * interval '1 second'))",
-            &[
-                &sha256_hex(&token),
-                &login.claims.sub,
-                &login.claims.sid,
-                &login.claims.username,
-                &login.claims.role,
-                &login.refresh_token,
-                &login.claims.exp,
-                &ADMIN_SESSION_TTL_S,
-            ],
+    let inserted = state
+        .pool
+        .insert(
+            Insert::into("admin_sessions")
+                .set("token_hash", sha256_hex(&token))
+                .set("auth_sub", login.claims.sub.as_str())
+                .set("auth_sid", login.claims.sid.as_str())
+                .set("username", login.claims.username.as_str())
+                .set("role", login.claims.role.as_str())
+                .set("refresh_token", login.refresh_token.clone())
+                .set("recheck_at", unix_seconds_to_timestamp(login.claims.exp))
+                .set("expires_at", now() + seconds(ADMIN_SESSION_TTL_S)),
         )
         .await;
     if let Err(error) = inserted {
@@ -484,41 +490,55 @@ pub async fn handle_auth_events(state: Arc<AppState>, mut req: Request) -> Respo
         }
         Err(error) => return internal(error).into_response(),
     };
-    let pool_client = match checkout(&state.pool).await {
-        Ok(client) => client,
-        Err(error) => return error.into_response(),
-    };
     let result = match event.event_type.as_str() {
         "session.ended" => {
             let sid = event.sid.clone().unwrap_or_default();
-            pool_client
-                .execute("DELETE FROM admin_sessions WHERE auth_sid = $1", &[&sid])
+            state
+                .pool
+                .delete(
+                    Delete::from("admin_sessions")
+                        .index("admin_sessions_auth_sid_idx", KeyRange::eq([sid.as_str()])),
+                )
                 .await
+                .map(|_| ())
         }
         "user.disabled" | "user.deleted" => {
             let sub = event.sub.clone().unwrap_or_default();
-            pool_client
-                .execute("DELETE FROM admin_sessions WHERE auth_sub = $1", &[&sub])
+            state
+                .pool
+                .delete(
+                    Delete::from("admin_sessions")
+                        .index("admin_sessions_auth_sub_idx", KeyRange::eq([sub.as_str()])),
+                )
                 .await
+                .map(|_| ())
         }
         "access.changed" => {
             let sub = event.sub.clone().unwrap_or_default();
             if event.role.as_deref() == Some(ADMIN_ROLE) {
-                pool_client
-                    .execute(
-                        "UPDATE admin_sessions SET role = $1 WHERE auth_sub = $2",
-                        &[&ADMIN_ROLE, &sub],
+                state
+                    .pool
+                    .update(
+                        Update::table("admin_sessions")
+                            .index("admin_sessions_auth_sub_idx", KeyRange::eq([sub.as_str()]))
+                            .set("role", ADMIN_ROLE),
                     )
                     .await
+                    .map(|_| ())
             } else {
-                pool_client
-                    .execute("DELETE FROM admin_sessions WHERE auth_sub = $1", &[&sub])
+                state
+                    .pool
+                    .delete(
+                        Delete::from("admin_sessions")
+                            .index("admin_sessions_auth_sub_idx", KeyRange::eq([sub.as_str()])),
+                    )
                     .await
+                    .map(|_| ())
             }
         }
         // Not about sessions (invite.accepted, credential.revoked) or not
         // known: acknowledge.
-        _ => Ok(0),
+        _ => Ok(()),
     };
     if let Err(error) = result {
         return db_error(error).into_response();
@@ -547,11 +567,14 @@ pub async fn handle_admin_session(state: Arc<AppState>, req: Request) -> Respons
 
 /// Deletes expired admin sessions; run with the retention jobs.
 pub async fn purge_expired_admin_sessions(pool: &DbPool) -> Result<u64, ApiError> {
-    let client = checkout(pool).await?;
-    client
-        .execute("DELETE FROM admin_sessions WHERE expires_at <= now()", &[])
+    let rows = pool
+        .delete(Delete::from("admin_sessions").index(
+            "admin_sessions_expires_at_idx",
+            KeyRange::new(Bound::Unbounded, Bound::included([now()])),
+        ))
         .await
-        .map_err(db_error)
+        .map_err(db_error)?;
+    Ok(rows.affected())
 }
 
 /// The refresh-capable `AdminAuthenticator` for the pipeline builder's

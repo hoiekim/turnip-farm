@@ -5,31 +5,35 @@
 // database directly; the admin endpoints make the same write over HTTP
 // (`set_holdout` in src/server/src/pipeline/holdout.rs).
 
-import type { SQL } from "bun";
-import { isVideoId } from "./validate";
+import { type Db, Query, Update, col, now } from "@hoie/database-client";
 import type { Output } from "./moderation";
+import { isVideoId } from "./validate";
 
 // Sets or clears sources.holdout. updated_at moves with it, so the change
 // reaches the export's row cursor (§6) like any other source write.
 // "unchanged" when the source was already in that state; "unknown" when
 // there is no such source.
 export async function setHoldout(
-  sql: SQL,
+  db: Db,
   sourceId: string,
   holdout: boolean,
 ): Promise<"changed" | "unchanged" | "unknown"> {
-  const [updated] = await sql`
-    UPDATE sources SET holdout = ${holdout}, updated_at = now()
-    WHERE id = ${sourceId} AND holdout <> ${holdout}
-    RETURNING id`;
-  if (updated) return "changed";
-  const [existing] = await sql`SELECT id FROM sources WHERE id = ${sourceId}`;
+  const updated = await db.update(
+    Update.table("sources")
+      .key([sourceId])
+      .filter(col("holdout").ne(holdout))
+      .set("holdout", holdout)
+      .set("updated_at", now())
+      .returning(["id"]),
+  );
+  if (updated.length > 0) return "changed";
+  const existing = await db.queryOpt(Query.table("sources").key([sourceId]).columns(["id"]));
   return existing ? "unchanged" : "unknown";
 }
 
 // scripts/source-holdout.ts <video_id> [--clear]. Exit status: 0 done (or
 // already so), 1 no such source, 2 usage.
-export async function sourceHoldoutCli(args: string[], sql: SQL, io: Output): Promise<number> {
+export async function sourceHoldoutCli(args: string[], db: Db, io: Output): Promise<number> {
   const clear = args.includes("--clear");
   const rest = args.filter((a) => a !== "--clear");
   const [sourceId] = rest;
@@ -37,7 +41,7 @@ export async function sourceHoldoutCli(args: string[], sql: SQL, io: Output): Pr
     io.err("usage: bun run sources:holdout <video_id> [--clear]  (64-char lowercase hex)");
     return 2;
   }
-  const result = await setHoldout(sql, sourceId, !clear);
+  const result = await setHoldout(db, sourceId, !clear);
   if (result === "unknown") {
     io.err(`No source ${sourceId}.`);
     return 1;

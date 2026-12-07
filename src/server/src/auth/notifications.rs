@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+use hoie_database_client::{Batch, Db, DbError, Delete, KeyRange, Query, Update, null};
 use http::StatusCode;
 use hyper::Response;
 use serde_json::Value;
@@ -20,8 +21,12 @@ use crate::auth::account::delete_account_data;
 use crate::auth::apple::{self, AppleError};
 use crate::contrib::{internal, log_internal};
 use crate::errors::{empty, ApiError, Body, ErrorCode};
-use crate::pipeline::{checkout, db_error};
 use crate::server::{body_cap_for, AppState, Request};
+
+fn db_error(error: DbError) -> ApiError {
+    eprintln!("database error: {error:?}");
+    ApiError::internal()
+}
 
 /// What a parsed notification event dispatches to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,23 +122,14 @@ pub async fn handle_apple_notifications(state: Arc<AppState>, mut request: Reque
     let Some((event_type, sub)) = parse_event(events) else {
         return ok_200(); // Unknown type: no-op.
     };
-    let client = match checkout(&state.pool).await {
-        Ok(client) => client,
-        Err(error) => return error.into_response(),
-    };
-    let known = match client
-        .query_opt("SELECT id FROM users WHERE id = $1", &[&sub])
+    let known = match state
+        .pool
+        .query_opt(Query::table("users").key([sub.as_str()]).columns(["id"]))
         .await
     {
         Ok(row) => row.is_some(),
         Err(error) => return db_error(error).into_response(),
     };
-    // Release the lookup checkout before the branches below: the
-    // consent-revoked branch checks out a second connection, and the
-    // account-deleted branch runs `delete_account_data`, which checks
-    // out its own connections and deletes R2 blobs — holding this one
-    // across either would hold two pooled connections at once.
-    drop(client);
     if !known {
         return ok_200(); // Unknown sub: no-op.
     }
@@ -144,20 +140,19 @@ pub async fn handle_apple_notifications(state: Arc<AppState>, mut request: Reque
             // has already invalidated the refresh token, so the stored
             // ciphertext is cleared. Contributions stay; the user can sign
             // in again, or delete the account.
-            let client = match checkout(&state.pool).await {
-                Ok(client) => client,
-                Err(error) => return error.into_response(),
-            };
-            if let Err(error) = client
-                .execute("DELETE FROM sessions WHERE user_id = $1", &[&sub])
-                .await
-            {
-                return db_error(error).into_response();
-            }
-            if let Err(error) = client
-                .execute(
-                    "UPDATE users SET apple_refresh_token = NULL WHERE id = $1",
-                    &[&sub],
+            if let Err(error) = state
+                .pool
+                .batch(
+                    Batch::new()
+                        .add(
+                            Delete::from("sessions")
+                                .index("sessions_user_id_idx", KeyRange::eq([sub.as_str()])),
+                        )
+                        .add(
+                            Update::table("users")
+                                .key([sub.as_str()])
+                                .set("apple_refresh_token", null()),
+                        ),
                 )
                 .await
             {

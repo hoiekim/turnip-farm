@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Query, col } from "@hoie/database-client";
 import { consented, randomSub } from "../harness/apple";
 import { candidateHash, seedSession } from "../harness/seed/contrib";
 import { startStack, type Stack } from "../harness/stack";
@@ -79,11 +80,13 @@ describe("labels", () => {
         names: ["  raiz   flip  ", "cork", "  CORK  ", "gainer"],
       });
       expect(result.status).toBe(202);
-      const rows = await stack.db.query<{ name: string; account_hash: string }>(
-        `SELECT name, account_hash FROM label_candidates WHERE account_hash = $1 ORDER BY name`,
-        [hash],
+      const rows = await stack.db.query(
+        Query.table("label_candidates")
+          .filter(col("account_hash").eq(hash))
+          .orderBy(col("name").asc())
+          .columns(["name", "account_hash"]),
       );
-      expect(rows).toEqual([{ name: "raiz flip", account_hash: hash }]);
+      expect(rows.objects()).toEqual([{ name: "raiz flip", account_hash: hash }]);
     });
 
     test("the same name from the same account is one row; from two accounts it is two", async () => {
@@ -92,14 +95,15 @@ describe("labels", () => {
       expect((await first.client.post("/labels/candidates", { names: ["raiz"] })).status).toBe(202);
       expect((await first.client.post("/labels/candidates", { names: ["RAIZ"] })).status).toBe(202);
       expect((await second.client.post("/labels/candidates", { names: ["raiz"] })).status).toBe(202);
-      const rows = await stack.db.query<{ name: string; account_hash: string }>(
-        `SELECT name, account_hash FROM label_candidates WHERE lower(name) = 'raiz' AND account_hash = ANY($1::text[]) ORDER BY account_hash`,
-        [[await candidateHash(first.userId), await candidateHash(second.userId)]],
+      const hashes = [await candidateHash(first.userId), await candidateHash(second.userId)];
+      const rows = await stack.db.query(
+        Query.table("label_candidates")
+          .filter(col("name").lower().eq("raiz").and(col("account_hash").inList(hashes)))
+          .orderBy(col("account_hash").asc())
+          .columns(["name", "account_hash"]),
       );
       expect(rows).toHaveLength(2);
-      expect(rows.map((r) => r.account_hash).sort()).toEqual(
-        [await candidateHash(first.userId), await candidateHash(second.userId)].sort(),
-      );
+      expect((rows.column("account_hash") as string[]).sort()).toEqual([...hashes].sort());
     });
   });
 
@@ -174,7 +178,7 @@ describe("labels", () => {
         synonyms: [{ name: "cork", same_as: "corkscrew" }],
       });
       expect(result.status).toBe(202);
-      expect(await stack.db.query(`SELECT 1 FROM synonym_candidates WHERE account_hash = $1`, [hash])).toHaveLength(0);
+      expect(await stack.db.count("synonym_candidates", col("account_hash").eq(hash))).toBe(0);
     });
 
     test("direction matters: a→b and b→a are two rows; the same pair twice is one", async () => {
@@ -194,10 +198,13 @@ describe("labels", () => {
       expect((await second.client.post("/labels/synonyms", {
         synonyms: [{ name: "cartwheel full twist", same_as: "cartfull" }],
       })).status).toBe(202);
-      const rows = await stack.db.query<{ name: string; same_as: string; account_hash: string }>(
-        `SELECT name, same_as, account_hash FROM synonym_candidates WHERE account_hash = ANY($1::text[])`,
-        [[hash1, hash2]],
-      );
+      const rows = (
+        await stack.db.query(
+          Query.table("synonym_candidates")
+            .filter(col("account_hash").inList([hash1, hash2]))
+            .columns(["name", "same_as", "account_hash"]),
+        )
+      ).objects() as { name: string; same_as: string; account_hash: string }[];
       const byKey = (r: { name: string; same_as: string; account_hash: string }) => `${r.name}|${r.same_as}|${r.account_hash}`;
       expect([...rows].sort((a, b) => (byKey(a) < byKey(b) ? -1 : 1))).toEqual(
         [

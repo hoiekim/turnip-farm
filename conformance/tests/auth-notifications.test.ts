@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { consented, nextAddress, randomSub, signIn, sourceKey, videoId } from "../harness/apple";
+import { Uuid, col } from "@hoie/database-client";
+import { consented, nextAddress, randomSub, signIn, videoId } from "../harness/apple";
 import { seedClip, seedConsent, seedSource, seedSession, seedStagedBlob } from "../harness/seed/contrib";
 import { startStack, type Stack } from "../harness/stack";
-import { encodeStagedTkp1, sha256Hex } from "../harness/tkp1";
+import { encodeStagedTkp1 } from "../harness/tkp1";
 
 const VALIDATION = { error: { code: "VALIDATION_ERROR", message: "payload must be a non-empty string", details: {} } };
 
@@ -64,8 +65,7 @@ describe("auth-notifications", () => {
       expect(result.status).toBe(200);
     }
     // The seeded user is untouched.
-    const user = await stack.db.one(`SELECT id FROM users WHERE id = $1`, [userId]);
-    expect(user).toBeDefined();
+    expect(await stack.db.get("users", [userId])).not.toBeNull();
   });
 
   test("events as a JSON string are accepted, like events as an object", async () => {
@@ -74,8 +74,7 @@ describe("auth-notifications", () => {
       await payloadFor(userId, "consent-revoked", JSON.stringify({ type: "consent-revoked", sub: userId })),
     );
     expect(result.status).toBe(200);
-    const sessions = await stack.db.query(`SELECT id FROM sessions WHERE user_id = $1`, [userId]);
-    expect(sessions).toHaveLength(0);
+    expect(await stack.db.count("sessions", col("user_id").eq(userId))).toBe(0);
   });
 
   test("consent-revoked: sessions deleted, refresh token cleared, contributions stay", async () => {
@@ -85,15 +84,10 @@ describe("auth-notifications", () => {
     await seedSource(stack, sourceId, { userId });
     const result = await notify(await payloadFor(userId, "consent-revoked"));
     expect(result.status).toBe(200);
-    const sessions = await stack.db.query(`SELECT id FROM sessions WHERE user_id = $1`, [userId]);
-    expect(sessions).toHaveLength(0);
-    const user = await stack.db.one<{ apple_refresh_token: unknown }>(
-      `SELECT apple_refresh_token FROM users WHERE id = $1`,
-      [userId],
-    );
-    expect(user?.apple_refresh_token).toBeNull();
-    const source = await stack.db.one(`SELECT id FROM sources WHERE id = $1`, [sourceId]);
-    expect(source).toBeDefined();
+    expect(await stack.db.count("sessions", col("user_id").eq(userId))).toBe(0);
+    const user = await stack.db.get("users", [userId]);
+    expect(user?.get("apple_refresh_token")).toBeNull();
+    expect(await stack.db.get("sources", [sourceId])).not.toBeNull();
   });
 
   test("account-deleted: everything is gone, both R2 blobs deleted, Apple revoke NOT called", async () => {
@@ -111,17 +105,12 @@ describe("auth-notifications", () => {
     const result = await notify(await payloadFor(userId, "account-deleted"));
     expect(result.status).toBe(200);
     expect(stack.upstream.apple.revokeRequests.length).toBe(revokeBefore);
-    for (const [table, where] of [
-      ["users", `id = '${userId}'`],
-      ["sessions", `user_id = '${userId}'`],
-      ["consents", `user_id = '${userId}'`],
-      ["source_attribution", `user_id = '${userId}'`],
-      ["sources", `id = '${sourceId}'`],
-      ["clips", `id = '${clipId}'`],
-    ] as const) {
-      const rows = await stack.db.query(`SELECT 1 FROM ${table} WHERE ${where}`);
-      expect(rows).toHaveLength(0);
-    }
+    expect(await stack.db.get("users", [userId])).toBeNull();
+    expect(await stack.db.count("sessions", col("user_id").eq(userId))).toBe(0);
+    expect(await stack.db.count("consents", col("user_id").eq(userId))).toBe(0);
+    expect(await stack.db.count("source_attribution", col("user_id").eq(userId))).toBe(0);
+    expect(await stack.db.get("sources", [sourceId])).toBeNull();
+    expect(await stack.db.get("clips", [Uuid.parse(clipId)])).toBeNull();
     expect(stack.upstream.r2.get(`poses/${sourceId}.tkp1.gz`)).toBeUndefined();
     expect(stack.upstream.r2.get(`staging/${sourceId}.tkp1.gz`)).toBeUndefined();
   });
@@ -132,8 +121,7 @@ describe("auth-notifications", () => {
       const result = await notify(await payloadFor(userId, type));
       expect(result.status).toBe(200);
     }
-    const sessions = await stack.db.query(`SELECT id FROM sessions WHERE user_id = $1`, [userId]);
-    expect(sessions).toHaveLength(1);
+    expect(await stack.db.count("sessions", col("user_id").eq(userId))).toBe(1);
   });
 
   test("an R2 delete failure during account-deleted is 500 and the rows survive", async () => {
@@ -147,13 +135,11 @@ describe("auth-notifications", () => {
     expect(result.json).toEqual({
       error: { code: "INTERNAL", message: "Could not delete the account data; retry later", details: {} },
     });
-    const user = await stack.db.one(`SELECT id FROM users WHERE id = $1`, [userId]);
-    expect(user).toBeDefined();
+    expect(await stack.db.get("users", [userId])).not.toBeNull();
     // Retry succeeds.
     const retry = await notify(await payloadFor(userId, "account-deleted"));
     expect(retry.status).toBe(200);
-    const gone = await stack.db.one(`SELECT id FROM users WHERE id = $1`, [userId]);
-    expect(gone).toBeUndefined();
+    expect(await stack.db.get("users", [userId])).toBeNull();
   });
 
   test("rate limit: notifications share the 10/min IP bucket with sign-in", async () => {

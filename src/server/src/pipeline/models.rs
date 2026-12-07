@@ -21,10 +21,17 @@
 
 use std::sync::Arc;
 
+use hoie_database_client::{
+    Bound, Db, DbError, Delete, Insert, KeyRange, Query, Timestamp, Uuid, Value, col, days, now,
+    val,
+};
+
+use crate::db::format_timestamp_ms;
 use crate::errors::{ApiError, Body, ErrorCode};
+use crate::pipeline::taxonomy::latest_taxonomy_rows;
 use crate::pipeline::{
-    authenticate_pipeline, build_vocabulary, checkout, db_error, is_video_id, js_len, js_trim,
-    json_response_headers, r2_client, run_handler, TaxonomyRow,
+    TxError, authenticate_pipeline, build_vocabulary, db_error, is_video_id, js_len, js_trim,
+    json_response_headers, r2_client, run_handler,
 };
 use crate::server::{body_cap_for, read_json_body, AppState, BodyError, Request};
 use hyper::Response;
@@ -190,16 +197,6 @@ fn read_source_ids(raw: &serde_json::Value) -> Result<Vec<String>, String> {
     Ok(ids)
 }
 
-/// Serializes a JSON value the way the column has always stored it: a
-/// jsonb STRING of the JSON text, not the object — `input_desc` reads back
-/// as the string `{"keypoints":17}`, which the conformance suite
-/// JSON.parses. A plain `::text::jsonb` bind of the JSON text would store
-/// the object instead, and the suite would see a different row.
-fn json_string(value: &serde_json::Value) -> Result<String, ApiError> {
-    let text = serde_json::to_string(value).map_err(|_| ApiError::internal())?;
-    serde_json::to_string(&text).map_err(|_| ApiError::internal())
-}
-
 /// `POST /api/models` — the pipeline publishes the champion (service key).
 pub async fn handle_post_models(state: Arc<AppState>, request: Request) -> Response<Body> {
     if let Some(response) = authenticate_pipeline(&state, &request) {
@@ -212,101 +209,102 @@ async fn post_models(state: Arc<AppState>, mut request: Request) -> Result<Respo
     let cap = body_cap_for(&request.method, &request.path);
     let body = read_json_body(&mut request, cap).await?;
     let input = validate_publish_input(&body).map_err(invalid)?;
-    let mut client = checkout(&state.pool).await?;
-    let tx = client.transaction().await.map_err(db_error)?;
-    // A published version is immutable (§4): the unique version is the
-    // conflict target, and a re-publish records nothing — not even the
-    // training sources (§7.3).
-    let published = tx
-        .query_opt(
-            "INSERT INTO models ( \
-               version, taxonomy_version, r2_key, sha256, byte_size, \
-               min_client_version, input_desc, output_desc, \
-               holdout_report_r2_key, training_run_id, \
-               val_metrics, name_metrics, promoted_at \
-             ) VALUES ( \
-               $1, $2, $3, $4, $5, $6, \
-               $7::text::jsonb, $8::text::jsonb, $9, $10, \
-               $11::text::jsonb, $12::text::jsonb, now() \
-             ) \
-             ON CONFLICT (version) DO NOTHING \
-             RETURNING id::text AS id, \
-               to_char(promoted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS promoted_at",
-            &[
-                &input.version,
-                &input.taxonomy_version,
-                &input.r2_key,
-                &input.sha256,
-                &input.byte_size,
-                &input.min_client_version,
-                // Bound as JSON text through ::text::jsonb: tokio-postgres
-                // has no ToSql for serde_json::Value without the
-                // with-serde_json-1 feature, and a bare ::jsonb cast still
-                // requires a jsonb-encodable Rust type. json_string
-                // double-encodes, as the column has always stored them
-                // (see its docs).
-                &json_string(&input.input_desc)?,
-                &json_string(&input.output_desc)?,
-                &input.holdout_report_r2_key,
-                &input.training_run_id,
-                &json_string(&input.val_metrics)?,
-                &json_string(&input.name_metrics)?,
-            ],
-        )
+    let input_ref = &input;
+    let (id, promoted_at, recorded) = state
+        .pool
+        .transaction(|tx| async move {
+            // A published version is immutable (§4): the unique version is the
+            // conflict target, and a re-publish records nothing — not even the
+            // training sources (§7.3).
+            let published = tx
+                .insert(
+                    Insert::into("models")
+                        .set("version", input_ref.version.as_str())
+                        .set("taxonomy_version", input_ref.taxonomy_version)
+                        .set("r2_key", input_ref.r2_key.as_str())
+                        .set("sha256", input_ref.sha256.as_str())
+                        .set("byte_size", input_ref.byte_size)
+                        .set("min_client_version", input_ref.min_client_version.clone())
+                        .set("input_desc", Value::Json(input_ref.input_desc.clone()))
+                        .set("output_desc", Value::Json(input_ref.output_desc.clone()))
+                        .set(
+                            "holdout_report_r2_key",
+                            input_ref.holdout_report_r2_key.clone(),
+                        )
+                        .set("training_run_id", input_ref.training_run_id.clone())
+                        .set("val_metrics", Value::Json(input_ref.val_metrics.clone()))
+                        .set("name_metrics", Value::Json(input_ref.name_metrics.clone()))
+                        .set("promoted_at", now())
+                        .on_conflict_do_nothing_on("models_version_key")
+                        .returning(["id", "promoted_at"]),
+                )
+                .await?
+                .opt();
+            let Some(published) = published else {
+                return Err(TxError::Api(ApiError::with_details(
+                    ErrorCode::VersionExists,
+                    "version is already published; bump the version instead",
+                    serde_json::json!({}),
+                )));
+            };
+            let id: Uuid = published.get("id")?;
+            let promoted_at: Timestamp = published.get("promoted_at")?;
+            // §1.2.20: ids of sources deleted between the training run and the
+            // publish match no row and are skipped, not rejected (§4's shape).
+            let inline = if input_ref.training_source_ids.is_empty() {
+                0
+            } else {
+                tx.insert(
+                    Insert::into("model_training_sources")
+                        .columns(["model_version", "source_id"])
+                        .from_query(
+                            Query::table("sources")
+                                .keys(input_ref.training_source_ids.iter().map(|id| [id.as_str()]))
+                                .select("model_version", val(input_ref.version.as_str()))
+                                .select("source_id", col("id")),
+                        )
+                        .on_conflict_do_nothing(),
+                )
+                .await?
+                .affected()
+            };
+            // The pages sent ahead for this artifact join in the same transaction.
+            let paged = tx
+                .insert(
+                    Insert::into("model_training_sources")
+                        .columns(["model_version", "source_id"])
+                        .from_query(
+                            Query::table("model_training_source_pages")
+                                .range(KeyRange::eq([
+                                    input_ref.version.as_str(),
+                                    input_ref.sha256.as_str(),
+                                ]))
+                                .columns(["model_version", "source_id"]),
+                        )
+                        .on_conflict_do_nothing(),
+                )
+                .await?
+                .affected();
+            // PINNED (conformance/README.md "Deviations"): the publish consumes
+            // EVERY staged page for the version — it deletes all
+            // model_training_source_pages for the version, not only the pages whose
+            // sha256 matches the published model.
+            tx.delete(
+                Delete::from("model_training_source_pages")
+                    .range(KeyRange::eq([input_ref.version.as_str()])),
+            )
+            .await?;
+            Ok::<_, TxError>((id.to_string(), format_timestamp_ms(promoted_at), inline + paged))
+        })
         .await
-        .map_err(db_error)?;
-    let Some(published) = published else {
-        // Dropping the transaction rolls it back; nothing was recorded.
-        return Err(ApiError::with_details(
-            ErrorCode::VersionExists,
-            "version is already published; bump the version instead",
-            serde_json::json!({}),
-        )
-        .into());
-    };
-    let id: String = published.get("id");
-    let promoted_at: String = published.get("promoted_at");
-    // §1.2.20: ids of sources deleted between the training run and the
-    // publish match no row and are skipped, not rejected (§4's shape).
-    let inline = tx
-        .execute(
-            "INSERT INTO model_training_sources (model_version, source_id) \
-             SELECT $1, s.id FROM sources s \
-             WHERE s.id = ANY($2::char(64)[]) \
-             ON CONFLICT DO NOTHING",
-            &[&input.version, &input.training_source_ids],
-        )
-        .await
-        .map_err(db_error)?;
-    // The pages sent ahead for this artifact join in the same transaction.
-    let paged = tx
-        .execute(
-            "INSERT INTO model_training_sources (model_version, source_id) \
-             SELECT model_version, source_id FROM model_training_source_pages \
-             WHERE model_version = $1 AND model_sha256 = $2 \
-             ON CONFLICT DO NOTHING",
-            &[&input.version, &input.sha256],
-        )
-        .await
-        .map_err(db_error)?;
-    // PINNED (conformance/README.md "Deviations"): the publish consumes
-    // EVERY staged page for the version — it deletes all
-    // model_training_source_pages for the version, not only the pages whose
-    // sha256 matches the published model.
-    tx.execute(
-        "DELETE FROM model_training_source_pages WHERE model_version = $1",
-        &[&input.version],
-    )
-    .await
-    .map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
+        .map_err(ApiError::from)?;
     Ok(crate::errors::json_response(
         http::StatusCode::CREATED,
         serde_json::json!({
             "id": id,
             "version": input.version,
             "promoted_at": promoted_at,
-            "training_sources_recorded": inline + paged,
+            "training_sources_recorded": recorded,
         }),
     ))
 }
@@ -352,9 +350,13 @@ async fn post_training_sources(
             .into());
         }
     };
-    let client = checkout(&state.pool).await?;
-    let published = client
-        .query_opt("SELECT 1 FROM models WHERE version = $1", &[&version])
+    let published = state
+        .pool
+        .query_opt(
+            Query::table("models")
+                .index("models_version_key", KeyRange::eq([version.as_str()]))
+                .columns(["id"]),
+        )
         .await
         .map_err(db_error)?;
     if published.is_some() {
@@ -364,16 +366,27 @@ async fn post_training_sources(
         )
         .into());
     }
-    let staged = client
-        .execute(
-            "INSERT INTO model_training_source_pages (model_version, model_sha256, source_id) \
-             SELECT $1, $2, s.id FROM sources s \
-             WHERE s.id = ANY($3::char(64)[]) \
-             ON CONFLICT DO NOTHING",
-            &[&version, &sha256, &ids],
-        )
-        .await
-        .map_err(db_error)?;
+    let staged = if ids.is_empty() {
+        0
+    } else {
+        state
+            .pool
+            .insert(
+                Insert::into("model_training_source_pages")
+                    .columns(["model_version", "model_sha256", "source_id"])
+                    .from_query(
+                        Query::table("sources")
+                            .keys(ids.iter().map(|id| [id.as_str()]))
+                            .select("model_version", val(version.as_str()))
+                            .select("model_sha256", val(sha256.as_str()))
+                            .select("source_id", col("id")),
+                    )
+                    .on_conflict_do_nothing(),
+            )
+            .await
+            .map_err(db_error)?
+            .affected()
+    };
     Ok(crate::errors::json_response(
         http::StatusCode::OK,
         serde_json::json!({ "version": version, "training_sources_staged": staged }),
@@ -382,17 +395,13 @@ async fn post_training_sources(
 
 /// Deletes training-source pages no publish consumed; run with the retention jobs.
 pub async fn purge_stale_training_source_pages(pool: &crate::db::DbPool) -> Result<u64, ApiError> {
-    let client = checkout(pool).await?;
-    client
-        .execute(
-            // The "1 day" is a literal: tokio-postgres has no Rust type for
-            // an interval, so a bound &str is rejected.
-            "DELETE FROM model_training_source_pages \
-             WHERE staged_at < now() - INTERVAL '1 day'",
-            &[],
-        )
-        .await
-        .map_err(db_error)
+    pool.delete(Delete::from("model_training_source_pages").index(
+        "model_training_source_pages_staged_at_idx",
+        KeyRange::new(Bound::Unbounded, Bound::excluded([now() - days(1)])),
+    ))
+    .await
+    .map(|rows| rows.affected())
+    .map_err(db_error)
 }
 
 /// `GET /api/models/current` — the current champion's manifest.
@@ -406,83 +415,116 @@ pub async fn handle_get_models_current(
 async fn get_models_current(state: Arc<AppState>) -> Result<Response<Body>, ApiError> {
     // The current model is the row with the greatest non-null promoted_at
     // (§4). The endpoint is public: no auth, no session (§1.2.19).
-    let client = checkout(&state.pool).await?;
-    let model = client
-        .query_opt(
-            "SELECT version, model_type, taxonomy_version, r2_key, sha256, byte_size, \
-                    min_client_version, input_desc::text AS input_desc, \
-                    output_desc::text AS output_desc, holdout_report_r2_key, \
-                    training_run_id, val_metrics::text AS val_metrics, \
-                    name_metrics::text AS name_metrics, \
-                    to_char(promoted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS promoted_at \
-             FROM models \
-             WHERE promoted_at IS NOT NULL \
-             ORDER BY promoted_at DESC \
-             LIMIT 1",
-            &[],
-        )
+    let current = state
+        .pool
+        .read(|tx| async move {
+            let model = tx
+                .query_opt(
+                    Query::table("models")
+                        .index("models_promoted_at_idx", KeyRange::all())
+                        .columns([
+                            "version",
+                            "model_type",
+                            "taxonomy_version",
+                            "r2_key",
+                            "sha256",
+                            "byte_size",
+                            "min_client_version",
+                            "input_desc",
+                            "output_desc",
+                            "holdout_report_r2_key",
+                            "training_run_id",
+                            "val_metrics",
+                            "name_metrics",
+                            "promoted_at",
+                        ])
+                        .limit(1),
+                )
+                .await?;
+            let Some(model) = model else {
+                return Ok::<_, DbError>(None);
+            };
+            let taxonomy_version: i32 = model.get("taxonomy_version")?;
+            // The vocabulary the model trained on: scan `label_taxonomy_lookup_idx`
+            // filtered to `taxonomy_version <= v` and keep the first row per raw —
+            // the same `build_vocabulary` assembly as `GET /api/taxonomy/current` (§7.3).
+            let tax_rows = tx
+                .query(
+                    Query::table("label_taxonomy")
+                        .index("label_taxonomy_lookup_idx", KeyRange::all())
+                        .filter(col("taxonomy_version").le(taxonomy_version))
+                        .columns(["raw", "canonical", "taxonomy_version"]),
+                )
+                .await?;
+            let rows = latest_taxonomy_rows(tax_rows)?;
+            Ok(Some((model, taxonomy_version, rows)))
+        })
         .await
         .map_err(db_error)?;
-    let Some(model) = model else {
+    let Some((model, taxonomy_version, rows)) = current else {
         return Err(ApiError::new(
             ErrorCode::NoModel,
             "no model has been promoted yet",
         ));
     };
-    let version: String = model.get("version");
-    let taxonomy_version: i32 = model.get("taxonomy_version");
-    // The vocabulary the model trained on: each raw resolves through its
-    // greatest mapping at or below the model's taxonomy_version — the same
-    // build_vocabulary assembly as GET /api/taxonomy/current (§7.3), scoped
-    // to the model's version rather than the farm's current one.
-    let rows = client
-        .query(
-            "SELECT raw, canonical, taxonomy_version \
-             FROM ( \
-               SELECT DISTINCT ON (raw) raw, canonical, taxonomy_version \
-               FROM label_taxonomy \
-               WHERE taxonomy_version <= $1 \
-               ORDER BY raw, taxonomy_version DESC \
-             ) AS resolved \
-             ORDER BY raw ASC",
-            &[&taxonomy_version],
-        )
-        .await
-        .map_err(db_error)?;
-    let rows: Vec<TaxonomyRow> = rows
-        .iter()
-        .map(|row| TaxonomyRow {
-            raw: row.get("raw"),
-            canonical: row.get("canonical"),
-            taxonomy_version: row.get("taxonomy_version"),
-        })
-        .collect();
-    let jsonb = |value: Option<String>| -> serde_json::Value {
-        value
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or(serde_json::Value::Null)
-    };
-    let r2_key: String = model.get("r2_key");
+    let (
+        version,
+        model_type,
+        r2_key,
+        sha256,
+        byte_size,
+        min_client_version,
+        input_desc,
+        output_desc,
+        holdout_report_r2_key,
+        training_run_id,
+        val_metrics,
+        name_metrics,
+        promoted_at,
+    ) = (|| -> hoie_database_client::DbResult<_> {
+        let json_or_null = |name: &str| -> hoie_database_client::DbResult<serde_json::Value> {
+            Ok(model
+                .get::<Option<serde_json::Value>>(name)?
+                .unwrap_or(serde_json::Value::Null))
+        };
+        let promoted_at: Timestamp = model.get("promoted_at")?;
+        Ok((
+            model.get::<String>("version")?,
+            model.get::<String>("model_type")?,
+            model.get::<String>("r2_key")?,
+            model.get::<String>("sha256")?,
+            model.get::<Option<i64>>("byte_size")?,
+            model.get::<Option<String>>("min_client_version")?,
+            json_or_null("input_desc")?,
+            json_or_null("output_desc")?,
+            model.get::<Option<String>>("holdout_report_r2_key")?,
+            model.get::<Option<String>>("training_run_id")?,
+            json_or_null("val_metrics")?,
+            json_or_null("name_metrics")?,
+            format_timestamp_ms(promoted_at),
+        ))
+    })()
+    .map_err(db_error)?;
     let url = r2_client(&state).presign_get(&r2_key).url;
     Ok(json_response_headers(
         http::StatusCode::OK,
         serde_json::json!({
             "version": version,
-            "model_type": model.get::<_, String>("model_type"),
+            "model_type": model_type,
             "taxonomy_version": taxonomy_version,
             "r2_key": r2_key,
             "url": url,
-            "sha256": model.get::<_, String>("sha256"),
-            "byte_size": model.get::<_, Option<i64>>("byte_size"),
-            "min_client_version": model.get::<_, Option<String>>("min_client_version"),
-            "input_desc": jsonb(model.get("input_desc")),
-            "output_desc": jsonb(model.get("output_desc")),
-            "holdout_report_r2_key": model.get::<_, Option<String>>("holdout_report_r2_key"),
-            "training_run_id": model.get::<_, Option<String>>("training_run_id"),
-            "val_metrics": jsonb(model.get("val_metrics")),
-            "name_metrics": jsonb(model.get("name_metrics")),
+            "sha256": sha256,
+            "byte_size": byte_size,
+            "min_client_version": min_client_version,
+            "input_desc": input_desc,
+            "output_desc": output_desc,
+            "holdout_report_r2_key": holdout_report_r2_key,
+            "training_run_id": training_run_id,
+            "val_metrics": val_metrics,
+            "name_metrics": name_metrics,
             "vocabulary": build_vocabulary(&rows),
-            "promoted_at": model.get::<_, String>("promoted_at"),
+            "promoted_at": promoted_at,
         }),
         &[
             ("etag", &format!("\"{version}\"")),

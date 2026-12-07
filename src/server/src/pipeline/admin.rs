@@ -22,25 +22,27 @@
 //! `AuthError::Unavailable` branch.
 //! `require_admin` is the one entry point the handlers use.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::pin::Pin;
 use std::sync::Arc;
 
 use base64::Engine;
 use bytes::Bytes;
 use futures::StreamExt;
+use hoie_database_client::{
+    Bound, Db, DbError, DbResult, Delete, Insert, KeyRange, Query, Row, Timestamp, Uuid, Value,
+    col, count, hours, max, min, now,
+};
 use http_body_util::{BodyExt, StreamBody};
 use hyper::body::Frame;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
-use deadpool_postgres::GenericClient;
 
 use crate::contrib::{internal, log_internal};
-use crate::db::DbPool;
+use crate::db::{DbPool, format_timestamp_us};
 use crate::errors::{ApiError, Body, ErrorCode};
 use crate::pipeline::{
-    checkout, db_error, is_video_id, json_response_headers, normalize_name, r2_client,
-    run_handler,
+    TxError, db_error, is_video_id, json_response_headers, normalize_name, r2_client, run_handler,
 };
 use crate::r2::{MAX_CANONICAL_BLOB_BYTES, R2Error};
 use crate::server::{AppState, BodyError, Request, body_cap_for, read_json_body};
@@ -178,18 +180,21 @@ impl AdminAuthenticator for DbAdminAuthenticator {
                 return Err(Self::unauthenticated());
             };
             let token_hash = hex::encode(Sha256::digest(token.as_bytes()));
-            let client = match checkout(&state.pool).await {
-                Ok(client) => client,
-                Err(error) => return Err(error.into_response()),
-            };
-            let row = match client
+            let row = match state
+                .pool
                 .query_opt(
-                    "SELECT id::text AS id, username, role, refresh_token, \
-                            recheck_at <= now() AS due, \
-                            verified_at > now() - interval '1 hour' AS fresh \
-                     FROM admin_sessions \
-                     WHERE token_hash = $1 AND expires_at > now()",
-                    &[&token_hash],
+                    Query::table("admin_sessions")
+                        .index(
+                            "admin_sessions_token_hash_key",
+                            KeyRange::eq([token_hash.as_str()]),
+                        )
+                        .filter(col("expires_at").gt(now()))
+                        .select("id", col("id"))
+                        .select("username", col("username"))
+                        .select("role", col("role"))
+                        .select("refresh_token", col("refresh_token"))
+                        .select("due", col("recheck_at").le(now()))
+                        .select("fresh", col("verified_at").gt(now() - hours(1))),
                 )
                 .await
             {
@@ -199,13 +204,21 @@ impl AdminAuthenticator for DbAdminAuthenticator {
             let Some(row) = row else {
                 return Err(Self::unauthenticated());
             };
-            let session = AdminSession {
-                id: row.get("id"),
-                username: row.get("username"),
-                role: row.get("role"),
+            let (session, due, fresh, refresh_token) = match (|| -> DbResult<_> {
+                let id: Uuid = row.get("id")?;
+                let session = AdminSession {
+                    id: id.to_string(),
+                    username: row.get("username")?,
+                    role: row.get("role")?,
+                };
+                let due: bool = row.get("due")?;
+                let fresh: bool = row.get("fresh")?;
+                let refresh_token: Option<String> = row.get("refresh_token")?;
+                Ok((session, due, fresh, refresh_token))
+            })() {
+                Ok(parsed) => parsed,
+                Err(error) => return Err(db_error(error).into_response()),
             };
-            let due: bool = row.get("due");
-            let fresh: bool = row.get("fresh");
             if !due {
                 return if session.role == ADMIN_ROLE {
                     Ok(session)
@@ -216,13 +229,13 @@ impl AdminAuthenticator for DbAdminAuthenticator {
             // The access token this session was issued with has expired.
             // No refresher is wired here, so this answers as if the auth
             // service were unreachable (the `AuthError::Unavailable` branch).
-            let refresh_token: Option<String> = row.get("refresh_token");
             if refresh_token.is_none() {
-                let _ = client
-                    .execute(
-                        "DELETE FROM admin_sessions WHERE token_hash = $1",
-                        &[&token_hash],
-                    )
+                let _ = state
+                    .pool
+                    .delete(Delete::from("admin_sessions").index(
+                        "admin_sessions_token_hash_key",
+                        KeyRange::eq([token_hash.as_str()]),
+                    ))
                     .await;
                 return Err(Self::unauthenticated());
             }
@@ -244,7 +257,7 @@ impl AdminAuthenticator for DbAdminAuthenticator {
 // ---------------------------------------------------------------------------
 
 struct Cursor {
-    created_at: String, // created_at as Postgres formats it, microseconds included
+    created_at: String, // UTC RFC 3339 timestamp with microseconds
     id: String,
 }
 
@@ -285,6 +298,7 @@ fn decode_cursor(raw: &str) -> Option<Cursor> {
     {
         return None;
     }
+    Timestamp::parse(created_at)?;
     if !is_video_id(id) {
         return None;
     }
@@ -294,16 +308,7 @@ fn decode_cursor(raw: &str) -> Option<Cursor> {
     })
 }
 
-// The first page's upper bound: every row sorts before it, so one query
-// shape serves every page.
-fn first_page_cursor() -> Cursor {
-    Cursor {
-        created_at: "infinity".to_string(),
-        id: String::new(),
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 struct AdminClip {
     id: String,
     start_frame: i32,
@@ -349,16 +354,27 @@ async fn list_admin_sources(
             serde_json::json!({ "field": "holdout" }),
         ));
     }
-    let mut cursor = first_page_cursor();
-    if let Some(raw) = crate::pipeline::query_param(&request, "cursor") {
-        cursor = decode_cursor(&raw).ok_or_else(|| {
-            ApiError::with_details(
-                ErrorCode::ValidationError,
-                "cursor must be a next_cursor from a previous page",
-                serde_json::json!({ "field": "cursor" }),
-            )
-        })?;
-    }
+    let cursor: Option<(Timestamp, String)> =
+        match crate::pipeline::query_param(&request, "cursor") {
+            None => None,
+            Some(raw) => {
+                let decoded = decode_cursor(&raw).ok_or_else(|| {
+                    ApiError::with_details(
+                        ErrorCode::ValidationError,
+                        "cursor must be a next_cursor from a previous page",
+                        serde_json::json!({ "field": "cursor" }),
+                    )
+                })?;
+                let ts = Timestamp::parse(&decoded.created_at).ok_or_else(|| {
+                    ApiError::with_details(
+                        ErrorCode::ValidationError,
+                        "cursor must be a next_cursor from a previous page",
+                        serde_json::json!({ "field": "cursor" }),
+                    )
+                })?;
+                Some((ts, decoded.id))
+            }
+        };
     let holdout: Option<bool> = match filter.as_str() {
         "all" => None,
         "true" => Some(true),
@@ -366,66 +382,153 @@ async fn list_admin_sources(
     };
     let limit = ADMIN_PAGE_LIMIT;
 
-    let client = checkout(&state.pool).await?;
     // Clip names are the clip's distinct label names; the clips array is
     // ordered by window so the player can list them in playback order.
-    let rows = client
-        .query(
-            "SELECT s.id, \
-                    to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at_iso, \
-                    to_char(s.ingested_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS ingested_at_iso, \
-                    s.frame_count, \
-                    s.sample_rate, \
-                    s.sha256 IS NOT NULL AS ingested, \
-                    s.holdout, \
-                    EXISTS (SELECT 1 FROM data_quarantine q \
-                            WHERE q.source_id = s.id AND q.resolved_at IS NULL) AS quarantined, \
-                    COALESCE(( \
-                      SELECT json_agg(json_build_object( \
-                               'id', c.id, \
-                               'start_frame', c.start_frame, \
-                               'end_frame', c.end_frame, \
-                               'names', COALESCE((SELECT json_agg(DISTINCT l.trick_name ORDER BY l.trick_name) \
-                                                  FROM labels l WHERE l.clip_id = c.id), '[]'::json)) \
-                             ORDER BY c.start_frame, c.end_frame, c.id)::text \
-                      FROM clips c WHERE c.source_id = s.id), '[]') AS clips_json \
-             FROM sources s \
-             WHERE ($1::boolean IS NULL OR s.holdout = $1::boolean) \
-               AND (s.created_at, s.id) < ($2::text::timestamptz, $3::char(64)) \
-             ORDER BY s.created_at DESC, s.id DESC \
-             LIMIT $4",
-            // The cursor timestamp binds as text and is cast in SQL: a
-            // String does not encode as timestamptz even through a bare
-            // ::timestamptz cast, and the first page's "infinity" casts to
-            // Postgres' infinite timestamp, which sorts after every row.
-            &[&holdout, &cursor.created_at, &cursor.id, &(limit + 1)],
-        )
+    let (sources, has_more) = state
+        .pool
+        .read(|tx| async move {
+            let range = match cursor {
+                None => KeyRange::all(),
+                Some((ts, id)) => KeyRange::new(
+                    Bound::excluded([Value::from(ts), Value::from(id)]),
+                    Bound::Unbounded,
+                ),
+            };
+            let mut sources_query = Query::table("sources")
+                .index("sources_created_id_idx", range)
+                .columns([
+                    "id",
+                    "created_at",
+                    "ingested_at",
+                    "frame_count",
+                    "sample_rate",
+                    "sha256",
+                    "holdout",
+                ])
+                .limit((limit + 1) as u64);
+            if let Some(flag) = holdout {
+                sources_query = sources_query.filter(col("holdout").eq(flag));
+            }
+            let source_rows = tx.query(sources_query).await?;
+            let has_more = source_rows.len() as i64 > limit;
+            let page_rows: Vec<Row> = source_rows.into_iter().take(limit as usize).collect();
+            if page_rows.is_empty() {
+                return Ok::<_, DbError>((Vec::new(), false));
+            }
+
+            let mut source_ids: Vec<String> = Vec::with_capacity(page_rows.len());
+            for row in &page_rows {
+                source_ids.push(row.get("id")?);
+            }
+
+            let clip_rows = tx
+                .query(
+                    Query::table("clips")
+                        .index_ranges(
+                            "clips_source_id_idx",
+                            source_ids.iter().map(|id| KeyRange::eq([id.as_str()])),
+                        )
+                        .columns(["id", "source_id", "start_frame", "end_frame"])
+                        .order_by(col("start_frame"))
+                        .order_by(col("end_frame"))
+                        .order_by(col("id")),
+                )
+                .await?;
+
+            let mut clip_ids: Vec<Uuid> = Vec::with_capacity(clip_rows.len());
+            let mut parsed_clips: Vec<(String, Uuid, i32, i32)> =
+                Vec::with_capacity(clip_rows.len());
+            for row in clip_rows {
+                let clip_id: Uuid = row.get("id")?;
+                let source_id: String = row.get("source_id")?;
+                let start_frame: i32 = row.get("start_frame")?;
+                let end_frame: i32 = row.get("end_frame")?;
+                clip_ids.push(clip_id);
+                parsed_clips.push((source_id, clip_id, start_frame, end_frame));
+            }
+
+            let mut names_by_clip: HashMap<Uuid, BTreeSet<String>> = HashMap::new();
+            if !clip_ids.is_empty() {
+                let label_rows = tx
+                    .query(
+                        Query::table("labels")
+                            .index_ranges(
+                                "labels_clip_trick_uniq",
+                                clip_ids.iter().map(|id| KeyRange::eq([*id])),
+                            )
+                            .columns(["clip_id", "trick_name"]),
+                    )
+                    .await?;
+                for row in label_rows {
+                    let clip_id: Uuid = row.get("clip_id")?;
+                    let trick_name: String = row.get("trick_name")?;
+                    names_by_clip.entry(clip_id).or_default().insert(trick_name);
+                }
+            }
+
+            let mut clips_by_source: HashMap<String, Vec<AdminClip>> = HashMap::new();
+            for (source_id, clip_id, start_frame, end_frame) in parsed_clips {
+                let names = names_by_clip
+                    .remove(&clip_id)
+                    .map(|set| set.into_iter().collect())
+                    .unwrap_or_default();
+                clips_by_source
+                    .entry(source_id)
+                    .or_default()
+                    .push(AdminClip {
+                        id: clip_id.to_string(),
+                        start_frame,
+                        end_frame,
+                        names,
+                    });
+            }
+
+            let quarantine_rows = tx
+                .query(
+                    Query::table("data_quarantine")
+                        .index_ranges(
+                            "data_quarantine_open_uniq",
+                            source_ids.iter().map(|id| KeyRange::eq([id.as_str()])),
+                        )
+                        .columns(["source_id"]),
+                )
+                .await?;
+            let mut quarantined_ids: HashSet<String> =
+                HashSet::with_capacity(quarantine_rows.len());
+            for row in quarantine_rows {
+                quarantined_ids.insert(row.get("source_id")?);
+            }
+
+            let mut sources: Vec<AdminSource> = Vec::with_capacity(page_rows.len());
+            for row in page_rows {
+                let id: String = row.get("id")?;
+                let created_at: Timestamp = row.get("created_at")?;
+                let ingested_at: Option<Timestamp> = row.get("ingested_at")?;
+                let sample_rate: f64 = row.get("sample_rate")?;
+                let sha256: Option<String> = row.get("sha256")?;
+                let quarantined = quarantined_ids.contains(&id);
+                let clips = clips_by_source.remove(&id).unwrap_or_default();
+                sources.push(AdminSource {
+                    id,
+                    created_at: format_timestamp_us(created_at),
+                    ingested_at: ingested_at.map(format_timestamp_us),
+                    frame_count: row.get("frame_count")?,
+                    sample_rate: if sample_rate.fract() == 0.0 {
+                        serde_json::json!(sample_rate as i64)
+                    } else {
+                        serde_json::json!(sample_rate)
+                    },
+                    ingested: sha256.is_some(),
+                    holdout: row.get("holdout")?,
+                    quarantined,
+                    clips,
+                });
+            }
+            Ok((sources, has_more))
+        })
         .await
         .map_err(db_error)?;
-    let page = rows.iter().take(limit as usize);
-    let mut sources: Vec<AdminSource> = Vec::new();
-    for row in page {
-        let clips_json: String = row.get("clips_json");
-        let clips: Vec<AdminClip> =
-            serde_json::from_str(&clips_json).map_err(internal)?;
-        let sample_rate: f32 = row.get("sample_rate");
-        sources.push(AdminSource {
-            id: row.get("id"),
-            created_at: row.get("created_at_iso"),
-            ingested_at: row.get("ingested_at_iso"),
-            frame_count: row.get("frame_count"),
-            sample_rate: if sample_rate.fract() == 0.0 {
-                serde_json::json!(sample_rate as i64)
-            } else {
-                serde_json::json!(sample_rate)
-            },
-            ingested: row.get("ingested"),
-            holdout: row.get("holdout"),
-            quarantined: row.get("quarantined"),
-            clips,
-        });
-    }
-    let next_cursor = if rows.len() as i64 > limit {
+    let next_cursor = if has_more {
         sources.last().map(|last| {
             encode_cursor(&Cursor {
                 created_at: last.created_at.clone(),
@@ -520,25 +623,26 @@ async fn get_admin_source_pose(
     if !is_video_id(&source_id) {
         return Err(ApiError::new(ErrorCode::NotFound, "Not found"));
     }
-    let client = checkout(&state.pool).await?;
-    let source = client
+    let source = state
+        .pool
         .query_opt(
-            "SELECT r2_key, sha256 FROM sources WHERE id = $1",
-            &[&source_id],
+            Query::table("sources")
+                .key([source_id.as_str()])
+                .columns(["r2_key", "sha256"]),
         )
         .await
         .map_err(db_error)?;
     let Some(source) = source else {
         return Err(ApiError::new(ErrorCode::NotFound, "Not found"));
     };
-    let sha256: Option<String> = source.get("sha256");
+    let sha256: Option<String> = source.get("sha256").map_err(db_error)?;
     if sha256.is_none() {
         return Err(ApiError::new(
             ErrorCode::BlobMissing,
             "The pose blob is not ingested yet",
         ));
     }
-    let r2_key: String = source.get("r2_key");
+    let r2_key: String = source.get("r2_key").map_err(db_error)?;
     let stream = match r2_client(&state)
         .get_stream(&r2_key, Some(MAX_CANONICAL_BLOB_BYTES))
         .await
@@ -625,20 +729,21 @@ struct Mapping {
 /// normalized canonical at any version that no raw spells, mapped to
 /// itself, as the export's fallback reaches it. One entry per normalized
 /// name, so `resolver` matches `COALESCE(raw_map, canonical_map)`.
-async fn current_mappings<C: GenericClient>(client: &C) -> Result<Vec<Mapping>, ApiError> {
-    let rows = client
+async fn current_mappings(db: &impl Db) -> DbResult<Vec<Mapping>> {
+    let rows = db
         .query(
-            "SELECT raw, canonical FROM label_taxonomy ORDER BY taxonomy_version DESC, raw",
-            &[],
+            Query::table("label_taxonomy")
+                .columns(["raw", "canonical"])
+                .order_by(col("taxonomy_version").desc())
+                .order_by(col("raw")),
         )
-        .await
-        .map_err(db_error)?;
+        .await?;
     let mut by_raw: Vec<Mapping> = Vec::new();
     let mut by_raw_keys: Vec<String> = Vec::new();
     let mut canonicals: Vec<(String, String)> = Vec::new();
-    for row in &rows {
-        let raw: String = row.get("raw");
-        let canonical: String = row.get("canonical");
+    for row in rows {
+        let raw: String = row.get("raw")?;
+        let canonical: String = row.get("canonical")?;
         let raw_key = normalize_name(&raw);
         if !by_raw_keys.contains(&raw_key) {
             by_raw_keys.push(raw_key);
@@ -695,25 +800,32 @@ pub struct SynonymCandidate {
 /// them when one is given (null: all). Counts only, never an account hash.
 pub async fn list_synonym_candidates(
     pool: &DbPool,
-    min: i64,
+    min_accounts: i64,
     limit: Option<i64>,
 ) -> Result<Vec<SynonymCandidate>, ApiError> {
-    let client = checkout(pool).await?;
-    // LIMIT NULL is no limit.
-    let rows = client
-        .query(
-            "SELECT min(name) AS name, min(same_as) AS same_as, count(DISTINCT account_hash)::int AS accounts, \
-                    to_char(min(submitted_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS first_submitted_at \
-             FROM synonym_candidates \
-             GROUP BY lower(name), lower(same_as) \
-             HAVING count(DISTINCT account_hash) >= $1 \
-             ORDER BY accounts DESC, lower(name), lower(same_as) \
-             LIMIT $2",
-            &[&min, &limit],
-        )
+    // `synonym_candidates_pair_account_uniq` guarantees distinct `account_hash`
+    // per `(lower(name), lower(same_as))`, so `count()` is exact.
+    let (rows, mappings) = pool
+        .read(|tx| async move {
+            let mut query = Query::table("synonym_candidates")
+                .group_by([col("name").lower(), col("same_as").lower()])
+                .having(count().ge(min_accounts))
+                .select("name", min(col("name")))
+                .select("same_as", min(col("same_as")))
+                .select("accounts", count())
+                .select("first_submitted_at", min(col("submitted_at")))
+                .order_by(col("accounts").desc())
+                .order_by(col("name").lower())
+                .order_by(col("same_as").lower());
+            if let Some(limit) = limit {
+                query = query.limit(limit.max(0) as u64);
+            }
+            let rows = tx.query(query).await?;
+            let mappings = current_mappings(&tx).await?;
+            Ok::<_, DbError>((rows, mappings))
+        })
         .await
         .map_err(db_error)?;
-    let mappings = current_mappings(&client).await?;
     let resolve = resolver(&mappings);
     let spelled: HashMap<String, String> = mappings
         .iter()
@@ -728,21 +840,22 @@ pub async fn list_synonym_candidates(
         let key = resolve.get(&normalize_name(name))?;
         Some(spelled.get(key).cloned().unwrap_or_else(|| key.clone()))
     };
-    Ok(rows
-        .iter()
-        .map(|row| {
-            let name: String = row.get("name");
-            let same_as: String = row.get("same_as");
-            SynonymCandidate {
+    rows.into_iter()
+        .map(|row| -> DbResult<SynonymCandidate> {
+            let name: String = row.get("name")?;
+            let same_as: String = row.get("same_as")?;
+            let first_submitted_at: Timestamp = row.get("first_submitted_at")?;
+            Ok(SynonymCandidate {
                 name_canonical: canonical(&name),
                 same_as_canonical: canonical(&same_as),
                 name,
                 same_as,
-                accounts: row.get("accounts"),
-                first_submitted_at: row.get("first_submitted_at"),
-            }
+                accounts: row.get("accounts")?,
+                first_submitted_at: format_timestamp_us(first_submitted_at),
+            })
         })
-        .collect())
+        .collect::<DbResult<Vec<_>>>()
+        .map_err(db_error)
 }
 
 /// `GET /api/admin/synonyms?min=N` — what `bun run labels:synonyms` lists,
@@ -833,127 +946,122 @@ pub enum MergeOutcome {
 /// added under it, and an `into` it lacks becomes a canonical of its own.
 /// Then the candidates the merge settles are dropped: names now in the
 /// vocabulary, and pairs now one trick. Both names come normalized
-/// (`read_merge_names`). One transaction, serialized with every other version
-/// bump by the table lock `labels:promote` also takes.
+/// (`read_merge_names`). One exclusive transaction, serialized with every
+/// other version bump.
 pub async fn merge_labels(
     pool: &DbPool,
     name: &str,
     into: &str,
 ) -> Result<MergeOutcome, ApiError> {
-    let mut client = checkout(pool).await?;
-    let tx = client.transaction().await.map_err(db_error)?;
-    tx.execute("LOCK TABLE label_taxonomy IN SHARE ROW EXCLUSIVE MODE", &[])
-        .await
-        .map_err(db_error)?;
-    let mappings = current_mappings(&tx).await?;
-    let resolve = resolver(&mappings);
-    let target = resolve.get(into).cloned();
-    let target_canonical = match &target {
-        None => into.to_string(),
-        Some(target) => mappings
-            .iter()
-            .find(|mapping| normalize_name(&mapping.canonical) == *target)
-            .map(|mapping| mapping.canonical.clone())
-            .unwrap_or_else(|| target.clone()),
-    };
-    let source = resolve.get(name).cloned();
-    if let Some(source) = &source {
-        if Some(source) == target.as_ref() {
-            return Ok(MergeOutcome::AlreadyOne {
-                name: name.to_string(),
-                canonical: target_canonical,
-            });
+    pool.exclusive(|tx| async move {
+        let mappings = current_mappings(&tx).await?;
+        let resolve = resolver(&mappings);
+        let target = resolve.get(into).cloned();
+        let target_canonical = match &target {
+            None => into.to_string(),
+            Some(target) => mappings
+                .iter()
+                .find(|mapping| normalize_name(&mapping.canonical) == *target)
+                .map(|mapping| mapping.canonical.clone())
+                .unwrap_or_else(|| target.clone()),
+        };
+        let source = resolve.get(name).cloned();
+        if let Some(source) = &source {
+            if Some(source) == target.as_ref() {
+                return Ok::<_, TxError>(MergeOutcome::AlreadyOne {
+                    name: name.to_string(),
+                    canonical: target_canonical,
+                });
+            }
         }
-    }
-    let moved: Vec<String> = match &source {
-        None => vec![name.to_string()],
-        Some(source) => mappings
-            .iter()
-            .filter(|mapping| normalize_name(&mapping.canonical) == *source)
-            .map(|mapping| mapping.raw.clone())
-            .collect(),
-    };
-    let added: Vec<String> = if target.is_none() {
-        vec![into.to_string()]
-    } else {
-        Vec::new()
-    };
-    let version_row = tx
-        .query_one(
-            "SELECT max(taxonomy_version) + 1 AS version FROM label_taxonomy",
-            &[],
-        )
-        .await
-        .map_err(db_error)?;
-    // max() over an INTEGER column stays INTEGER (verified against
-    // Postgres: pg_typeof(max(taxonomy_version) + 1) is integer).
-    let version: Option<i32> = version_row.get("version");
-    let Some(version) = version else {
-        return Err(internal("label_taxonomy is empty"));
-    };
-    for raw in &moved {
-        tx.execute(
-            "INSERT INTO label_taxonomy (raw, canonical, taxonomy_version) VALUES ($1, $2, $3)",
-            &[raw, &target_canonical, &version],
-        )
-        .await
-        .map_err(db_error)?;
-    }
-    for raw in &added {
-        tx.execute(
-            "INSERT INTO label_taxonomy (raw, canonical, taxonomy_version) VALUES ($1, $2, $3)",
-            &[raw, raw, &version],
-        )
-        .await
-        .map_err(db_error)?;
-    }
-    let mut candidates = 0usize;
-    for raw in moved.iter().chain(added.iter()) {
-        let rows = tx
-            .query(
-                "DELETE FROM label_candidates WHERE lower(name) = $1 RETURNING 1",
-                &[&normalize_name(raw)],
+        let moved: Vec<String> = match &source {
+            None => vec![name.to_string()],
+            Some(source) => mappings
+                .iter()
+                .filter(|mapping| normalize_name(&mapping.canonical) == *source)
+                .map(|mapping| mapping.raw.clone())
+                .collect(),
+        };
+        let added: Vec<String> = if target.is_none() {
+            vec![into.to_string()]
+        } else {
+            Vec::new()
+        };
+        let version_row = tx
+            .query_one(
+                Query::table("label_taxonomy")
+                    .select("version", max(col("taxonomy_version"))),
             )
-            .await
-            .map_err(db_error)?;
-        candidates += rows.len();
-    }
-    let after = resolver(&current_mappings(&tx).await?);
-    let pairs = tx
-        .query(
-            "SELECT DISTINCT lower(name) AS name, lower(same_as) AS same_as FROM synonym_candidates",
-            &[],
-        )
-        .await
-        .map_err(db_error)?;
-    let mut synonyms = 0usize;
-    for pair in &pairs {
-        let pair_name: String = pair.get("name");
-        let pair_same_as: String = pair.get("same_as");
-        let trick = after.get(&normalize_name(&pair_name));
-        if trick.is_none() || trick != after.get(&normalize_name(&pair_same_as)) {
-            continue;
+            .await?;
+        let max_version: Option<i32> = version_row.get("version")?;
+        let Some(max_version) = max_version else {
+            return Err(TxError::Api(internal("label_taxonomy is empty")));
+        };
+        let version = max_version + 1;
+        for raw in &moved {
+            tx.insert(
+                Insert::into("label_taxonomy")
+                    .set("raw", raw.as_str())
+                    .set("canonical", target_canonical.as_str())
+                    .set("taxonomy_version", version),
+            )
+            .await?;
         }
-        let rows = tx
-            .query(
-                "DELETE FROM synonym_candidates \
-                 WHERE lower(name) = $1 AND lower(same_as) = $2 \
-                 RETURNING 1",
-                &[&pair_name, &pair_same_as],
+        for raw in &added {
+            tx.insert(
+                Insert::into("label_taxonomy")
+                    .set("raw", raw.as_str())
+                    .set("canonical", raw.as_str())
+                    .set("taxonomy_version", version),
             )
-            .await
-            .map_err(db_error)?;
-        synonyms += rows.len();
-    }
-    tx.commit().await.map_err(db_error)?;
-    Ok(MergeOutcome::Merged {
-        name: name.to_string(),
-        canonical: target_canonical,
-        taxonomy_version: version,
-        remapped: moved.len(),
-        synonyms_dropped: synonyms,
-        candidates_dropped: candidates,
+            .await?;
+        }
+        let mut candidates = 0usize;
+        for raw in moved.iter().chain(added.iter()) {
+            let deleted = tx
+                .delete(Delete::from("label_candidates").index(
+                    "label_candidates_name_account_uniq",
+                    KeyRange::eq([normalize_name(raw)]),
+                ))
+                .await?;
+            candidates += deleted.affected() as usize;
+        }
+        let after = resolver(&current_mappings(&tx).await?);
+        let pairs = tx
+            .query(
+                Query::table("synonym_candidates")
+                    .select("name", col("name").lower())
+                    .select("same_as", col("same_as").lower())
+                    .distinct(),
+            )
+            .await?;
+        let mut synonyms = 0usize;
+        for pair in pairs {
+            let pair_name: String = pair.get("name")?;
+            let pair_same_as: String = pair.get("same_as")?;
+            let trick = after.get(&normalize_name(&pair_name));
+            if trick.is_none() || trick != after.get(&normalize_name(&pair_same_as)) {
+                continue;
+            }
+            let deleted = tx
+                .delete(Delete::from("synonym_candidates").index(
+                    "synonym_candidates_pair_account_uniq",
+                    KeyRange::eq([pair_name.as_str(), pair_same_as.as_str()]),
+                ))
+                .await?;
+            synonyms += deleted.affected() as usize;
+        }
+        Ok(MergeOutcome::Merged {
+            name: name.to_string(),
+            canonical: target_canonical,
+            taxonomy_version: version,
+            remapped: moved.len(),
+            synonyms_dropped: synonyms,
+            candidates_dropped: candidates,
+        })
     })
+    .await
+    .map_err(ApiError::from)
 }
 
 /// `POST /api/admin/merges {"name", "same_as"}` — the

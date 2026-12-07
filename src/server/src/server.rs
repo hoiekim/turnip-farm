@@ -1098,6 +1098,7 @@ pub async fn run() -> anyhow::Result<()> {
         poller.abort();
     }
     in_flight.wait_until_empty().await;
+    state.pool.close();
     drop(state);
     Ok(())
 }
@@ -1251,7 +1252,7 @@ mod tests {
         let mut env = HashMap::new();
         env.insert(
             "DATABASE_URL".to_string(),
-            "postgres://postgres:postgres@127.0.0.1:1/farm".to_string(),
+            "database://turnip:secret@127.0.0.1:1/farm".to_string(),
         );
         // The config is only read for its client dir and rate limits here;
         // the pool is never used, so the database need not exist.
@@ -1281,7 +1282,7 @@ mod tests {
         };
         Arc::new(AppState {
             config: Arc::new(config),
-            pool: create_pool("postgres://postgres:postgres@127.0.0.1:1/farm").unwrap(),
+            pool: create_pool("database://turnip:secret@127.0.0.1:1/farm").unwrap(),
             http_client: build_http_client(),
             admin_http_client: build_admin_http_client(),
             limits: RateLimits::new(vec![]),

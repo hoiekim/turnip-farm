@@ -12,6 +12,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use hoie_database_client::{Bound, Db, DbError, Delete, KeyRange, Query, col};
 use http::StatusCode;
 use hyper::Response;
 
@@ -19,6 +20,7 @@ use crate::auth::apple::{self, AppleError};
 use crate::auth::sessions::authenticate_client;
 use crate::auth::tokens::{candidate_account_hash, decrypt_refresh_token, derive_candidate_key};
 use crate::contrib::{internal, log_internal};
+use crate::db::sub_calendar_months;
 use crate::errors::{empty, ApiError, Body, ErrorCode};
 use crate::r2::client::R2Client;
 use crate::r2::{staging_key_for, R2Config};
@@ -123,17 +125,18 @@ pub async fn delete_account(state: &AppState, user_id: &str) -> anyhow::Result<A
 }
 
 async fn read_refresh_token(state: &AppState, user_id: &str) -> anyhow::Result<Option<Vec<u8>>> {
-    let client = state.pool.get().await?;
-    let row = client
+    let row = state
+        .pool
         .query_opt(
-            "SELECT apple_refresh_token FROM users WHERE id = $1",
-            &[&user_id],
+            Query::table("users")
+                .key([user_id])
+                .columns(["apple_refresh_token"]),
         )
         .await?;
-    Ok(match row {
-        Some(row) => row.get::<_, Option<Vec<u8>>>(0),
-        None => None,
-    })
+    match row {
+        Some(mut row) => Ok(row.take::<Option<Vec<u8>>>("apple_refresh_token")?),
+        None => Ok(None),
+    }
 }
 
 /// Steps 2–3 of `DELETE /api/account`, shared with the `account-deleted`
@@ -146,52 +149,58 @@ async fn read_refresh_token(state: &AppState, user_id: &str) -> anyhow::Result<O
 /// consents and reports (§3).
 pub async fn delete_account_data(state: &AppState, user_id: &str) -> anyhow::Result<()> {
     let r2 = r2_client(state);
-    // The source list is read and the checkout released before any R2
-    // delete runs: the blob deletes are network I/O, and holding a
-    // pooled connection across them while a second checkout follows
-    // would hold two connections at once.
-    let rows: Vec<(String, String)> = {
-        let client = state.pool.get().await?;
-        let rows = client
-            .query(
-                "SELECT s.id, s.r2_key
-                 FROM source_attribution a
-                 JOIN sources s ON s.id = a.source_id
-                 WHERE a.user_id = $1",
-                &[&user_id],
-            )
-            .await?;
-        rows.iter()
-            .map(|row| (row.get::<_, String>(0), row.get::<_, String>(1)))
-            .collect()
-    };
+    // Read the source list before any R2 delete runs so no database
+    // connection is held across blob-store network I/O.
+    let rows: Vec<(String, String)> = state
+        .pool
+        .query(
+            Query::table("source_attribution")
+                .alias("a")
+                .index("source_attribution_user_id_idx", KeyRange::eq([user_id]))
+                .join(Query::table("sources").alias("s").key([col("a.source_id")]))
+                .select("id", col("s.id"))
+                .select("r2_key", col("s.r2_key")),
+        )
+        .await?
+        .map()?;
     for (source_id, r2_key) in &rows {
         r2.delete_object(r2_key).await?;
         r2.delete_object(&staging_key_for(source_id)).await?;
     }
     let candidate_key = derive_candidate_key(&state.config.apple.refresh_token_key);
     let account_hash = candidate_account_hash(&candidate_key, user_id);
-    let mut client = state.pool.get().await?;
-    let tx = client.transaction().await?;
-    tx.execute(
-        "DELETE FROM sources
-         WHERE id IN (SELECT source_id FROM source_attribution WHERE user_id = $1)",
-        &[&user_id],
-    )
-    .await?;
-    tx.execute(
-        "DELETE FROM label_candidates WHERE account_hash = $1",
-        &[&account_hash],
-    )
-    .await?;
-    tx.execute(
-        "DELETE FROM synonym_candidates WHERE account_hash = $1",
-        &[&account_hash],
-    )
-    .await?;
-    tx.execute("DELETE FROM users WHERE id = $1", &[&user_id])
+    let account_hash = account_hash.as_str();
+    state
+        .pool
+        .transaction(|tx| async move {
+            let source_ids: Vec<String> = tx
+                .query(
+                    Query::table("source_attribution")
+                        .index("source_attribution_user_id_idx", KeyRange::eq([user_id]))
+                        .columns(["source_id"]),
+                )
+                .await?
+                .column()?;
+            if !source_ids.is_empty() {
+                tx.delete(Delete::rows(
+                    Query::table("sources").keys(source_ids.iter().map(|id| [id.as_str()])),
+                ))
+                .await?;
+            }
+            tx.delete(Delete::from("label_candidates").index(
+                "label_candidates_account_hash_idx",
+                KeyRange::eq([account_hash]),
+            ))
+            .await?;
+            tx.delete(Delete::from("synonym_candidates").index(
+                "synonym_candidates_account_hash_idx",
+                KeyRange::eq([account_hash]),
+            ))
+            .await?;
+            tx.delete(Delete::from("users").key([user_id])).await?;
+            Ok::<_, DbError>(())
+        })
         .await?;
-    tx.commit().await?;
     Ok(())
 }
 
@@ -208,23 +217,30 @@ pub const IDLE_ACCOUNT_BATCH: i64 = 100;
 pub async fn delete_idle_accounts(state: &AppState) -> (usize, usize) {
     let mut deleted = 0;
     let mut failed = 0;
-    let mut idle: Vec<String> = match state.pool.get().await {
-        Ok(client) => match client
-            .query(
-                "SELECT id FROM users
-                 WHERE last_active_at < now() - make_interval(months => $1)
-                 ORDER BY last_active_at, id
-                 LIMIT $2",
-                &[&IDLE_ACCOUNT_MONTHS, &IDLE_ACCOUNT_BATCH],
-            )
-            .await
-        {
-            Ok(rows) => rows.iter().map(|row| row.get::<_, String>(0)).collect(),
-            Err(error) => {
-                eprintln!("idle-account lookup failed: {error}");
-                return (0, 0);
-            }
-        },
+    let cutoff = match state.pool.now().await {
+        Ok(now) => sub_calendar_months(now, IDLE_ACCOUNT_MONTHS as u32),
+        Err(error) => {
+            eprintln!("idle-account lookup failed: {error}");
+            return (0, 0);
+        }
+    };
+    let mut idle: Vec<String> = match state
+        .pool
+        .query(
+            Query::table("users")
+                .index(
+                    "users_last_active_at_idx",
+                    KeyRange::new(Bound::Unbounded, Bound::excluded([cutoff])),
+                )
+                .columns(["id"])
+                .order_by(col("last_active_at"))
+                .order_by(col("id"))
+                .limit(IDLE_ACCOUNT_BATCH as u64),
+        )
+        .await
+        .and_then(|rows| rows.column::<String>())
+    {
+        Ok(ids) => ids,
         Err(error) => {
             eprintln!("idle-account lookup failed: {error}");
             return (0, 0);

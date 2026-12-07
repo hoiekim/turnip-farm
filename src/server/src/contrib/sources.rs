@@ -7,14 +7,18 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use hoie_database_client::{
+    Db, DbError, Delete, Insert, KeyRange, PRIMARY, Query, Timestamp, Update, Uuid, col, excluded,
+    now,
+};
 use http::StatusCode;
+use hyper::Response;
 use serde_json::{json, Value};
 
+use crate::db::format_timestamp_ms;
 use crate::errors::{json_response, ApiError, Body, ErrorCode};
-use crate::pipeline::db_error;
 use crate::r2::{canonical_key_for, staging_key_for};
 use crate::server::{AppState, Request, MAX_JSON_BODY_BYTES};
-use hyper::Response;
 
 use super::consent::require_consent;
 use super::region::{invalid_storefront_country, refuse_storefront};
@@ -22,8 +26,8 @@ use super::validate::{
     as_js_integer, is_source_key, is_source_key_value, is_video_id, is_video_id_value,
 };
 use super::{
-    authenticate_client, empty_response, invalid, json_ok, log_internal, not_found,
-    parse_body_lenient, pool_client, r2_client, sha256_hex, take_user_rate_limit, to_iso_ms,
+    authenticate_client, db_error, empty_response, invalid, json_ok, log_internal, not_found,
+    parse_body_lenient, pool, r2_client, sha256_hex, take_user_rate_limit, to_iso_ms,
 };
 
 fn source_key_hash(req: &Request) -> Option<String> {
@@ -32,6 +36,17 @@ fn source_key_hash(req: &Request) -> Option<String> {
         Some(sha256_hex(key))
     } else {
         None
+    }
+}
+
+enum RegisterError {
+    AlreadyClaimed,
+    Db(DbError),
+}
+
+impl From<DbError> for RegisterError {
+    fn from(error: DbError) -> Self {
+        RegisterError::Db(error)
     }
 }
 
@@ -93,68 +108,82 @@ pub async fn handle_register_source(state: Arc<AppState>, mut req: Request) -> R
 
     let key_hash = sha256_hex(source_key);
     let r2_key = canonical_key_for(video_id);
-    let mut client = match pool_client(&state).await {
-        Ok(client) => client,
-        Err(error) => return error.into_response(),
-    };
-    let tx = match client.transaction().await {
-        Ok(tx) => tx,
-        Err(error) => return db_error(error).into_response(),
-    };
     // §4: full replace on re-contribution, except ownership (first writer
-    // wins) and sha256 (owned by ingest). No row → claimed under another
-    // key → 409.
-    let row = tx
-        .query_opt(
-            "INSERT INTO sources \
-               (id, source_key_hash, frame_count, sample_rate, keypoint_format, r2_key, updated_at) \
-             VALUES ($1, $2, $3, $4, 'tkp1', $5, now()) \
-             ON CONFLICT (id) DO UPDATE SET \
-               frame_count = EXCLUDED.frame_count, \
-               sample_rate = EXCLUDED.sample_rate, \
-               keypoint_format = EXCLUDED.keypoint_format, \
-               r2_key = EXCLUDED.r2_key, \
-               updated_at = now() \
-             WHERE sources.source_key_hash = EXCLUDED.source_key_hash \
-             RETURNING (xmax = 0) AS inserted, sha256",
-            &[
-                &video_id,
-                &key_hash,
-                &(frame_count as i32),
-                &(sample_rate as f32),
-                &r2_key,
-            ],
-        )
+    // wins) and sha256 / ingested_at (owned by ingest). Existing row under
+    // another key → 409.
+    let video_id_owned = video_id.to_string();
+    let key_hash_owned = key_hash.clone();
+    let r2_key_owned = r2_key.clone();
+    let user_id_owned = user_id.clone();
+    let result = pool(&state)
+        .transaction(move |tx| {
+            let video_id = video_id_owned.clone();
+            let key_hash = key_hash_owned.clone();
+            let r2_key = r2_key_owned.clone();
+            let user_id = user_id_owned.clone();
+            async move {
+                let existing = tx.get("sources", [video_id.as_str()]).await?;
+                let (inserted, sha256) = match existing {
+                    None => {
+                        tx.insert(
+                            Insert::into("sources")
+                                .set("id", video_id.as_str())
+                                .set("source_key_hash", key_hash.as_str())
+                                .set("frame_count", frame_count)
+                                .set("sample_rate", sample_rate)
+                                .set("keypoint_format", "tkp1")
+                                .set("r2_key", r2_key.as_str())
+                                .set("updated_at", now()),
+                        )
+                        .await?;
+                        (true, None)
+                    }
+                    Some(row) => {
+                        let stored_hash: String = row.get("source_key_hash")?;
+                        if stored_hash != key_hash {
+                            return Err(RegisterError::AlreadyClaimed);
+                        }
+                        let sha256: Option<String> = row.get("sha256")?;
+                        tx.update(
+                            Update::table("sources")
+                                .key([video_id.as_str()])
+                                .set("frame_count", frame_count)
+                                .set("sample_rate", sample_rate)
+                                .set("keypoint_format", "tkp1")
+                                .set("r2_key", r2_key.as_str())
+                                .set("updated_at", now()),
+                        )
+                        .await?;
+                        (false, sha256)
+                    }
+                };
+                tx.insert(
+                    Insert::into("source_attribution")
+                        .set("source_id", video_id.as_str())
+                        .set("user_id", user_id.as_str())
+                        .on_conflict_update(PRIMARY)
+                        .update("user_id", excluded("user_id"))
+                        .update("attributed_at", now()),
+                )
+                .await?;
+                Ok::<_, RegisterError>((inserted, sha256))
+            }
+        })
         .await;
-    let row = match row {
-        Ok(row) => row,
-        Err(error) => return db_error(error).into_response(),
+    let (inserted, sha256) = match result {
+        Ok(pair) => pair,
+        Err(RegisterError::AlreadyClaimed) => {
+            return ApiError::new(
+                ErrorCode::SourceAlreadyClaimed,
+                "This source is already claimed under another key",
+            )
+            .into_response();
+        }
+        Err(RegisterError::Db(error)) => return db_error(error).into_response(),
     };
-    let Some(row) = row else {
-        return ApiError::new(
-            ErrorCode::SourceAlreadyClaimed,
-            "This source is already claimed under another key",
-        )
-        .into_response();
-    };
-    let inserted: bool = row.get("inserted");
-    let sha256: Option<String> = row.get("sha256");
-    if let Err(error) = tx
-        .execute(
-            "INSERT INTO source_attribution (source_id, user_id) VALUES ($1, $2) \
-             ON CONFLICT (source_id) DO UPDATE SET user_id = EXCLUDED.user_id, attributed_at = now()",
-            &[&video_id, &user_id],
-        )
-        .await
-    {
-        return db_error(error).into_response();
-    }
-    if let Err(error) = tx.commit().await {
-        return db_error(error).into_response();
-    }
 
-    // Cross-PR contract with the ingest worker: the presigned upload URL
-    // MUST target the staging key it polls.
+    // Contract with the ingest worker: the presigned upload URL MUST target
+    // the staging key it polls.
     let upload = r2_client(&state).presign_put(&staging_key_for(video_id));
     json_response(
         if inserted {
@@ -174,8 +203,8 @@ pub async fn handle_register_source(state: Arc<AppState>, mut req: Request) -> R
 
 struct ClipRow {
     id: String,
-    start_frame: i32,
-    end_frame: i32,
+    start_frame: i64,
+    end_frame: i64,
     auto_detected: bool,
     proposal_model_version: Option<String>,
     suggested_names: Vec<String>,
@@ -197,117 +226,155 @@ pub async fn handle_get_source(state: Arc<AppState>, req: Request) -> Response<B
     let Some(key_hash) = source_key_hash(&req) else {
         return not_found().into_response();
     };
-    let client = match pool_client(&state).await {
-        Ok(client) => client,
-        Err(error) => return error.into_response(),
-    };
-    let source = client
-        .query_opt(
-            "SELECT id, frame_count, sample_rate, keypoint_format, sha256, \
-             to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-             to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
-             FROM sources WHERE id = $1 AND source_key_hash = $2",
-            &[&source_id, &key_hash],
-        )
-        .await;
-    let source = match source {
-        Ok(Some(row)) => row,
-        Ok(None) => return not_found().into_response(),
-        Err(error) => return db_error(error).into_response(),
-    };
 
-    let rows = client
-        .query(
-            "SELECT c.id::text AS id, c.start_frame, c.end_frame, c.auto_detected, \
-             c.proposal_model_version, c.suggested_names, c.suggestions_withheld, \
-             l.trick_name, l.origin, l.taxonomy_version, \
-             to_char(l.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS label_created_at \
-             FROM clips c LEFT JOIN labels l ON l.clip_id = c.id \
-             WHERE c.source_id = $1 \
-             ORDER BY c.created_at, c.id, l.created_at, lower(l.trick_name)",
-            &[&source_id],
-        )
-        .await;
-    let rows = match rows {
-        Ok(rows) => rows,
-        Err(error) => return db_error(error).into_response(),
-    };
-    let mut clips: Vec<ClipRow> = Vec::new();
-    // Clip id → position in `clips`, so the per-row lookup is
-    // constant-time instead of scanning the clips once per joined row.
-    let mut clip_index: HashMap<String, usize> = HashMap::new();
-    for r in &rows {
-        let id: String = r.get("id");
-        let idx = match clip_index.get(&id) {
-            Some(&idx) => idx,
-            None => {
-                clip_index.insert(id.clone(), clips.len());
-                clips.push(ClipRow {
-                    id,
-                    start_frame: r.get("start_frame"),
-                    end_frame: r.get("end_frame"),
-                    auto_detected: r.get("auto_detected"),
-                    proposal_model_version: r.get("proposal_model_version"),
-                    suggested_names: r.get("suggested_names"),
-                    suggestions_withheld: r.get("suggestions_withheld"),
-                    labels: Vec::new(),
-                });
-                clips.len() - 1
+    let source_id_ref = source_id.as_str();
+    let key_hash_ref = key_hash.as_str();
+    let loaded = pool(&state)
+        .read(|tx| async move {
+            let source = tx
+                .query_opt(
+                    Query::table("sources")
+                        .key([source_id_ref])
+                        .filter(col("source_key_hash").eq(key_hash_ref))
+                        .columns([
+                            "id",
+                            "frame_count",
+                            "sample_rate",
+                            "keypoint_format",
+                            "sha256",
+                            "created_at",
+                            "updated_at",
+                        ]),
+                )
+                .await?;
+            let Some(source) = source else {
+                return Ok::<_, DbError>(None);
+            };
+
+            let rows = tx
+                .query(
+                    Query::table("clips")
+                        .alias("c")
+                        .index("clips_source_id_idx", KeyRange::eq([source_id_ref]))
+                        .left_join(
+                            Query::table("labels")
+                                .alias("l")
+                                .index("labels_clip_trick_uniq", KeyRange::eq([col("c.id")])),
+                        )
+                        .select("id", col("c.id"))
+                        .select("start_frame", col("c.start_frame"))
+                        .select("end_frame", col("c.end_frame"))
+                        .select("auto_detected", col("c.auto_detected"))
+                        .select("proposal_model_version", col("c.proposal_model_version"))
+                        .select("suggested_names", col("c.suggested_names"))
+                        .select("suggestions_withheld", col("c.suggestions_withheld"))
+                        .select("trick_name", col("l.trick_name"))
+                        .select("origin", col("l.origin"))
+                        .select("taxonomy_version", col("l.taxonomy_version"))
+                        .select("label_created_at", col("l.created_at"))
+                        .order_by(col("c.created_at").asc())
+                        .order_by(col("c.id").asc())
+                        .order_by(col("l.created_at").asc())
+                        .order_by(col("l.trick_name").lower().asc()),
+                )
+                .await?;
+
+            let mut clips: Vec<ClipRow> = Vec::new();
+            // Clip id → position in `clips`, so the per-row lookup is
+            // constant-time instead of scanning the clips once per joined row.
+            let mut clip_index: HashMap<String, usize> = HashMap::new();
+            for r in &rows {
+                let id = r.get::<Uuid>("id")?.to_string();
+                let idx = match clip_index.get(&id) {
+                    Some(&idx) => idx,
+                    None => {
+                        clip_index.insert(id.clone(), clips.len());
+                        clips.push(ClipRow {
+                            id,
+                            start_frame: r.get("start_frame")?,
+                            end_frame: r.get("end_frame")?,
+                            auto_detected: r.get("auto_detected")?,
+                            proposal_model_version: r.get("proposal_model_version")?,
+                            suggested_names: r.get("suggested_names")?,
+                            suggestions_withheld: r.get("suggestions_withheld")?,
+                            labels: Vec::new(),
+                        });
+                        clips.len() - 1
+                    }
+                };
+                if let Some(trick_name) = r.get::<Option<String>>("trick_name")? {
+                    let label_created_at = r
+                        .get::<Option<Timestamp>>("label_created_at")?
+                        .map(format_timestamp_ms);
+                    clips[idx].labels.push(json!({
+                        "name": trick_name,
+                        "origin": r.get::<String>("origin")?,
+                        "taxonomy_version": r.get::<i64>("taxonomy_version")?,
+                        "created_at": label_created_at,
+                    }));
+                }
             }
-        };
-        if let Some(trick_name) = r.get::<_, Option<String>>("trick_name") {
-            clips[idx].labels.push(json!({
-                "name": trick_name,
-                "origin": r.get::<_, String>("origin"),
-                "taxonomy_version": r.get::<_, i32>("taxonomy_version"),
-                "created_at": r.get::<_, Option<String>>("label_created_at"),
-            }));
-        }
-    }
 
-    // The impact read (§7.3, §1.2.20): promoted model versions whose
-    // training set held this source, oldest first; [] until a model
-    // trains on it. Promoted = non-null promoted_at.
-    let trained = client
-        .query(
-            "SELECT m.version FROM model_training_sources mts \
-             JOIN models m ON m.version = mts.model_version \
-             WHERE mts.source_id = $1 AND m.promoted_at IS NOT NULL \
-             ORDER BY m.promoted_at ASC",
-            &[&source_id],
-        )
+            // The impact read (§7.3, §1.2.20): promoted model versions whose
+            // training set held this source, oldest first; [] until a model
+            // trains on it. Promoted = non-null promoted_at.
+            let trained_rows = tx
+                .query(
+                    Query::table("model_training_sources")
+                        .alias("mts")
+                        .range(KeyRange::eq([source_id_ref]))
+                        .join(
+                            Query::table("models")
+                                .alias("m")
+                                .index(
+                                    "models_version_key",
+                                    KeyRange::eq([col("mts.model_version")]),
+                                )
+                                .filter(col("m.promoted_at").is_not_null()),
+                        )
+                        .order_by(col("m.promoted_at").asc())
+                        .select("version", col("m.version")),
+                )
+                .await?;
+            let mut trained = Vec::with_capacity(trained_rows.len());
+            for r in &trained_rows {
+                trained.push(r.get::<String>("version")?);
+            }
+
+            let sample_rate: f64 = source.get("sample_rate")?;
+            let created_at = format_timestamp_ms(source.get::<Timestamp>("created_at")?);
+            let updated_at = format_timestamp_ms(source.get::<Timestamp>("updated_at")?);
+            let payload = json!({
+                "source": {
+                    "id": source.get::<String>("id")?,
+                    "frame_count": source.get::<i64>("frame_count")?,
+                    "sample_rate": sample_rate,
+                    "keypoint_format": source.get::<String>("keypoint_format")?,
+                    "sha256": source.get::<Option<String>>("sha256")?,
+                    "trained_in": trained,
+                    "created_at": created_at,
+                    "updated_at": updated_at,
+                },
+                "clips": clips.iter().map(|c| json!({
+                    "id": c.id,
+                    "start_frame": c.start_frame,
+                    "end_frame": c.end_frame,
+                    "auto_detected": c.auto_detected,
+                    "proposal_model_version": c.proposal_model_version,
+                    "suggested_names": c.suggested_names,
+                    "suggestions_withheld": c.suggestions_withheld,
+                    "labels": c.labels,
+                })).collect::<Vec<_>>(),
+            });
+            Ok(Some(payload))
+        })
         .await;
-    let trained = match trained {
-        Ok(rows) => rows
-            .iter()
-            .map(|r| r.get::<_, String>("version"))
-            .collect::<Vec<_>>(),
-        Err(error) => return db_error(error).into_response(),
-    };
 
-    let sample_rate: f32 = source.get("sample_rate");
-    json_ok(json!({
-        "source": {
-            "id": source.get::<_, String>("id"),
-            "frame_count": source.get::<_, i32>("frame_count"),
-            "sample_rate": sample_rate,
-            "keypoint_format": source.get::<_, String>("keypoint_format"),
-            "sha256": source.get::<_, Option<String>>("sha256"),
-            "trained_in": trained,
-            "created_at": source.get::<_, String>("created_at"),
-            "updated_at": source.get::<_, String>("updated_at"),
-        },
-        "clips": clips.iter().map(|c| json!({
-            "id": c.id,
-            "start_frame": c.start_frame,
-            "end_frame": c.end_frame,
-            "auto_detected": c.auto_detected,
-            "proposal_model_version": c.proposal_model_version,
-            "suggested_names": c.suggested_names,
-            "suggestions_withheld": c.suggestions_withheld,
-            "labels": c.labels,
-        })).collect::<Vec<_>>(),
-    }))
+    match loaded {
+        Ok(Some(payload)) => json_ok(payload),
+        Ok(None) => not_found().into_response(),
+        Err(error) => db_error(error).into_response(),
+    }
 }
 
 // GET /api/sources/:id/pose — owner-only pose blob download (§7.3).
@@ -324,14 +391,12 @@ pub async fn handle_get_source_pose(state: Arc<AppState>, req: Request) -> Respo
     let Some(key_hash) = source_key_hash(&req) else {
         return not_found().into_response();
     };
-    let client = match pool_client(&state).await {
-        Ok(client) => client,
-        Err(error) => return error.into_response(),
-    };
-    let source = client
+    let source = pool(&state)
         .query_opt(
-            "SELECT r2_key, sha256 FROM sources WHERE id = $1 AND source_key_hash = $2",
-            &[&source_id, &key_hash],
+            Query::table("sources")
+                .key([source_id.as_str()])
+                .filter(col("source_key_hash").eq(key_hash.as_str()))
+                .columns(["r2_key", "sha256"]),
         )
         .await;
     let source = match source {
@@ -339,11 +404,19 @@ pub async fn handle_get_source_pose(state: Arc<AppState>, req: Request) -> Respo
         Ok(None) => return not_found().into_response(),
         Err(error) => return db_error(error).into_response(),
     };
-    if source.get::<_, Option<String>>("sha256").is_none() {
+    let sha256: Option<String> = match source.get("sha256") {
+        Ok(value) => value,
+        Err(error) => return db_error(error).into_response(),
+    };
+    if sha256.is_none() {
         return ApiError::new(ErrorCode::BlobMissing, "The pose blob is not ingested yet")
             .into_response();
     }
-    let download = r2_client(&state).presign_get(&source.get::<_, String>("r2_key"));
+    let r2_key: String = match source.get("r2_key") {
+        Ok(value) => value,
+        Err(error) => return db_error(error).into_response(),
+    };
+    let download = r2_client(&state).presign_get(&r2_key);
     json_ok(json!({
         "url": download.url,
         "expires_at": to_iso_ms(download.expires_at),
@@ -364,18 +437,16 @@ pub async fn handle_delete_source(state: Arc<AppState>, req: Request) -> Respons
     let Some(key_hash) = source_key_hash(&req) else {
         return not_found().into_response();
     };
-    let client = match pool_client(&state).await {
-        Ok(client) => client,
-        Err(error) => return error.into_response(),
-    };
     // R2 first, then the row (§7.3 DELETE /api/account order): if either
     // delete throws, the source row survives so the client can retry the
     // whole delete — DELETE is idempotent, so the retry deletes both blobs
     // and then the row.
-    let source = client
+    let source = pool(&state)
         .query_opt(
-            "SELECT r2_key FROM sources WHERE id = $1 AND source_key_hash = $2",
-            &[&source_id, &key_hash],
+            Query::table("sources")
+                .key([source_id.as_str()])
+                .filter(col("source_key_hash").eq(key_hash.as_str()))
+                .columns(["r2_key"]),
         )
         .await;
     let source = match source {
@@ -383,12 +454,10 @@ pub async fn handle_delete_source(state: Arc<AppState>, req: Request) -> Respons
         Ok(None) => return not_found().into_response(),
         Err(error) => return db_error(error).into_response(),
     };
-    let r2_key: String = source.get("r2_key");
-    // Release the first checkout before the R2 deletes and the second
-    // checkout below: holding it would hold two pooled connections at
-    // once while the R2 deletes run, and enough concurrent deletes could
-    // exhaust the pool.
-    drop(client);
+    let r2_key: String = match source.get("r2_key") {
+        Ok(value) => value,
+        Err(error) => return db_error(error).into_response(),
+    };
     let r2 = r2_client(&state);
     // The second delete runs only when the first succeeded; either
     // failure is logged and keeps the row so the client can retry.
@@ -404,21 +473,10 @@ pub async fn handle_delete_source(state: Arc<AppState>, req: Request) -> Respons
         )
         .into_response();
     }
-    let mut client = match pool_client(&state).await {
-        Ok(client) => client,
-        Err(error) => return error.into_response(),
-    };
-    let tx = match client.transaction().await {
-        Ok(tx) => tx,
-        Err(error) => return db_error(error).into_response(),
-    };
-    if let Err(error) = tx
-        .execute("DELETE FROM sources WHERE id = $1", &[&source_id])
+    if let Err(error) = pool(&state)
+        .delete(Delete::from("sources").key([source_id.as_str()]))
         .await
     {
-        return db_error(error).into_response();
-    }
-    if let Err(error) = tx.commit().await {
         return db_error(error).into_response();
     }
     empty_response(StatusCode::NO_CONTENT)
