@@ -144,17 +144,6 @@ nav.site a:hover {
   border-color: var(--pink);
 }
 
-.pill-note {
-  display: inline-flex;
-  align-items: center;
-  padding: 10px 18px;
-  border-radius: 999px;
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-  color: var(--text-dim);
-  font-size: 14px;
-}
-
 section {
   padding: 40px 0;
 }

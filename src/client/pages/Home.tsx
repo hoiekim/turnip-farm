@@ -1,6 +1,7 @@
-// Marketing home page, ported verbatim from turnip-ios site/index.html:
-// same copy, same structure, same class names. Only the links changed
-// from file names (index.html, support.html, privacy.html) to routes.
+// Marketing home page, ported from turnip-ios site/index.html: same copy,
+// same structure, same class names, except that the links are routes
+// instead of file names (index.html, support.html, privacy.html) and the
+// hero links to the app's App Store listing.
 export function Home() {
   return (
     <main>
@@ -14,7 +15,12 @@ export function Home() {
             entirely on-device.
           </p>
           <div className="badge-row">
-            <span className="pill-note">Coming soon to the App Store</span>
+            <a
+              className="btn btn-primary"
+              href="https://apps.apple.com/us/app/turnip-trick-editor/id6808119173"
+            >
+              Download on the App Store
+            </a>
             <a className="btn btn-ghost" href="https://github.com/hoiekim/turnip-ios">
               View source on GitHub
             </a>
