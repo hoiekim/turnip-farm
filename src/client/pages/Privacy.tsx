@@ -10,11 +10,11 @@ export function Privacy() {
       <div className="wrap">
         <h1>Privacy Policy</h1>
         <p className="lead">
-          Last updated December 6, 2026. Short version: your videos never leave
+          Last updated December 8, 2026. Short version: your videos never leave
           your iPhone. Core editing, naming, and your Profile run entirely
           on-device with no account. If you opt in to contributing named clips,
           Turnip sends pose keypoints, clip windows, trick names, and an Apple
-          account identifier to train Turnip&apos;s trick detection.
+          account identifier to improve Turnip&apos;s trick detection.
         </p>
 
         <div className="faq">
@@ -36,8 +36,8 @@ export function Privacy() {
               Turnip works without an account. If you turn on{" "}
               <strong>Contribute named clips</strong>, sign in with Apple, and
               agree on the confirmation sheet, Turnip sends the following over
-              HTTPS to Turnip&apos;s server (<code>turnip.hoie.kim</code>) to train
-              and improve Turnip&apos;s on-device trick-detection model and shared
+              HTTPS to Turnip&apos;s server (<code>turnip.hoie.kim</code>) to improve
+              Turnip&apos;s on-device trick-detection model and shared
               trick vocabulary:
             </p>
             <p>
