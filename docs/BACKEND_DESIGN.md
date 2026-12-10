@@ -329,10 +329,14 @@ Two departures from the master plan's label draft follow from this:
     match (only labels from before §1.2.25) counts as its normalized
     self. A trick absent from the list has no known contributor.
     The export also carries `contributor_minimum`, the hold-back
-    threshold (`HOLD_BACK_MIN_CONTRIBUTORS` in `src/server/src/contrib/labels.rs`, 5, a
+    threshold (`HOLD_BACK_MIN_CONTRIBUTORS` in `src/server/src/contrib/labels.rs`, a
     judgment call), so the pipeline and the farm read one value. Counts
     only: no account id leaves the farm. Holdout sources (§1.2.28) are
     not counted: they are never trained on.
+    *Changed 2026-12 by the maintainer:* the threshold is 0, which turns
+    the hold-back off. Traffic is too low for any trick to reach the
+    original 5, so with 5 nothing trained at all. The counts are still
+    exported, so raising the constant turns the hold-back back on.
 28. **The curated holdout is a flag on the source.** *Added 2026-11 by
     the maintainer.* turnip-ml evaluates every candidate on an
     admin-curated holdout, the maintainer's own footage of people
@@ -2120,7 +2124,7 @@ The response, exactly (the contract turnip-ml builds against):
     {"canonical": "cork", "contributors": 12},
     {"canonical": "gainer", "contributors": 3}
   ],
-  "contributor_minimum": 5,
+  "contributor_minimum": 0,
   "next_cursor": "<opaque>"  // non-null when rows is non-empty; null only on an empty page
 }
 ```
@@ -2178,7 +2182,8 @@ Whole-dataset fields, the same on every page:
   normalized name.
 - `contributor_minimum` (integer): the hold-back threshold. turnip-ml
   trains a trick only when its `contributors >= contributor_minimum`
-  (§9 Q8).
+  (§9 Q8). Currently 0: the hold-back is off and every trick trains
+  (§1.2.27).
 
 #### `POST /api/quarantine` — pipeline reports regressing sources (service key)
 
@@ -2514,7 +2519,7 @@ is in turnip-ios `CONTRIBUTION_DESIGN.md` §8.1.
    per-example embeddings in a model, and rare tricks held back until
    enough people contribute them. The farm's part of the hold-back is
    built: the export's `trick_contributors` and `contributor_minimum`
-   (§1.2.27).
+   (§1.2.27), though the minimum is 0 (off) while traffic is low.
 9. **Residual linkage.** Unlinked contributions can still be matched
    against a public video of the person in them, and an imported
    file's `video_id` can be recomputed by anyone holding the file

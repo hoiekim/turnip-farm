@@ -91,7 +91,7 @@ describe("export", () => {
       rows: [],
       taxonomy: V1_TAXONOMY,
       trick_contributors: [],
-      contributor_minimum: 5,
+      contributor_minimum: 0,
       next_cursor: null,
     });
   });
@@ -182,7 +182,7 @@ describe("export", () => {
       rows: [],
       taxonomy: expect.any(Array),
       trick_contributors: expect.any(Array),
-      contributor_minimum: 5,
+      contributor_minimum: 0,
       next_cursor: null,
     });
     // An empty since means the first page.

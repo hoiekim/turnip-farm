@@ -42,8 +42,10 @@ pub const MAX_CANDIDATE_LENGTH: usize = 64;
 pub const MAX_SYNONYMS_PER_REQUEST: usize = 20;
 
 /// The fewest distinct contributors a trick needs before turnip-ml trains
-/// on it (§1.2.27).
-pub const HOLD_BACK_MIN_CONTRIBUTORS: i32 = 5;
+/// on it (§1.2.27). 0 turns the hold-back off: every trick trains. Off
+/// while traffic is too low for any trick to reach 5; raise it to turn
+/// the hold-back back on.
+pub const HOLD_BACK_MIN_CONTRIBUTORS: i32 = 0;
 
 /// A page is 10,000 rows in production (§7.3).
 pub const EXPORT_PAGE_LIMIT: i64 = 10_000;

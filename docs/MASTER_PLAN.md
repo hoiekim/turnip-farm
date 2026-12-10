@@ -497,10 +497,11 @@ short re-targeted segments instead (2026-11), which gave the model too
 little context for "no trick" windows, and with account deletion now
 deleting every contribution they protected nothing that outlives its
 contributor (`BACKEND_DESIGN.md` §1.2.24). The export also counts
-distinct contributors per canonical trick, and training holds back a
-trick with fewer than the export's `contributor_minimum` (5), so a model
+distinct contributors per canonical trick, and training can hold back
+a trick with fewer than the export's `contributor_minimum`, so a model
 never learns a trick from one or two people (`BACKEND_DESIGN.md`
-§1.2.27). Curation: normalize raw strings to canonical names via
+§1.2.27). The minimum is 0 (off) for now: traffic is too low for any
+trick to reach the original 5. Curation: normalize raw strings to canonical names via
 `label_taxonomy` (a combo string like
 `"hook - scoot - gainer - cartfull (combo)"` splits into four canonical
 labels on one window); raw strings never discarded. Non-labeled regions
