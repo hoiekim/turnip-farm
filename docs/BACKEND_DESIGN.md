@@ -439,6 +439,45 @@ Two departures from the master plan's label draft follow from this:
     canonicalizes once and reuses those bytes as the PUT body, so the
     peak is the two blobs plus the server baseline, not several copies
     of each.
+31. **Android signs in with Google, and the farm keeps nothing of
+    Google's.** *Added 2026-12 for turnip-android.* Android has no Sign
+    in with Apple, so the Android app signs in with Google at
+    `POST /api/auth/google` (§7.3) and gets the same farm session. From
+    then on an Android account works like an iOS one. Where Google
+    sign-in differs from Apple's, each difference is deliberate:
+    - **The account's ID is a keyed hash.** Apple's `sub` is different
+      for each app. Google's is the account's single ID across every
+      app and on Google's own public pages, so a stored `sub` would let
+      anyone holding the table match an account to a Google profile.
+      `users.id` is therefore `google:` followed by the lowercase hex
+      HMAC-SHA-256 of `sub`. The key is derived with HKDF from
+      `APPLE_REFRESH_TOKEN_KEY` (info
+      `"turnip-farm google accounts v1"`, §3). The prefix keeps a Google
+      account apart from an Apple one.
+    - **No code exchange and no stored token.** The farm checks the ID
+      token and nothing else. It asks Google for no scope and keeps no
+      Google token, so deleting the account has nothing at Google to
+      revoke (§7.3 `DELETE /api/account`), and `apple_refresh_token`
+      stays NULL. Google Play requires in-app account deletion too, and
+      the same endpoint serves it.
+    - **No list of used tokens.** Apple's authorization code works only
+      once, so a captured Apple sign-in can't be reused. A Google ID
+      token works for its hour, and anyone holding the token and its raw
+      nonce can open another session for the same account in that time.
+      Both travel only in the sign-in request body, over TLS, and are
+      never logged. Anyone who can read that request can also read the
+      session token sent back, so a list of used tokens would add little.
+    - **No account events.** Apple's server-to-server notifications end
+      the sessions of a user who revokes consent, and delete the account
+      of a user whose Apple Account is deleted (§7.3). Google's
+      counterpart, Cross-Account Protection, isn't subscribed (§9 Q12).
+      A farm session therefore outlives a Google-side sign-out until the
+      user signs out, deletes the account, or the session expires. A
+      deleted Google account's farm account waits for the 24-month idle
+      deletion (§1.2.17).
+    - **Off unless configured.** With `GOOGLE_CLIENT_ID` unset, the route
+      answers `404 NOT_FOUND` as an unknown path does. The farm runs as
+      before until the maintainer creates the OAuth client (§7.1).
 
 ## 2. Conventions
 
@@ -505,7 +544,10 @@ marked `nullable`.
 TABLE users
   id                  Text       PRIMARY KEY
     -- Sign in with Apple `sub` claim: per-app opaque pseudonymous subject.
-    -- No name, email, or other Apple profile data is stored.
+    -- A Google account (§1.2.31) is `google:` and the lowercase hex
+    -- HMAC-SHA-256 of Google's `sub`, under a key derived with HKDF from
+    -- APPLE_REFRESH_TOKEN_KEY (info "turnip-farm google accounts v1").
+    -- No name, email, or other Apple or Google profile data is stored.
   reputation          Float      DEFAULT 1.0
     -- Unused: reputation is not computed from contributions (§1.2.17, §9 Q2).
   is_blocked          Bool       DEFAULT false
@@ -516,7 +558,8 @@ TABLE users
     -- to revoke the user's authorization on account deletion (§1.2.15).
     -- AES-256-GCM under APPLE_REFRESH_TOKEN_KEY with users.id as additional
     -- authenticated data, stored as 12-byte nonce || ciphertext || 16-byte
-    -- tag. NULL after consent-revoked (§7.3).
+    -- tag. NULL after consent-revoked (§7.3), and always NULL for a Google
+    -- account, whose sign-in holds no token (§1.2.31).
   last_active_at      Timestamp  DEFAULT now()
     -- Set at sign-in and, at most hourly, by authenticated requests (§7.1).
     -- Accounts idle for 24 months are deleted (§1.2.17).
@@ -870,6 +913,16 @@ Insert::into("users")
   .returning(["is_blocked"])
 ```
 
+A Google sign-in (§1.2.31) has no token to store. It inserts the
+keyed-hash ID, and a re-sign-in touches only `last_active_at`:
+
+```text
+Insert::into("users")
+  .set("id", google_user_id)
+  .on_conflict_update(PRIMARY)
+  .update("last_active_at", now())
+```
+
 Contribution never writes `users`. `reputation` / `is_blocked` change only
 through the moderation path.
 
@@ -1161,8 +1214,9 @@ RFC 3339 (`2026-10-06T07:30:00Z`).
 ### 7.1 Authentication
 
 **Client sessions** (every endpoint not named below). The client signs
-in once with `POST /api/auth/apple` (§7.3), the only client endpoint
-that sees Apple tokens, and receives a farm session token (§1.2.14).
+in once and receives a farm session token (§1.2.14). iOS signs in with
+`POST /api/auth/apple` and Android with `POST /api/auth/google` (§7.3).
+These are the only client endpoints that see Apple's or Google's tokens.
 Every other client request sends `Authorization: Bearer <session token>`.
 The farm hashes the token and looks it up:
 
@@ -1278,6 +1332,30 @@ six months later (Apple's limit). Configuration: `APP_BUNDLE_ID`,
 `APPLE_REFRESH_TOKEN_KEY` (32 random bytes, base64: the AES-256-GCM key
 for `users.apple_refresh_token`).
 
+**Verifying a Google ID token.** `POST /api/auth/google` checks the ID
+token as Google's "Verify the Google ID token on your server side"
+describes:
+- an RS256 signature against Google's JWKS
+  (`https://www.googleapis.com/oauth2/v3/certs`), cached and refetched
+  as Apple's is (`src/server/src/auth/jwks.rs`);
+- `iss` is `https://accounts.google.com` or `accounts.google.com`;
+- `aud = GOOGLE_CLIENT_ID`;
+- `exp` and `nbf`, the latter when present, within the same 60-second
+  leeway as Apple's;
+- `iat` no more than 60 seconds ahead;
+- a non-empty `sub`.
+
+The farm reads only `sub` and `nonce`. Google's email, name and picture
+claims are never stored or logged (§8).
+
+**Google configuration.** `GOOGLE_CLIENT_ID` is optional. It is the
+OAuth client ID of type "Web application" in the Google Cloud project
+that also holds the app's Android client (its package name and signing
+certificate). The app asks for ID tokens with this ID as its server
+client ID, so it is every token's `aud`. Unset, `POST /api/auth/google`
+answers `404 NOT_FOUND`. When set, it must end in
+`.apps.googleusercontent.com`, or the farm refuses to start.
+
 **Client contract** (turnip-ios):
 
 - Per sign-in attempt, generate a random raw nonce, set
@@ -1326,6 +1404,23 @@ for `users.apple_refresh_token`).
   contributions were unlinked 30 days after the last edit; the farm
   still honors that for accounts that agreed only to them (§1.2.17).
 
+**Client contract** (turnip-android): the same as turnip-ios's, except:
+
+- Per sign-in attempt, generate a random raw nonce. Ask Credential
+  Manager's Sign in with Google (`GetSignInWithGoogleOption`) for an ID
+  token, with the nonce's lowercase hex SHA-256 as its nonce and
+  `GOOGLE_CLIENT_ID` as the server client ID. Send the token and the raw
+  nonce to `POST /api/auth/google` right away, since the token expires
+  an hour after issue. Ask for no other scope.
+- Keep the session token in Keystore-backed storage on the device, out
+  of backups.
+- Google offers apps no credential-state check, so there is nothing to
+  call on launch. A `401` still deletes the token and signs in again.
+- Android has no store country an app can read. `storefront_country` is
+  the device's region instead: the SIM's country, else the mobile
+  network's, else the locale's, as ISO 3166-1 alpha-3. With none, the
+  app hides contribution (§7.2 "Country backstop").
+
 ### 7.2 Conventions
 
 - **Idempotency** comes from client-supplied IDs (§4); no extra headers.
@@ -1349,7 +1444,9 @@ for `users.apple_refresh_token`).
   `SOURCE_ALREADY_CLAIMED` (409), `VERSION_EXISTS` (409),
   `RATE_LIMITED` (429), `INTERNAL` (500), `APPLE_UNAVAILABLE` (503:
   Apple's token or revocation endpoint is unreachable or answered 5xx;
-  retry later), `AUTH_UNAVAILABLE` (503: the auth service has been
+  retry later), `GOOGLE_UNAVAILABLE` (503: Google's JWKS endpoint was
+  unreachable or answered 5xx when the farm needed its keys; retry
+  later), `AUTH_UNAVAILABLE` (503: the auth service has been
   unreachable past the admin re-check window, or an event can't be
   verified yet, §7.1 "Admin").
 - **Source keys** prove ownership of a source (§1.2.13).
@@ -1403,6 +1500,9 @@ for `users.apple_refresh_token`).
     The value is still whatever the client says, so this remains a
     backstop behind the app's own check, not an enforcement: a client
     that sends a false country gets past it, and the farm can't tell.
+    turnip-android has no store country to read and sends the device's
+    region instead (§7.1). That is a weaker signal, and the farm can't
+    tell the two apart.
   - **Not kept:** the value is read only to decide the refusal; it is
     never stored or logged (§8).
 - **Request bodies** are read as they arrive, up to a cap per route:
@@ -1414,8 +1514,9 @@ for `users.apple_refresh_token`).
   refused by the server with a bare `413` before any route reads it.
 - **Rate limiting:** per-user token bucket on POST endpoints
   (suggested: 60 requests/minute; `429 RATE_LIMITED` with
-  `Retry-After`). `POST /api/auth/apple` has no user yet, so it is
-  limited per client IP (suggested: 10 requests/minute), and so are
+  `Retry-After`). `POST /api/auth/apple` and `POST /api/auth/google`
+  have no user yet, so they share one per-client-IP bucket
+  (suggested: 10 requests/minute), and so are
   the three public endpoints (suggested: 30 requests/minute; all are
   cacheable, see §7.3), and so is every `/api/admin/*` and `/auth/*`
   request (60 requests/minute), before any session lookup. The client IP is the socket peer's address,
@@ -1473,6 +1574,41 @@ Response `200`:
 {"session_token": "<43-char base64url>", "expires_at": "2027-01-04T07:00:00Z"}
 ```
 
+#### `POST /api/auth/google` — sign in with Google, get a session token
+
+The Android app's sign-in (§1.2.31). No session required. With
+`GOOGLE_CLIENT_ID` unset, it answers `404 NOT_FOUND` without reading the
+body. Request:
+
+```json
+{
+  "id_token": "<GoogleIdTokenCredential.idToken>",
+  "nonce": "<raw nonce; its SHA-256 hex was set on the Google request>"
+}
+```
+
+Each field must be a non-empty string, else `422 VALIDATION_ERROR`.
+
+Behavior, in order:
+
+1. Verify `id_token` (§7.1 "Verifying a Google ID token"), and require
+   its `nonce` claim to equal the lowercase hex SHA-256 of the request's
+   `nonce`. A token that fails either check → `401 UNAUTHENTICATED`.
+   When the farm needs Google's keys and the JWKS endpoint is
+   unreachable, times out or answers 5xx → `503 GOOGLE_UNAVAILABLE`.
+   Any other answer it can't use (4xx, not JSON, no keys) →
+   `500 INTERNAL`.
+2. In one transaction: upsert the user `google:<keyed hash of sub>`
+   (§3, §4) with no token, purge expired sessions, and insert the new
+   session.
+
+A blocked user still gets a session (§1.2.16). Response `200`, the same
+as `POST /api/auth/apple`:
+
+```json
+{"session_token": "<43-char base64url>", "expires_at": "2027-01-04T07:00:00Z"}
+```
+
 #### `POST /api/auth/signout` — end this session
 
 Deletes the session whose `token_hash` matches the bearer token, if
@@ -1481,7 +1617,8 @@ sign out cleanly. Allowed for blocked users.
 
 #### `DELETE /api/account` — delete my account
 
-App Review guideline 5.1.1(v). Session required; allowed for blocked
+App Review guideline 5.1.1(v), and Google Play's account deletion
+requirement for the Android app. Session required; allowed for blocked
 users. Deletes the account and everything it contributed: its sessions,
 its Apple refresh token, its consents, its attribution, its label and
 synonym candidates, its reports, and every source attributed to it with that
@@ -1505,7 +1642,8 @@ user, though they can still be matched to a video of the same clip
 **Then the server**, in order, so a retry after a partial failure
 finishes the job:
 
-1. If `users.apple_refresh_token` is set, decrypt it and revoke it:
+1. If `users.apple_refresh_token` is set, decrypt it and revoke it (a
+   Google account never has one, so its deletion starts at step 2):
    `POST https://appleid.apple.com/auth/revoke`, form fields
    `client_id`, `client_secret` (§7.1), `token`,
    `token_type_hint=refresh_token`. Apple answers `200` both when it
@@ -2416,11 +2554,15 @@ checklist:
 - No location, EXIF, photo-library identifiers, or device identifiers.
   The `PHAsset.localIdentifier` **never leaves the device**; the farm
   sees only its SHA-256-derived digest, which it cannot reverse. The
-  App Store storefront's country (§7.2 "Country backstop") is read
-  only to refuse a request; it is never stored or logged.
+  App Store storefront's country, or on Android the device's region
+  (§7.2 "Country backstop"), is read only to refuse a request; it is
+  never stored or logged.
 - No Apple profile data beyond the `sub` claim: no name, no email.
   Identity tokens and email notifications carry an email address; it is
   discarded unread.
+- No Google profile data. Google's ID tokens carry the account's email,
+  name and picture, which are discarded unread. Google's `sub` is kept
+  only as a keyed hash, never as itself (§1.2.31).
 - No free-text label names: labels come only from the vocabulary, and
   a candidate name or synonym pair is kept 30 days under a keyed hash
   of the account, never its id (§1.2.25, §1.2.29).
@@ -2434,8 +2576,8 @@ checklist:
 - Credentials are stored only in protected form: session tokens as
   SHA-256 hashes, Apple refresh tokens AES-256-GCM encrypted (§3).
 - Request logs and error payloads never contain Apple identity tokens,
-  authorization codes, refresh tokens, session tokens, source keys, or
-  pose data.
+  authorization codes, refresh tokens, Google ID tokens, session tokens,
+  source keys, or pose data.
 - Contributions carry no account identifier. The only link is
   `source_attribution`, kept until the account is deleted (§1.2.17),
   and no other copy of it may outlive a deletion by more than 30 days:
@@ -2506,7 +2648,10 @@ is in turnip-ios `CONTRIBUTION_DESIGN.md` §8.1.
 6. **Apple key and secret management.** Where `APPLE_PRIVATE_KEY` and
    `APPLE_REFRESH_TOKEN_KEY` live, and how the latter rotates. A
    rotation needs a key ID on the stored ciphertext, which §3 does not
-   have yet. (Ops decision.)
+   have yet. It also changes every Google account's `users.id` and every
+   candidate's `account_hash`, which are derived from the key (§1.2.25,
+   §1.2.31). A rotation has to rewrite them too, or each Google user
+   starts over with a new, empty account. (Ops decision.)
 7. **Server-to-server notifications.** The endpoint URL must be
    registered for the App ID in the Apple Developer account, and Apple
    does not document redelivery. A missed `account-deleted` leaves that
@@ -2536,3 +2681,13 @@ is in turnip-ios `CONTRIBUTION_DESIGN.md` §8.1.
     (`landed | bailed`) is undecided (master plan §9 Q4). It would be
     one more nullable `clips` column and one more optional field on
     `POST /api/clips`, additive whenever it lands.
+12. **Google account events.** Google's Cross-Account Protection (RISC)
+    sends security events about Google accounts, such as one that was
+    hijacked or disabled, to a receiver an app registers. The farm
+    registers none (§1.2.31), so it learns nothing after sign-in. A
+    session outlives a Google-side sign-out, and the farm account of a
+    deleted Google account waits for the 24-month idle deletion.
+    Subscribing needs a public receiver endpoint, a service account
+    allowed to use the RISC API, and verification of each event's
+    signed token. Open: whether that is worth it, and which events
+    should end sessions or delete the account. (Product decision.)
