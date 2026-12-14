@@ -1,6 +1,6 @@
-//! Farm sessions (BACKEND_DESIGN.md §7.1): Apple's identity token is
-//! verified once, at sign-in; every other request carries an opaque farm
-//! session token.
+//! Farm sessions (BACKEND_DESIGN.md §7.1): Apple's identity token, or
+//! Google's ID token, is verified once, at sign-in; every other request
+//! carries an opaque farm session token.
 
 use std::sync::Arc;
 
@@ -15,6 +15,7 @@ use hyper::Response;
 use serde_json::json;
 
 use crate::auth::apple::{self, AppleError};
+use crate::auth::google::{self, GoogleError};
 use crate::auth::tokens::{encrypt_refresh_token, new_session_token, sha256_hex};
 use crate::contrib::internal;
 use crate::db::timestamp_to_chrono;
@@ -60,20 +61,6 @@ fn rfc3339(date: DateTime<Utc>) -> String {
     date.format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
-fn sign_in_validation_error() -> Response<Body> {
-    ApiError::new(
-        ErrorCode::ValidationError,
-        "identity_token, authorization_code, and nonce must be non-empty strings",
-    )
-    .into_response()
-}
-
-struct SignInBody {
-    identity_token: String,
-    authorization_code: String,
-    nonce: String,
-}
-
 /// Why a sign-in body was rejected (small, so it can ride in a `Result`).
 /// `Timeout` is the bare 408 — the body never arrived — and `Internal` a
 /// stream failure; neither carries the validation error shape.
@@ -84,7 +71,12 @@ enum SignInBodyError {
     Internal,
 }
 
-async fn read_sign_in_body(request: &mut Request) -> Result<SignInBody, SignInBodyError> {
+/// Reads a sign-in body: a JSON object whose `fields` are all non-empty
+/// strings, returned in the order named.
+async fn read_sign_in_body<const N: usize>(
+    request: &mut Request,
+    fields: [&str; N],
+) -> Result<[String; N], SignInBodyError> {
     let cap = body_cap_for(&request.method, &request.path);
     // The body is the credential material: there is no earlier auth to
     // run, so this is the first step, capped at the route cap.
@@ -100,17 +92,23 @@ async fn read_sign_in_body(request: &mut Request) -> Result<SignInBody, SignInBo
         Some(serde_json::Value::String(text)) if !text.is_empty() => Some(text.clone()),
         _ => None,
     };
-    match (
-        field("identity_token"),
-        field("authorization_code"),
-        field("nonce"),
-    ) {
-        (Some(identity_token), Some(authorization_code), Some(nonce)) => Ok(SignInBody {
-            identity_token,
-            authorization_code,
-            nonce,
-        }),
-        _ => Err(SignInBodyError::Invalid),
+    let mut values: [String; N] = std::array::from_fn(|_| String::new());
+    for (value, name) in values.iter_mut().zip(fields) {
+        *value = field(name).ok_or(SignInBodyError::Invalid)?;
+    }
+    Ok(values)
+}
+
+/// The answer to a sign-in body that `read_sign_in_body` refused; `message`
+/// is the route's validation message.
+fn sign_in_body_error(error: SignInBodyError, message: &str) -> Response<Body> {
+    match error {
+        SignInBodyError::Invalid => {
+            ApiError::new(ErrorCode::ValidationError, message).into_response()
+        }
+        SignInBodyError::TooLarge(cap) => ApiError::body_too_large(cap).into_response(),
+        SignInBodyError::Timeout => BodyError::Timeout.into_response(),
+        SignInBodyError::Internal => internal("sign-in body stream failed").into_response(),
     }
 }
 
@@ -128,29 +126,32 @@ fn apple_error_response(error: AppleError) -> Response<Body> {
 
 /// POST /api/auth/apple (§7.3).
 pub async fn handle_sign_in(state: Arc<AppState>, mut request: Request) -> Response<Body> {
-    let body = match read_sign_in_body(&mut request).await {
-        Ok(body) => body,
-        Err(SignInBodyError::Invalid) => return sign_in_validation_error(),
-        Err(SignInBodyError::TooLarge(cap)) => {
-            return ApiError::body_too_large(cap).into_response();
-        }
-        Err(SignInBodyError::Timeout) => return BodyError::Timeout.into_response(),
-        Err(SignInBodyError::Internal) => {
-            return internal("sign-in body stream failed").into_response();
+    let [identity_token, authorization_code, nonce] = match read_sign_in_body(
+        &mut request,
+        ["identity_token", "authorization_code", "nonce"],
+    )
+    .await
+    {
+        Ok(fields) => fields,
+        Err(error) => {
+            return sign_in_body_error(
+                error,
+                "identity_token, authorization_code, and nonce must be non-empty strings",
+            );
         }
     };
 
     // 1. The identity token, bound to this sign-in attempt by its nonce.
-    let identity = match apple::verify_identity_token(&state, &body.identity_token).await {
+    let identity = match apple::verify_identity_token(&state, &identity_token).await {
         Ok(identity) => identity,
         Err(error) => return apple_error_response(error),
     };
-    if identity.nonce.as_deref() != Some(sha256_hex(&body.nonce).as_str()) {
+    if identity.nonce.as_deref() != Some(sha256_hex(&nonce).as_str()) {
         return unauthenticated("Sign in with Apple failed");
     }
 
     // 2–3. The code exchange; Apple's own id_token must name the same user.
-    let exchanged_tokens = match apple::exchange_code(&state, &body.authorization_code).await {
+    let exchanged_tokens = match apple::exchange_code(&state, &authorization_code).await {
         Ok(tokens) => tokens,
         Err(error) => return apple_error_response(error),
     };
@@ -173,12 +174,67 @@ pub async fn handle_sign_in(state: Arc<AppState>, mut request: Request) -> Respo
         Ok(sealed) => sealed,
         Err(error) => return internal(error).into_response(),
     };
+    session_response(&state, &user_id, Some(sealed)).await
+}
+
+fn google_error_response(error: GoogleError) -> Response<Body> {
+    match error {
+        GoogleError::InvalidToken => unauthenticated("Sign in with Google failed"),
+        GoogleError::Unavailable(message) => {
+            // Logged like the 500s, so an outage behind the 503s is visible.
+            eprintln!("{message}");
+            ApiError::new(
+                ErrorCode::GoogleUnavailable,
+                "Sign in with Google is unavailable; retry later",
+            )
+            .into_response()
+        }
+        GoogleError::Internal(message) => internal(message).into_response(),
+    }
+}
+
+/// POST /api/auth/google (§7.3): the Android app's sign-in. Off — `404`, as
+/// an unknown path — unless `GOOGLE_CLIENT_ID` is set.
+pub async fn handle_google_sign_in(state: Arc<AppState>, mut request: Request) -> Response<Body> {
+    let Some(client_id) = state.config.google_client_id.as_deref() else {
+        return ApiError::new(ErrorCode::NotFound, "Not found").into_response();
+    };
+    let [id_token, nonce] = match read_sign_in_body(&mut request, ["id_token", "nonce"]).await {
+        Ok(fields) => fields,
+        Err(error) => {
+            return sign_in_body_error(error, "id_token and nonce must be non-empty strings");
+        }
+    };
+
+    // 1. The ID token, bound to this sign-in attempt by its nonce.
+    let identity = match google::verify_id_token(&state, client_id, &id_token).await {
+        Ok(identity) => identity,
+        Err(error) => return google_error_response(error),
+    };
+    if identity.nonce.as_deref() != Some(sha256_hex(&nonce).as_str()) {
+        return unauthenticated("Sign in with Google failed");
+    }
+
+    // 2. User, purge, and session in one transaction (§4), as for Apple. The
+    // farm keeps nothing of Google's: no token, no email, no name, and the
+    // account's ID only as a keyed hash.
+    let key = google::derive_account_key(&state.config.apple.refresh_token_key);
+    session_response(&state, &google::user_id(&key, &identity.sub), None).await
+}
+
+/// Opens a session for `user_id` (`create_session`) and answers with it.
+async fn session_response(
+    state: &AppState,
+    user_id: &str,
+    sealed_refresh_token: Option<Vec<u8>>,
+) -> Response<Body> {
     let session_token = new_session_token();
     let token_hash = sha256_hex(&session_token);
-    let expires_at = match create_session(&state, &user_id, sealed, &token_hash).await {
-        Ok(expires_at) => expires_at,
-        Err(error) => return internal(error).into_response(),
-    };
+    let expires_at =
+        match create_session(state, user_id, sealed_refresh_token, &token_hash).await {
+            Ok(expires_at) => expires_at,
+            Err(error) => return internal(error).into_response(),
+        };
     json_response(
         StatusCode::OK,
         json!({ "session_token": session_token, "expires_at": rfc3339(expires_at) }),
@@ -187,26 +243,32 @@ pub async fn handle_sign_in(state: Arc<AppState>, mut request: Request) -> Respo
 
 /// Inserts (or refreshes) the user, purges every expired session, and
 /// inserts the new 90-day session, in one transaction. Returns the new
-/// session's `expires_at`.
+/// session's `expires_at`. An Apple sign-in stores its sealed refresh token;
+/// a Google one has none and leaves the column as it is (NULL).
 async fn create_session(
     state: &AppState,
     user_id: &str,
-    sealed_refresh_token: Vec<u8>,
+    sealed_refresh_token: Option<Vec<u8>>,
     token_hash: &str,
 ) -> anyhow::Result<DateTime<Utc>> {
+    let user = match sealed_refresh_token {
+        Some(sealed) => Insert::into("users")
+            .set("id", user_id)
+            .set("apple_refresh_token", sealed)
+            .on_conflict_update(PRIMARY)
+            .update("apple_refresh_token", excluded("apple_refresh_token"))
+            .update("last_active_at", now())
+            .update("updated_at", now()),
+        None => Insert::into("users")
+            .set("id", user_id)
+            .on_conflict_update(PRIMARY)
+            .update("last_active_at", now()),
+    };
     let mut results = state
         .pool
         .batch(
             Batch::new()
-                .add(
-                    Insert::into("users")
-                        .set("id", user_id)
-                        .set("apple_refresh_token", sealed_refresh_token)
-                        .on_conflict_update(PRIMARY)
-                        .update("apple_refresh_token", excluded("apple_refresh_token"))
-                        .update("last_active_at", now())
-                        .update("updated_at", now()),
-                )
+                .add(user)
                 .add(Delete::from("sessions").index(
                     "sessions_expires_at_idx",
                     KeyRange::new(Bound::Unbounded, Bound::excluded([now()])),

@@ -3,7 +3,7 @@
 The tests for the farm's HTTP API, run against the server (`src/server`,
 built to `target/debug/turnip-farm-server`). The tests drive a real server
 process over HTTP against a real `hoie-database` server, with every outside
-service (Apple, R2, the admin auth service) replaced by a fake. The server
+service (Apple, Google, R2, the admin auth service) replaced by a fake. The server
 has no test-only code: it is started the way production starts it.
 
 ```bash
@@ -74,6 +74,13 @@ needed normalization of every generated value and date to compare at all.
   claims), notification payloads, and Apple's contract on every token and
   revoke call. `state.token` / `state.revoke` are replaceable handlers,
   asked only once a request keeps the contract.
+- **`harness/upstreams/google.ts`** (`FakeGoogle`) — Sign in with Google:
+  the RS256 JWKS at `www.googleapis.com/oauth2/v3/certs` (`kid g1`,
+  `addKey()` for rotation) and ID tokens as Credential Manager hands them
+  to the app (`idToken()`, carrying the email and profile claims the farm
+  must never store). `state.certs` is a replaceable handler.
+  `harness/google.ts` signs in with it and computes the keyed `users.id`
+  (`googleUserId`) independently of the server.
 - **`harness/upstreams/r2.ts`** (`FakeR2`) — one shared in-memory store,
   served two ways: the virtual host the presigned URLs use and the path host
   the ingest store's header-signed requests use (S3's contract, SigV4
@@ -212,6 +219,10 @@ The rules, each with the service's answer:
   (`invalid_request`); `token_type_hint`, when sent, is `refresh_token`
   or `access_token` (`unsupported_token_type`). The farm's own 5-minute
   secret lifetime is asserted in `auth-apple.test.ts`, not by the fake.
+- **Google** (`google.ts`, from Google's "Verify the Google ID token on
+  your server side"): the farm's only call is `GET` on the certs URL,
+  which takes no parameters, so any other method or path is a call the
+  fake does not model.
 - **The admin auth service** (`auth.ts`, from the auth repository's
   `src/oauth.rs`, `src/clients.rs`, `src/http.rs`; errors are
   `{"error", "error_description"}`): each endpoint takes one method (405)

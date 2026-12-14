@@ -7,6 +7,12 @@
 //! (sessions, consents, attribution and reports cascade). Nothing is kept
 //! de-linked. Steps run in order so a retry after a partial failure
 //! finishes the job.
+//!
+//! A Google account (the Android app's, `users.id` = `google:<keyed hash>`) takes
+//! the same steps without the first: the farm keeps nothing of Google's past
+//! sign-in, so there is no token to revoke, and the account's
+//! `apple_refresh_token` is always NULL. Google Play's account-deletion
+//! policy asks for the rest: the account and its data, deleted.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -77,7 +83,7 @@ pub enum AccountDeletion {
 
 /// Every step of `DELETE /api/account` after authentication, shared with the
 /// idle-account job (§1.2.17). Step 1 revokes Apple's refresh token, if the
-/// farm holds one: Apple answers 200 both when it revokes and when the token
+/// farm holds one (a Google account never does): Apple answers 200 both when it revokes and when the token
 /// was already invalid, and any other answer means the farm is misconfigured
 /// and must not block the deletion. Apple unreachable → `AppleUnavailable`
 /// with nothing deleted, so the retry revokes before it deletes.

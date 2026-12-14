@@ -3,23 +3,20 @@
 //!
 //! The JWKS lives in `AppState`, one cache per verifier: `jwks_cache` for
 //! identity tokens, `notification_jwks_cache` for server-to-server
-//! notifications. Each cache is fetched on first use, refetched
-//! (rate-limited to one refetch per 30 s) when a token names a `kid` the
-//! cache doesn't have, and trusted for at most 10 minutes — past that age
-//! the cached keys are not used, and a refetch replaces the whole set, so
-//! Apple's key rotation (and withdrawal) is picked up.
+//! notifications; `auth/jwks.rs` fetches, refetches and ages them.
 //! A JWKS fetch failure is the farm's fault (500), never the token's (401):
 //! a 401 would send every client back to sign-in during an outage.
 
 use std::collections::HashSet;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use base64::Engine;
 use http::header::CONTENT_TYPE;
-use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
+use jsonwebtoken::{decode, decode_header, Algorithm, Validation};
 use serde_json::Value;
 use tokio::sync::RwLock;
 
+use crate::auth::jwks::{self, now_secs, JwksSource, CLOCK_TOLERANCE_SECONDS};
 use crate::server::{AppState, JwksCache};
 
 pub const APPLE_ISSUER: &str = "https://appleid.apple.com";
@@ -27,23 +24,17 @@ pub const APPLE_JWKS_URL: &str = "https://appleid.apple.com/auth/keys";
 pub const APPLE_TOKEN_URL: &str = "https://appleid.apple.com/auth/token";
 pub const APPLE_REVOKE_URL: &str = "https://appleid.apple.com/auth/revoke";
 
-/// "exp within a 60-second clock-skew leeway" (§7.1).
-pub const CLOCK_TOLERANCE_SECONDS: u64 = 60;
-
-/// How long a JWKS refetch is suppressed after the last successful fetch.
-pub const JWKS_REFETCH_COOLDOWN_MS: u64 = 30_000;
-
-/// How long a cached JWKS set is trusted (a refetch replaces the whole
-/// set): past this age the keys are not used, so a key Apple withdrew
-/// stops being accepted even when the fetch that would replace it hasn't
-/// run yet.
-pub const JWKS_MAX_AGE_MS: u64 = 10 * 60 * 1000;
-
 /// The client-secret JWT lives at most 5 minutes past its issue time.
 const CLIENT_SECRET_TTL_SECS: u64 = 300;
 
 /// The timeout on Apple's token and revoke endpoints, and on JWKS fetches.
 const APPLE_TIMEOUT: Duration = Duration::from_secs(10);
+
+const APPLE_JWKS: JwksSource = JwksSource {
+    url: APPLE_JWKS_URL,
+    provider: "Apple",
+    timeout: APPLE_TIMEOUT,
+};
 
 /// What the farm reads from a verified Apple token, and nothing else: Apple
 /// tokens also carry email and real-user claims, which the farm never keeps
@@ -85,20 +76,6 @@ impl std::error::Error for AppleError {}
 pub struct AppleTokens {
     pub id_token: String,
     pub refresh_token: String,
-}
-
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 // ---------------------------------------------------------------------------
@@ -152,7 +129,11 @@ async fn verify_apple_jwt(
         Some(kid) if !kid.is_empty() => kid,
         _ => return Err(AppleError::InvalidToken),
     };
-    let key = decoding_key_for(state, &kid, cache).await?;
+    let key = match jwks::decoding_key(state, &APPLE_JWKS, cache, &kid).await {
+        Ok(Some(key)) => key,
+        Ok(None) => return Err(AppleError::InvalidToken),
+        Err(error) => return Err(AppleError::Internal(error.into_message())),
+    };
     let mut validation = Validation::new(Algorithm::RS256);
     validation.leeway = CLOCK_TOLERANCE_SECONDS;
     validation.validate_nbf = true;
@@ -193,86 +174,6 @@ async fn verify_apple_jwt(
         }
     }
     Ok(claims)
-}
-
-/// The RS256 key for `kid` from the JWKS cache this verifier owns,
-/// refetching (rate-limited) when the cache doesn't know the `kid`. A
-/// refetch that still doesn't know the `kid` is the token's fault (401);
-/// a refetch that fails is the farm's (500).
-async fn decoding_key_for(
-    state: &AppState,
-    kid: &str,
-    cache: &RwLock<JwksCache>,
-) -> Result<DecodingKey, AppleError> {
-    if let Some(key) = key_from_cache(cache, kid).await {
-        return Ok(key);
-    }
-    // Unknown kid: refetch unless the cooldown hasn't elapsed since the
-    // last successful fetch — then the token is simply unknown.
-    let cooled_down = {
-        let cache = cache.read().await;
-        now_ms().saturating_sub(cache.fetched_at_ms) >= JWKS_REFETCH_COOLDOWN_MS
-            || cache.fetched_at_ms == 0
-    };
-    if cooled_down {
-        fetch_jwks(state, cache).await?;
-        if let Some(key) = key_from_cache(cache, kid).await {
-            return Ok(key);
-        }
-    }
-    Err(AppleError::InvalidToken)
-}
-
-/// The cached key for `kid`, if the cache holds a usable RSA key for it
-/// and the cached set is still within its 10-minute trust window. A set
-/// past that age answers `None` even for a `kid` it names, so the caller
-/// refetches instead of trusting a key Apple may have withdrawn.
-async fn key_from_cache(cache: &RwLock<JwksCache>, kid: &str) -> Option<DecodingKey> {
-    let cache = cache.read().await;
-    if cache.fetched_at_ms == 0 || now_ms().saturating_sub(cache.fetched_at_ms) > JWKS_MAX_AGE_MS {
-        return None;
-    }
-    let jwk = cache
-        .keys
-        .iter()
-        .find(|key| key.get("kid").and_then(Value::as_str) == Some(kid))?;
-    let n = jwk.get("n")?.as_str()?;
-    let e = jwk.get("e")?.as_str()?;
-    DecodingKey::from_rsa_components(n, e).ok()
-}
-
-/// Fetches Apple's JWKS and replaces the cached set wholesale: keys the
-/// fetch doesn't name are gone, so a withdrawn key stops being accepted.
-async fn fetch_jwks(state: &AppState, cache: &RwLock<JwksCache>) -> Result<(), AppleError> {
-    let response = state
-        .http_client
-        .get(APPLE_JWKS_URL)
-        .timeout(APPLE_TIMEOUT)
-        .send()
-        .await
-        .map_err(|_| AppleError::Internal("Apple's JWKS endpoint is unreachable".to_string()))?;
-    if !response.status().is_success() {
-        return Err(AppleError::Internal(format!(
-            "Apple's JWKS endpoint answered {}",
-            response.status()
-        )));
-    }
-    let body: Value = response
-        .json()
-        .await
-        .map_err(|_| AppleError::Internal("Apple's JWKS endpoint answered non-JSON".to_string()))?;
-    let keys = match body.get("keys") {
-        Some(Value::Array(keys)) => keys.clone(),
-        _ => {
-            return Err(AppleError::Internal(
-                "Apple's JWKS endpoint answered without keys".to_string(),
-            ));
-        }
-    };
-    let mut cache = cache.write().await;
-    cache.keys = keys;
-    cache.fetched_at_ms = now_ms();
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------

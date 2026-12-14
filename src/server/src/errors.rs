@@ -56,6 +56,7 @@ pub enum ErrorCode {
     RateLimited,
     Internal,
     AppleUnavailable,
+    GoogleUnavailable,
     AuthUnavailable,
 }
 
@@ -80,6 +81,7 @@ impl ErrorCode {
             ErrorCode::RateLimited => "RATE_LIMITED",
             ErrorCode::Internal => "INTERNAL",
             ErrorCode::AppleUnavailable => "APPLE_UNAVAILABLE",
+            ErrorCode::GoogleUnavailable => "GOOGLE_UNAVAILABLE",
             ErrorCode::AuthUnavailable => "AUTH_UNAVAILABLE",
         }
     }
@@ -101,9 +103,9 @@ impl ErrorCode {
             ErrorCode::SourceAlreadyClaimed | ErrorCode::VersionExists => StatusCode::CONFLICT,
             ErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::AppleUnavailable | ErrorCode::AuthUnavailable => {
-                StatusCode::SERVICE_UNAVAILABLE
-            }
+            ErrorCode::AppleUnavailable
+            | ErrorCode::GoogleUnavailable
+            | ErrorCode::AuthUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 }
@@ -237,7 +239,11 @@ mod tests {
         }
         assert_eq!(ErrorCode::RateLimited.status().as_u16(), 429);
         assert_eq!(ErrorCode::Internal.status().as_u16(), 500);
-        for code in [ErrorCode::AppleUnavailable, ErrorCode::AuthUnavailable] {
+        for code in [
+            ErrorCode::AppleUnavailable,
+            ErrorCode::GoogleUnavailable,
+            ErrorCode::AuthUnavailable,
+        ] {
             assert_eq!(code.status().as_u16(), 503, "{}", code.name());
         }
     }

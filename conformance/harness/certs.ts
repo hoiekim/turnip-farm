@@ -1,6 +1,6 @@
 /**
  * A throwaway certificate authority and one server certificate for the hosts
- * the servers call out to (Apple, R2, the auth service). The intercepting proxy presents the certificate; each server under
+ * the servers call out to (Apple, Google, R2, the auth service). The intercepting proxy presents the certificate; each server under
  * test is told to trust the authority. Made with the `openssl` command on
  * first use and kept in the temp directory, so no key lives in the repository.
  */
@@ -14,6 +14,7 @@ import { ADMIN_ISSUER, R2_PATH_HOST, R2_VIRTUAL_HOST } from "./config";
 /** Every host the fake upstreams answer for. A host missing here fails its TLS handshake. */
 export const UPSTREAM_HOSTS = [
   "appleid.apple.com",
+  "www.googleapis.com",
   R2_VIRTUAL_HOST,
   R2_PATH_HOST,
   new URL(ADMIN_ISSUER).host,

@@ -20,6 +20,7 @@ import {
   APPLE_TEAM_ID,
   APP_BUNDLE_ID,
   CLIENT_DIR,
+  GOOGLE_CLIENT_ID,
   PIPELINE_KEY,
   R2_ACCESS_KEY_ID,
   R2_ACCOUNT_ID,
@@ -35,6 +36,7 @@ import { ApiClient } from "./client";
 import { Database, databaseUrlFor } from "./database";
 import { describeViolations, UpstreamHub } from "./upstreams/hub";
 import { FakeApple } from "./upstreams/apple";
+import { FakeGoogle } from "./upstreams/google";
 import { FakeR2 } from "./upstreams/r2";
 import { FakeAuth } from "./upstreams/auth";
 import { serverPort } from "./ports";
@@ -86,6 +88,9 @@ export const validFarmEnv = async (
     APPLE_KEY_ID,
     APPLE_PRIVATE_KEY: appleKey.pem,
     APPLE_REFRESH_TOKEN_KEY: REFRESH_TOKEN_KEY_B64,
+    // Google sign-in is on in every stack; a test turns it off with
+    // `env: { GOOGLE_CLIENT_ID: undefined }`.
+    GOOGLE_CLIENT_ID,
     TURNIP_PIPELINE_KEY: PIPELINE_KEY,
     INGEST_POLL_INTERVAL_MS: "0",
     LOG_LEVEL: "info",
@@ -112,6 +117,7 @@ export class Stack {
   readonly upstream: {
     hub: UpstreamHub;
     apple: FakeApple;
+    google: FakeGoogle;
     r2: FakeR2;
     auth: FakeAuth;
   };
@@ -124,19 +130,21 @@ export class Stack {
     readonly db: Database,
     hub: UpstreamHub,
     apple: FakeApple,
+    google: FakeGoogle,
     r2: FakeR2,
     auth: FakeAuth,
   ) {
-    this.upstream = { hub, apple, r2, auth };
+    this.upstream = { hub, apple, google, r2, auth };
   }
 
   static async start(options: StackOptions = {}, file = callerTestFile()): Promise<Stack> {
     const [db, hub] = await Promise.all([Database.create(file.replace(/\.test\.ts$/, "")), UpstreamHub.start()]);
     const appleKey = await getFarmAppleKey();
     const apple = await FakeApple.create(hub, appleKey.publicKey);
+    const google = await FakeGoogle.create(hub);
     const r2 = new FakeR2(hub);
     const auth = new FakeAuth(hub);
-    const stack = new Stack(db, hub, apple, r2, auth);
+    const stack = new Stack(db, hub, apple, google, r2, auth);
     try {
       stack.port = await serverPort();
       stack.env = await stack.buildEnv(options);

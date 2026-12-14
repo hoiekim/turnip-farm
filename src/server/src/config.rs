@@ -43,6 +43,9 @@ pub const MAX_TIMER_MS: u64 = 2_147_483_647;
 /// The farm's own callback route; `AUTH_REDIRECT_URI` must point at it.
 pub const ADMIN_CALLBACK_PATH: &str = "/auth/callback";
 
+/// What every Google OAuth client ID ends in.
+pub const GOOGLE_CLIENT_ID_SUFFIX: &str = ".apps.googleusercontent.com";
+
 /// The required `AUTH_*` variables: set together or not at all.
 pub const ADMIN_AUTH_ENV: [&str; 4] = [
     "AUTH_ISSUER",
@@ -89,6 +92,10 @@ pub struct Config {
     pub apple: AppleConfig,
     /// Service key for the pipeline endpoints.
     pub pipeline_key: String,
+    /// The `aud` of the Google ID tokens `POST /api/auth/google` accepts:
+    /// the OAuth client ID the Android app asks Google for
+    /// (`GOOGLE_CLIENT_ID`). `None` when unset: Google sign-in is off.
+    pub google_client_id: Option<String>,
     /// The maintainer's sign-in through the auth service. `None` when the
     /// `AUTH_*` variables are unset: the admin endpoints are off.
     pub admin_auth: Option<AdminAuthConfig>,
@@ -185,6 +192,8 @@ pub fn load_config(env: &HashMap<String, String>) -> Result<Config, ConfigError>
         }
     }
 
+    let google_client_id = parse_google_client_id(get("GOOGLE_CLIENT_ID"), &mut problems);
+
     let admin_auth = parse_admin_auth(env, &mut problems);
 
     let current_disclosure_version = parse_disclosure_version(get("CURRENT_DISCLOSURE_VERSION"));
@@ -221,6 +230,7 @@ pub fn load_config(env: &HashMap<String, String>) -> Result<Config, ConfigError>
             refresh_token_key: refresh_token_key.unwrap(),
         },
         pipeline_key: required["TURNIP_PIPELINE_KEY"].to_string(),
+        google_client_id,
         admin_auth,
         trusted_proxies,
         current_disclosure_version: current_disclosure_version.unwrap(),
@@ -250,6 +260,23 @@ fn is_web_url(raw: &str) -> Option<url::Url> {
     } else {
         None
     }
+}
+
+/// `GOOGLE_CLIENT_ID`: unset or blank turns Google sign-in off; set, it must
+/// look like a Google OAuth client ID, so a pasted secret or project number
+/// fails the boot instead of every sign-in.
+fn parse_google_client_id(raw: Option<&str>, problems: &mut Vec<String>) -> Option<String> {
+    let value = raw.map(str::trim).filter(|value| !value.is_empty())?;
+    let well_formed = value.len() > GOOGLE_CLIENT_ID_SUFFIX.len()
+        && value.ends_with(GOOGLE_CLIENT_ID_SUFFIX)
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+    if !well_formed {
+        problems.push(format!(
+            "GOOGLE_CLIENT_ID must be a Google OAuth client ID ending in {GOOGLE_CLIENT_ID_SUFFIX}"
+        ));
+        return None;
+    }
+    Some(value.to_string())
 }
 
 fn parse_admin_auth(env: &HashMap<String, String>, problems: &mut Vec<String>) -> Option<AdminAuthConfig> {
@@ -562,8 +589,41 @@ mod tests {
         assert_eq!(config.ingest_interval_ms, 30_000);
         assert_eq!(config.retention_interval_ms, 3_600_000);
         assert_eq!(config.admin_auth, None);
+        assert_eq!(config.google_client_id, None);
         assert!(config.trusted_proxies.is_empty());
         assert_eq!(config.client_dir, None);
+    }
+
+    #[test]
+    fn google_client_id_is_optional_and_must_be_a_client_id() {
+        let client_id = "123456789012-abc123def456.apps.googleusercontent.com";
+        for (raw, expected) in [
+            (client_id.to_string(), Some(client_id)),
+            (format!("  {client_id}\n"), Some(client_id)),
+            ("".to_string(), None),
+            ("   ".to_string(), None),
+        ] {
+            let mut env = valid_env();
+            env.insert("GOOGLE_CLIENT_ID".to_string(), raw.clone());
+            let config = load_config(&env).expect("the env loads");
+            assert_eq!(config.google_client_id.as_deref(), expected, "{raw:?}");
+        }
+        for raw in [
+            "123456789012",
+            ".apps.googleusercontent.com",
+            "GOCSPX-secret",
+            "123-abc.apps.googleusercontent.com.evil.test",
+            "123 abc.apps.googleusercontent.com",
+        ] {
+            let mut env = valid_env();
+            env.insert("GOOGLE_CLIENT_ID".to_string(), raw.to_string());
+            let error = load_config(&env).expect_err(raw);
+            assert_eq!(
+                error.0,
+                vec!["GOOGLE_CLIENT_ID must be a Google OAuth client ID ending in .apps.googleusercontent.com".to_string()],
+                "{raw}"
+            );
+        }
     }
 
     #[test]

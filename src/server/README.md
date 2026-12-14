@@ -47,6 +47,7 @@ pub struct AppState {
     pub limits: RateLimits,           // the four token buckets
     pub jwks_cache: RwLock<JwksCache>, // Apple identity-token JWKS, replaced wholesale on refetch
     pub notification_jwks_cache: RwLock<JwksCache>, // Apple notification JWKS (separate)
+    pub google_jwks_cache: RwLock<JwksCache>, // Google ID-token JWKS (separate)
     pub admin_authenticator: Arc<dyn AdminAuthenticator>, // admin-session lookup
 }
 ```
@@ -80,7 +81,8 @@ pub struct AppState {
   resets while the body is uploading — and a per-request total timeout
   of 30 s plus 1 s per 256 KiB of content-length (`put_timeout_for` in
   `r2/transport.rs`; a 64 MiB blob gets 286 s). Apple's calls carry a
-  tighter per-request 10 s timeout (`APPLE_TIMEOUT` in `auth/apple.rs`).
+  tighter per-request 10 s timeout (`APPLE_TIMEOUT` in `auth/apple.rs`),
+  and so does Google's JWKS fetch (`GOOGLE_TIMEOUT` in `auth/google.rs`).
 - `admin_http_client` is the admin auth-service client: 10 s to connect
   plus a 30 s total deadline (`HTTP_REQUEST_TIMEOUT` in `server.rs`) —
   not the same timeouts as `http_client`, which bounds idle reads and
@@ -92,7 +94,8 @@ pub struct AppState {
 - `jwks_cache` holds the Apple identity-token JWKS only (fetched on
   first use; a refetch replaces the key set wholesale, never merging by
   `kid`). Apple server-to-server notifications use the separate
-  `notification_jwks_cache` — one cache per verifier. The admin auth
+  `notification_jwks_cache`, and Google ID tokens `google_jwks_cache` —
+  one cache per verifier, all three filled by `auth/jwks.rs`. The admin auth
   service never uses
   this cache: its JWKS lives in its own per-process registry in
   `auth/auth_client.rs`.
@@ -136,8 +139,8 @@ Route {
 The pre-route per-IP limits run in the server, before routing (and
 before any session lookup for the admin bucket):
 
-- `POST /api/auth/apple` and `POST /api/auth/apple/notifications` — the
-  `ip` bucket, 10/min per IP.
+- `POST /api/auth/apple`, `POST /api/auth/google` and
+  `POST /api/auth/apple/notifications` — the `ip` bucket, 10/min per IP.
 - `GET /api/taxonomy/current`, `/api/models/current`, `/api/stats` — the
   `public_ip` bucket, 30/min per IP.
 - Every `/api/admin/*` and `/auth/*` request, any method — the `admin_ip`
@@ -227,14 +230,18 @@ decoded-content equality.
   `docs/BACKEND_DESIGN.md` item 30. The worker reads the staged object
   once per ingest. Clock injection is a `fn() -> DateTime<Utc>`
   (`with_clock`); production uses `Utc::now`.
-- **Auth:** the JWKS cache is Apple identity-token only and a refetch
+- **Auth:** each JWKS cache serves one verifier (Apple identity tokens,
+  Apple notifications, Google ID tokens; `auth/jwks.rs`) and a refetch
   replaces the key set wholesale (never merging by `kid`); the admin
   auth service keeps its own JWKS in its per-process registry and never
   uses this cache. A fetch failure on a fresh process is 500, a refetch
   that still doesn't know the `kid` is 401. The Apple client secret is
   minted per call (ES256, `exp` = `iat` + 300 s). Error mapping:
   exchange `invalid_grant` → 401, other 4xx → 500,
-  5xx/unreachable/timeout → 503. Sessions: 90-day expiry, sliding at
+  5xx/unreachable/timeout → 503. Google sign-in calls nothing but
+  Google's JWKS: unreachable, timeout or 5xx → 503 `GOOGLE_UNAVAILABLE`,
+  any other unusable answer → 500; its `users.id` is a keyed hash of
+  Google's `sub` (`google::user_id`). Sessions: 90-day expiry, sliding at
   most once a day, `last_active_at` touched at most hourly. Account
   deletion runs revoke-then-delete in order; revoke 503 aborts with
   nothing deleted.

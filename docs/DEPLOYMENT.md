@@ -83,7 +83,8 @@ Keep them in a systemd `EnvironmentFile` (e.g.
 | `APP_BUNDLE_ID` | The iOS app's bundle id — the Sign in with Apple `aud` claim (`BACKEND_DESIGN.md` §7.1) |
 | `APPLE_TEAM_ID`, `APPLE_KEY_ID` | Apple Developer account |
 | `APPLE_PRIVATE_KEY` | PKCS#8 PEM of the `.p8` key, on one line with newlines as `\n` (the server decodes them). A literal multiline PEM does NOT work: systemd's `EnvironmentFile` ignores lines without `=`, so only the first line would load — it passes the PKCS#8-header shape check, then fails the ES256 key check at startup and the service exits 1 |
-| `APPLE_REFRESH_TOKEN_KEY` | 32 random bytes (base64) — the AES-256-GCM key for `users.apple_refresh_token`. Generate with `openssl rand -base64 32` |
+| `APPLE_REFRESH_TOKEN_KEY` | 32 random bytes (base64) — the AES-256-GCM key for `users.apple_refresh_token`, and the HKDF secret behind Google account IDs (`BACKEND_DESIGN.md` §1.2.31). Generate with `openssl rand -base64 32` |
+| `GOOGLE_CLIENT_ID` | Optional: Sign in with Google for the Android app (`BACKEND_DESIGN.md` §7.1). The client ID of the "Web application" OAuth client, ending in `.apps.googleusercontent.com`. Unset, `POST /api/auth/google` answers 404. See §9 |
 | `TURNIP_PIPELINE_KEY` | Random service key for the pipeline endpoints (`BACKEND_DESIGN.md` §7.1). See §9 for rotation |
 | `AUTH_ISSUER`, `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET`, `AUTH_REDIRECT_URI` | Optional, all or none: the `/admin` holdout page's sign-in through the auth service (`BACKEND_DESIGN.md` §7.1 "Admin"). `AUTH_REDIRECT_URI` is `https://<farm host>/auth/callback`. Unset, the admin routes answer 404. See §9 |
 | `AUTH_BACKCHANNEL_URL`, `AUTH_AUDIENCE` | Optional: a private-network URL for the auth service, for the farm's server-to-server calls; and the farm's `aud` when the service name differs from the client id |
@@ -338,7 +339,23 @@ starting position.
   for the `admin` role and a second-factor sign-in, so keep `mfa_roles`
   as shown: without it, signing in ends at `/admin?signin=mfa_required`.
   `events_url` may be a private-network URL if auth reaches the farm
-  that way. Rotation: `bun cli.ts client secret turnip-farm` again,
+  that way.
+- **Google sign-in (Android).** Set it up when the Android app ships
+  with contributing. In the Google Cloud console, in one project:
+  1. Configure the OAuth consent screen (Google Auth Platform): the
+     app's name, a support email and the Android privacy page. The app
+     asks for an ID token only, with no extra scopes.
+  2. Create an OAuth client of type **Android** with the package name
+     `com.hoiekim.turnip` and the SHA-1 of a signing certificate. Make
+     one for the app signing key (Play Console's app signing page) and
+     one for the upload or debug key used for local builds.
+  3. Create an OAuth client of type **Web application** with no
+     origins or redirect URIs. Its client ID is `GOOGLE_CLIENT_ID`
+     here, and turnip-android's `turnip.googleServerClientId`.
+  Then set `GOOGLE_CLIENT_ID` in `/etc/turnip-farm/env` and restart the
+  farm. The Android client is never named on the farm: Google issues
+  tokens for the web client ID only to apps whose package and
+  certificate match an Android client in the same project. Rotation: `bun cli.ts client secret turnip-farm` again,
   update `AUTH_CLIENT_SECRET`, restart, then
   `bun cli.ts client retire-old-secrets turnip-farm`.
 - **Q4 — R2 topology.** Single bucket, 15-minute presigned-URL TTLs
@@ -347,7 +364,10 @@ starting position.
   Developer account (Services ID key). `APPLE_REFRESH_TOKEN_KEY` is
   generated locally as above. Note: rotating the refresh-token key
   needs a key ID on the stored ciphertext, which §3 does not have yet —
-  that's a schema task before the first rotation, not during it.
+  that's a schema task before the first rotation, not during it. The
+  rotation also changes every Google account's ID and every label
+  candidate's `account_hash`, both derived from that key, so it has to
+  rewrite them too.
 - **Q7 — server-to-server notifications.** Register the notification
   endpoint URL for the App ID in the Apple Developer account. Apple
   does not document redelivery: a missed `account-deleted` leaves that
