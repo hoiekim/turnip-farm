@@ -478,6 +478,51 @@ Two departures from the master plan's label draft follow from this:
     - **Off unless configured.** With `GOOGLE_CLIENT_ID` unset, the route
       answers `404 NOT_FOUND` as an unknown path does. The farm runs as
       before until the maintainer creates the OAuth client (§7.1).
+32. **A web page deletes accounts and contributions without the app.**
+    *Added 2026-12 for Google Play's account deletion requirement.*
+    Google Play requires a web page where users can request deletion
+    "without sending the user back to the app and requiring them to
+    re-download it". The farm serves `/forget-me` for both apps. It shows
+    the in-app steps, and what is deleted and kept, for how long. It also
+    lets a visitor sign in with Apple or Google and either delete the
+    account or delete what they contributed in a recent period
+    (`POST /api/account/forget`, §7.3). Each choice is deliberate:
+    - **Sign-in, not email, proves ownership.** The farm stores no email
+      address (§8), so a confirmed email would name no account. Signing
+      in with the same Apple ID or Google account names it exactly, as
+      the app's own sign-in does.
+    - **One request, nothing kept.** The page sends the provider's ID
+      token with the chosen action. The farm verifies the token, finds
+      the account, acts, and answers. It opens no session and creates no
+      account: an identity with no account gets `404`.
+    - **Apple on the web is a Services ID.** Sign in with Apple for the
+      web issues tokens to a Services ID (`APPLE_WEB_CLIENT_ID`), grouped
+      with the app's primary App ID. The farm relies on Apple giving a
+      user the same `sub` there as in the app. If it didn't, every Apple
+      visitor would get `404`, never another person's account. Only the
+      identity token is verified, with no code exchange, so the web
+      sign-in leaves no Apple token on the farm. Deleting the account
+      still revokes the app's stored refresh token (§7.3
+      `DELETE /api/account`, step 1).
+    - **Google on the web is the same client.** The page asks for an ID
+      token for `GOOGLE_CLIENT_ID`, the web client the Android app
+      already uses as its server client ID (§1.2.31). Google's `sub` is
+      the same for every client, so the keyed hash names the same
+      account.
+    - **Contributions by period.** The visitor picks the last day, week
+      or month, or all time. The period selects sources by
+      `source_attribution.attributed_at`, which every contribution write
+      refreshes (§4). Each source the account contributed to in the
+      period is deleted whole: its pose blob, clips and labels. So are
+      the account's label and synonym candidates submitted in the period.
+      The account, its consents, its reports and older sources stay. A
+      period is the farm's clock minus 1, 7 or 30 days.
+    - **No third-party script until asked.** The page loads Apple's and
+      Google's sign-in scripts only after the visitor chooses what to
+      delete, so reading the page sends nothing to either.
+    - **Off per provider unless configured.** With `APPLE_WEB_CLIENT_ID`
+      or `GOOGLE_CLIENT_ID` unset, the page hides that provider and the
+      farm answers `404` for it; the in-app steps are always shown.
 
 ## 2. Conventions
 
@@ -1309,6 +1354,11 @@ body is a JWT signed by Apple, verified as below.
 bearer token and no user (§1.2.19). A client that has a session may
 send it; the farm ignores it on these endpoints, so a request never
 ties a manifest, vocabulary, or stats fetch to an account.
+`GET /api/auth/web` is public the same way.
+
+**Web deletion** (`POST /api/account/forget`, §1.2.32): no bearer token.
+The body carries an Apple or Google ID token, verified as below, and the
+request acts on the account it names. It opens no session.
 
 **Verifying an Apple JWT.** The identity token at sign-in, the `id_token`
 returned by the code exchange, and server-to-server notifications are
@@ -1354,7 +1404,19 @@ that also holds the app's Android client (its package name and signing
 certificate). The app asks for ID tokens with this ID as its server
 client ID, so it is every token's `aud`. Unset, `POST /api/auth/google`
 answers `404 NOT_FOUND`. When set, it must end in
-`.apps.googleusercontent.com`, or the farm refuses to start.
+`.apps.googleusercontent.com`, or the farm refuses to start. For the
+`/forget-me` page (§1.2.32) the same client also lists the farm's own
+origin, `https://turnip.hoie.kim`, as an authorized JavaScript origin.
+
+**Apple on the web.** `APPLE_WEB_CLIENT_ID` is optional: the identifier
+of a Services ID with Sign in with Apple enabled, grouped with the app's
+App ID as primary, with the farm's domain and
+`https://turnip.hoie.kim/forget-me` as its return URL. A web identity
+token is verified as an Apple JWT (above) with
+`aud = APPLE_WEB_CLIENT_ID` in place of `APP_BUNDLE_ID`. Unset, the
+page offers no Apple sign-in. When set, it must be a reverse-DNS
+identifier (ASCII letters, digits, `-` and `.`, with at least one `.`)
+other than `APP_BUNDLE_ID`, or the farm refuses to start.
 
 **Client contract** (turnip-ios):
 
@@ -1514,10 +1576,10 @@ answers `404 NOT_FOUND`. When set, it must end in
   refused by the server with a bare `413` before any route reads it.
 - **Rate limiting:** per-user token bucket on POST endpoints
   (suggested: 60 requests/minute; `429 RATE_LIMITED` with
-  `Retry-After`). `POST /api/auth/apple` and `POST /api/auth/google`
-  have no user yet, so they share one per-client-IP bucket
-  (suggested: 10 requests/minute), and so are
-  the three public endpoints (suggested: 30 requests/minute; all are
+  `Retry-After`). `POST /api/auth/apple`, `POST /api/auth/google` and
+  `POST /api/account/forget` have no user yet, so they share one
+  per-client-IP bucket (suggested: 10 requests/minute), and so are the
+  four public endpoints (suggested: 30 requests/minute; all are
   cacheable, see §7.3), and so is every `/api/admin/*` and `/auth/*`
   request (60 requests/minute), before any session lookup. The client IP is the socket peer's address,
   with IPv6 limited per /64, unless the peer is a trusted proxy:
@@ -1662,6 +1724,73 @@ Response `204`. A retry after success gets `401` (the session is gone).
 The idle-account job runs the same three steps for accounts idle
 for 24 months (§1.2.17, §4), and so does the `account-deleted`
 notification (steps 2 and 3).
+
+#### `GET /api/auth/web` — the client IDs the `/forget-me` page signs in with
+
+Public (§7.1). Response `200`, `Cache-Control: max-age=300`:
+
+```json
+{"apple_client_id": "com.example.turnip.web", "google_client_id": "1234-abc.apps.googleusercontent.com"}
+```
+
+Each is the configured `APPLE_WEB_CLIENT_ID` or `GOOGLE_CLIENT_ID`, or
+`null` when unset; the page offers only the providers that are set.
+
+#### `POST /api/account/forget` — delete an account or its recent contributions, from the web
+
+The `/forget-me` page's deletion (§1.2.32). No session. Request:
+
+```json
+{
+  "provider": "apple",
+  "id_token": "<Apple or Google ID token for the web client>",
+  "nonce": "<raw nonce; its SHA-256 hex was set on the sign-in request>",
+  "delete": "contributions",
+  "period": "week"
+}
+```
+
+- `provider`: `apple` or `google`.
+- `id_token`, `nonce`: non-empty strings.
+- `delete`: `account` or `contributions`.
+- `period`: with `contributions`, one of `day`, `week`, `month` or `all`;
+  with `account`, absent or `null`.
+
+Anything else → `422 VALIDATION_ERROR` with `details.field`.
+
+Behavior, in order:
+
+1. The provider must be configured (`APPLE_WEB_CLIENT_ID` or
+   `GOOGLE_CLIENT_ID`), else `404 NOT_FOUND`.
+2. Verify `id_token` (§7.1: "Apple on the web", or "Verifying a Google
+   ID token"), and require its `nonce` claim to equal the lowercase hex
+   SHA-256 of the request's `nonce`. A failure → `401 UNAUTHENTICATED`.
+   Google's JWKS unreachable → `503 GOOGLE_UNAVAILABLE`, as at sign-in.
+3. The account is the Apple `sub`, or `google:<keyed hash of sub>`
+   (§3). No `users` row → `404 NOT_FOUND`
+   (`details.reason = "no_account"`); nothing is created. A blocked
+   account may delete (§1.2.16).
+4. `account`: the steps of `DELETE /api/account`, from step 1. Response
+   `204`; Apple unreachable → `503 APPLE_UNAVAILABLE` with nothing
+   deleted.
+5. `contributions`: with `since` = now minus 1, 7 or 30 days (no bound
+   for `all`), delete every source attributed to the account with
+   `attributed_at >= since`: first each pose blob and staged upload,
+   then, in one transaction, the source rows still attributed to the
+   account among those whose blobs were deleted (clips, labels,
+   quarantine rows, training membership and attribution cascade). The
+   same transaction deletes the account's label and synonym candidates
+   with `submitted_at >= since`. Response `200`:
+
+   ```json
+   {"sources_deleted": 3}
+   ```
+
+   A blob store failure → `500 INTERNAL` with the rows kept, so a retry
+   finishes the job.
+
+An app that still holds a key for a deleted source gets `404` for it,
+as after `DELETE /api/sources/:id`.
 
 #### `POST /api/consent` — record agreement to the contribution disclosure
 
@@ -2563,6 +2692,9 @@ checklist:
 - No Google profile data. Google's ID tokens carry the account's email,
   name and picture, which are discarded unread. Google's `sub` is kept
   only as a keyed hash, never as itself (§1.2.31).
+- The `/forget-me` page loads no Apple or Google script until the
+  visitor chooses what to delete, and its deletion request keeps
+  nothing: no session, no token (§1.2.32).
 - No free-text label names: labels come only from the vocabulary, and
   a candidate name or synonym pair is kept 30 days under a keyed hash
   of the account, never its id (§1.2.25, §1.2.29).
