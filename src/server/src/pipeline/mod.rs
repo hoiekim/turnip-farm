@@ -222,6 +222,7 @@ mod test_support {
                     refresh_token_key: [0; 32],
                 },
                 pipeline_key: pipeline_key.to_string(),
+                google_client_id: None,
                 admin_auth: None,
                 trusted_proxies: vec![],
                 current_disclosure_version: 3,
@@ -235,6 +236,7 @@ mod test_support {
             limits: RateLimits::new(vec![]),
             jwks_cache: RwLock::new(JwksCache::default()),
             notification_jwks_cache: RwLock::new(JwksCache::default()),
+            google_jwks_cache: RwLock::new(JwksCache::default()),
             admin_authenticator: std::sync::Arc::new(
                 crate::pipeline::admin::DbAdminAuthenticator,
             ),

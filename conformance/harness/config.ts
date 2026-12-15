@@ -30,6 +30,11 @@ export const APP_BUNDLE_ID = "kim.hoie.turnip.conformance";
 export const APPLE_TEAM_ID = "TEAM123456";
 export const APPLE_KEY_ID = "KEY1234567";
 export const APPLE_ISSUER = "https://appleid.apple.com";
+/** GOOGLE_CLIENT_ID: the web OAuth client the Android app names as its server client, the `aud` of its ID tokens. */
+export const GOOGLE_CLIENT_ID = "123456789012-conformanceweb.apps.googleusercontent.com";
+/** The Android OAuth client of the same project: the `azp` of the app's ID tokens, never their `aud`. */
+export const GOOGLE_ANDROID_CLIENT_ID = "123456789012-conformanceandroid.apps.googleusercontent.com";
+export const GOOGLE_ISSUER = "https://accounts.google.com";
 export const R2_ACCOUNT_ID = "conformance-account";
 export const R2_BUCKET = "turnip-conformance";
 export const R2_ACCESS_KEY_ID = "conformance-access";

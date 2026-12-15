@@ -40,9 +40,11 @@ its configuration and serves `GET /healthz`; the `hoie-database` schema (§3) is
 defined declaratively in `src/server/src/schema.rs` and applied by
 `turnip-farm-server migrate`.
 
-- **Accounts (§7.1):** Sign in with Apple and farm sessions
-  (`POST /api/auth/apple`, `POST /api/auth/signout`), account deletion
-  (`DELETE /api/account`), and Apple's server-to-server notifications
+- **Accounts (§7.1):** Sign in with Apple for iOS and Sign in with
+  Google for Android (`POST /api/auth/apple`, `POST /api/auth/google`,
+  the latter off until `GOOGLE_CLIENT_ID` is set), farm sessions
+  (`POST /api/auth/signout`), account deletion (`DELETE /api/account`),
+  and Apple's server-to-server notifications
   (`POST /api/auth/apple/notifications`).
 - **Contributions:** `POST /api/sources`, `GET /api/sources/:id`,
   `GET /api/sources/:id/pose`, `DELETE /api/sources/:id`,
@@ -267,10 +269,11 @@ with status 1 and lists every problem at once.
 | `APPLE_TEAM_ID`           | yes      | Apple Developer team ID (client-secret issuer)                |
 | `APPLE_KEY_ID`            | yes      | ID of the Sign in with Apple key                              |
 | `APPLE_PRIVATE_KEY`       | yes      | That key's `.p8` PEM; on one line, newlines as `\n`           |
-| `APPLE_REFRESH_TOKEN_KEY` | yes      | 32 random bytes, base64: encrypts stored Apple refresh tokens |
+| `APPLE_REFRESH_TOKEN_KEY` | yes      | 32 random bytes, base64: encrypts stored Apple refresh tokens; also keys Google account IDs |
 | `TURNIP_PIPELINE_KEY`     | yes      | Service key for the training pipeline's endpoints             |
 | `AUTH_ISSUER`, `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET`, `AUTH_REDIRECT_URI` | no (all or none) | The `/admin` page's sign-in through the auth service; unset turns it off (§7.1) |
 | `AUTH_BACKCHANNEL_URL`, `AUTH_AUDIENCE` | no | A private URL for the auth service, and its `aud` for the farm when it isn't the client id |
+| `GOOGLE_CLIENT_ID`        | no       | Web OAuth client ID, `aud` of the Android app's Google ID tokens; unset turns `POST /api/auth/google` off (§7.1) |
 | `TRUSTED_PROXIES`         | no       | Trusted proxy addresses and CIDRs, comma-separated (§7.2)     |
 | `CURRENT_DISCLOSURE_VERSION` | no    | Disclosure version contribution requires (default `3`, §7.3)  |
 

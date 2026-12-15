@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { seedAdminSession } from "../harness/admin";
 import { consented, nextAddress, randomSub, signIn, sourceKey, videoId } from "../harness/apple";
+import { randomGoogleSub, signInWithGoogle } from "../harness/google";
 import { startStack, type Stack } from "../harness/stack";
 
 describe("rate limits", () => {
@@ -57,7 +58,7 @@ describe("rate limits", () => {
     expect(ok.status).toBe(201);
   });
 
-  test("sign-in and notifications share the 10/min IP bucket; another IP is unaffected", async () => {
+  test("Apple and Google sign-in and notifications share the 10/min IP bucket; another IP is unaffected", async () => {
     const address = nextAddress();
     const notify = async () => {
       const payload = await stack.upstream.apple.notificationPayload({
@@ -65,8 +66,9 @@ describe("rate limits", () => {
       });
       return stack.anonymous().post("/auth/apple/notifications", { payload }, { headers: { "X-Forwarded-For": address } });
     };
-    for (let i = 0; i < 5; i++) await signIn(stack, randomSub(), { forwardedFor: address });
-    for (let i = 0; i < 5; i++) expect((await notify()).status).toBe(200);
+    for (let i = 0; i < 3; i++) await signIn(stack, randomSub(), { forwardedFor: address });
+    for (let i = 0; i < 3; i++) await signInWithGoogle(stack, randomGoogleSub(), { forwardedFor: address });
+    for (let i = 0; i < 4; i++) expect((await notify()).status).toBe(200);
     rateLimited(await notify());
     expect((await notify()).status).toBe(429);
     // Another IP has its own bucket.

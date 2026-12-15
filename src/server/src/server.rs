@@ -73,8 +73,9 @@ pub const BODY_READ_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct RateLimits {
     /// Per-user token bucket for the contribution POSTs and `POST /api/reports` (§7.2).
     pub user: TokenBucket,
-    /// Per-IP token bucket for `POST /api/auth/apple` and
-    /// `POST /api/auth/apple/notifications` (§7.2).
+    /// Per-IP token bucket for `POST /api/auth/apple`,
+    /// `POST /api/auth/google` and `POST /api/auth/apple/notifications`
+    /// (§7.2).
     pub ip: TokenBucket,
     /// Per-IP token bucket for the public GET endpoints (§7.2).
     pub public_ip: TokenBucket,
@@ -98,14 +99,14 @@ impl RateLimits {
     }
 }
 
-/// The cached JWKS for Apple identity tokens only. `auth` owns the
-/// fetch/refresh logic; this struct only reserves the slot so the cache
-/// is shared across requests instead of fetched per request. A refetch
-/// replaces the key set wholesale (`fetch_jwks` assigns `cache.keys`),
-/// never merging by `kid`. Notifications have their own cache
-/// (`notification_jwks_cache`); the admin auth service does not use a
-/// JWKS cache here at all — its keys live in its own per-process
-/// registry in `auth/auth_client.rs`.
+/// A cached JWKS: Apple's for identity tokens (`jwks_cache`) or for
+/// notifications (`notification_jwks_cache`), or Google's
+/// (`google_jwks_cache`). `auth/jwks.rs` owns the fetch/refresh logic;
+/// this struct only reserves the slot so the cache is shared across
+/// requests instead of fetched per request. A refetch replaces the key set
+/// wholesale (`fetch_jwks` assigns `cache.keys`), never merging by `kid`.
+/// The admin auth service does not use a JWKS cache here at all — its
+/// keys live in its own per-process registry in `auth/auth_client.rs`.
 #[derive(Default)]
 pub struct JwksCache {
     /// The keys, as decoded JSON, in the order the JWKS listed them.
@@ -118,7 +119,7 @@ pub struct JwksCache {
 pub struct AppState {
     pub config: Arc<Config>,
     pub pool: DbPool,
-    /// Outbound HTTP client (Apple, R2). Built with the system proxy, so
+    /// Outbound HTTP client (Apple, Google, R2). Built with the system proxy, so
     /// it honours `HTTPS_PROXY` — the conformance harness points it at a
     /// CONNECT proxy for the fakes — and with the system roots, so it
     /// trusts the harness CA through `SSL_CERT_FILE`. Bounded by
@@ -140,6 +141,8 @@ pub struct AppState {
     /// run that uses both. The admin auth service does not use either
     /// slot (it has its own JWKS handling in `auth_client.rs`).
     pub notification_jwks_cache: RwLock<JwksCache>,
+    /// The JWKS cache for Google ID tokens (`POST /api/auth/google`).
+    pub google_jwks_cache: RwLock<JwksCache>,
     /// The admin-session lookup the `/api/admin/*`
     /// routes use: the refresh-capable implementation
     /// (`AuthAdminAuthenticator`, which delegates to
@@ -246,12 +249,17 @@ pub fn routes() -> Vec<Route> {
                 json_response(StatusCode::OK, json!({ "status": "ok" }))
             }),
         },
-        // Apple auth: sign-in, sign-out, Apple
+        // App auth: Apple and Google sign-in, sign-out, Apple
         // notifications, account deletion.
         Route {
             method: Method::POST,
             pattern: &["api", "auth", "apple"],
             handler: handler(crate::auth::sessions::handle_sign_in),
+        },
+        Route {
+            method: Method::POST,
+            pattern: &["api", "auth", "google"],
+            handler: handler(crate::auth::sessions::handle_google_sign_in),
         },
         Route {
             method: Method::POST,
@@ -658,7 +666,8 @@ pub async fn dispatch(state: Arc<AppState>, mut request: Request) -> Response<Bo
 }
 
 /// The pre-route per-IP rate limits, applied before routing (and before any session lookup for the admin
-/// bucket): 10/min on sign-in and notifications, 30/min on the public
+/// bucket): 10/min on Apple and Google sign-in and Apple notifications,
+/// shared, 30/min on the public
 /// GETs, 60/min on every `/api/admin/*` and `/auth/*` request. `GET
 /// /healthz` is in no bucket.
 fn rate_limit_response(
@@ -699,7 +708,9 @@ fn rate_limit_response(
         }
     };
     if *method == Method::POST
-        && (path == "/api/auth/apple" || path == "/api/auth/apple/notifications")
+        && (path == "/api/auth/apple"
+            || path == "/api/auth/google"
+            || path == "/api/auth/apple/notifications")
     {
         if let Some(response) = check(&state.limits.ip) {
             return Some(response);
@@ -991,6 +1002,7 @@ pub async fn run() -> anyhow::Result<()> {
         admin_http_client,
         jwks_cache: RwLock::new(JwksCache::default()),
         notification_jwks_cache: RwLock::new(JwksCache::default()),
+        google_jwks_cache: RwLock::new(JwksCache::default()),
         admin_authenticator: Arc::new(crate::auth::admin::AuthAdminAuthenticator),
     });
     // The retention run completes before the server listens, then repeats
@@ -1273,6 +1285,7 @@ mod tests {
                 refresh_token_key: [0; 32],
             },
             pipeline_key: "p".to_string(),
+            google_client_id: None,
             admin_auth: None,
             trusted_proxies: vec![],
             current_disclosure_version: 3,
@@ -1288,6 +1301,7 @@ mod tests {
             limits: RateLimits::new(vec![]),
             jwks_cache: RwLock::new(JwksCache::default()),
             notification_jwks_cache: RwLock::new(JwksCache::default()),
+            google_jwks_cache: RwLock::new(JwksCache::default()),
             admin_authenticator: Arc::new(crate::auth::admin::AuthAdminAuthenticator),
         })
     }

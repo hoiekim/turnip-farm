@@ -91,6 +91,13 @@ describe("boot", () => {
     expect(badRedirect).toContain("  - AUTH_REDIRECT_URI must be this farm's https URL ending in /auth/callback");
   });
 
+  test("GOOGLE_CLIENT_ID, when set, must be a Google OAuth client ID", async () => {
+    for (const clientId of ["123456789012", "GOCSPX-not-a-client-id", "123-abc.apps.googleusercontent.com.evil.test"]) {
+      const output = await invalid({ GOOGLE_CLIENT_ID: clientId });
+      expect(output).toContain("  - GOOGLE_CLIENT_ID must be a Google OAuth client ID ending in .apps.googleusercontent.com");
+    }
+  });
+
   test("CURRENT_DISCLOSURE_VERSION must be a positive integer within range", async () => {
     for (const version of ["0", "-1", "abc", "2147483648"]) {
       const output = await invalid({ CURRENT_DISCLOSURE_VERSION: version });

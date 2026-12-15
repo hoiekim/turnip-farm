@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Insert, Query, Update, col, hours, now, type Uuid } from "@hoie/database-client";
 import { consented, randomSub, signIn, videoId } from "../harness/apple";
+import { randomGoogleSub, signInWithGoogle } from "../harness/google";
+import { GOOGLE_HOST } from "../harness/upstreams/google";
 import { candidateHash, seedClip, seedSource, seedStagedBlob } from "../harness/seed/contrib";
 import { startStack, type Stack } from "../harness/stack";
 import { encodeStagedTkp1 } from "../harness/tkp1";
@@ -12,17 +14,21 @@ describe("account", () => {
   });
   afterAll(() => stack?.stop());
 
-  /** Seeds a full account through the API and direct database inserts. */
-  const seedAccount = async (sub: string) => {
-    const { client } = await signIn(stack, sub);
+  /**
+   * Seeds a full account through the API and direct database inserts: an
+   * Apple account (`users.id` = `sub`), or with `google` a Google one
+   * (`google:<sub>`).
+   */
+  const seedAccount = async (sub: string, { google = false }: { google?: boolean } = {}) => {
+    const { client, userId } = google ? await signInWithGoogle(stack, sub) : await signIn(stack, sub);
     await consented(client);
-    const sourceId = await videoId(`account-${sub}`);
+    const sourceId = await videoId(`account-${userId}`);
     const staged = encodeStagedTkp1({ frameCount: 10, rateHz: 10 });
-    await seedSource(stack, sourceId, { userId: sub, canonicalBytes: staged });
+    await seedSource(stack, sourceId, { userId, canonicalBytes: staged });
     await seedStagedBlob(stack, sourceId, staged);
     const clipId = await seedClip(stack, sourceId, { labels: [{ name: "cork" }] });
     // A label candidate, a synonym candidate, and a report, as the account leaves them.
-    const hash = await candidateHash(sub);
+    const hash = await candidateHash(userId);
     await stack.db.insert(
       Insert.into("label_candidates").set("name", "raiz").set("account_hash", hash),
     );
@@ -34,12 +40,12 @@ describe("account", () => {
     );
     await stack.db.insert(
       Insert.into("reports")
-        .set("reporter_user_id", sub)
+        .set("reporter_user_id", userId)
         .set("target_type", "source")
         .set("target_id", sourceId)
         .set("reason", "test report"),
     );
-    return { client, sourceId, clipId };
+    return { client, sourceId, clipId, userId };
   };
 
   const remains = async (userId: string, sourceIds: string[]) => {
@@ -131,6 +137,28 @@ describe("account", () => {
     expect(revokes).toHaveLength(1);
     expect(revokes[0]!.get("token")).toBe(stack.upstream.apple.refreshTokenFor(sub)!);
     expect(revokes[0]!.get("token_type_hint")).toBe("refresh_token");
+  });
+
+  test("a Google account: deleted with everything, with no call to Apple or Google", async () => {
+    const { client, sourceId, userId } = await seedAccount(randomGoogleSub(), { google: true });
+    expect(userId).toMatch(/^google:[0-9a-f]{64}$/);
+    const revokeBefore = stack.upstream.apple.revokeRequests.length;
+    const appleBefore = stack.upstream.hub.seen("appleid.apple.com").length;
+    const googleBefore = stack.upstream.hub.seen(GOOGLE_HOST).length;
+    const result = await client.delete("/account");
+    expect(result.status).toBe(204);
+    expect(result.text).toBe("");
+    expect(await remains(userId, [sourceId])).toEqual({
+      users: 0, sessions: 0, apple_tokens: 0, consents: 0, attribution: 0,
+      sources: 0, clips: 0, labels: 0, label_candidates: 0, synonym_candidates: 0, reports: 0,
+    });
+    expect(stack.upstream.r2.get(`poses/${sourceId}.tkp1.gz`)).toBeUndefined();
+    expect(stack.upstream.r2.get(`staging/${sourceId}.tkp1.gz`)).toBeUndefined();
+    // The farm holds no token of the account's: nothing is revoked anywhere.
+    expect(stack.upstream.apple.revokeRequests.length).toBe(revokeBefore);
+    expect(stack.upstream.hub.seen("appleid.apple.com").length).toBe(appleBefore);
+    expect(stack.upstream.hub.seen(GOOGLE_HOST).length).toBe(googleBefore);
+    expect((await client.delete("/account")).status).toBe(401);
   });
 
   test("an Apple revoke 5xx is 503 with nothing deleted; a retry then succeeds", async () => {
