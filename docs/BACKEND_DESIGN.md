@@ -452,8 +452,9 @@ Two departures from the master plan's label draft follow from this:
       `users.id` is therefore `google:` followed by the lowercase hex
       HMAC-SHA-256 of `sub`. The key is derived with HKDF from
       `APPLE_REFRESH_TOKEN_KEY` (info
-      `"turnip-farm google accounts v1"`, §3). The prefix keeps a Google
-      account apart from an Apple one.
+      `"turnip-farm google accounts v1"`, §3), so rotating that key
+      changes every Google account's ID (§9 Q6). The prefix keeps a
+      Google account apart from an Apple one.
     - **No code exchange and no stored token.** The farm checks the ID
       token and nothing else. It asks Google for no scope and keeps no
       Google token, so deleting the account has nothing at Google to
@@ -1387,7 +1388,7 @@ token as Google's "Verify the Google ID token on your server side"
 describes:
 - an RS256 signature against Google's JWKS
   (`https://www.googleapis.com/oauth2/v3/certs`), cached and refetched
-  as Apple's is (`src/server/src/auth/jwks.rs`);
+  as Apple's is;
 - `iss` is `https://accounts.google.com` or `accounts.google.com`;
 - `aud = GOOGLE_CLIENT_ID`;
 - `exp` and `nbf`, the latter when present, within the same 60-second
@@ -2780,10 +2781,18 @@ is in turnip-ios `CONTRIBUTION_DESIGN.md` §8.1.
 6. **Apple key and secret management.** Where `APPLE_PRIVATE_KEY` and
    `APPLE_REFRESH_TOKEN_KEY` live, and how the latter rotates. A
    rotation needs a key ID on the stored ciphertext, which §3 does not
-   have yet. It also changes every Google account's `users.id` and every
-   candidate's `account_hash`, which are derived from the key (§1.2.25,
-   §1.2.31). A rotation has to rewrite them too, or each Google user
-   starts over with a new, empty account. (Ops decision.)
+   have yet. Two values are also derived from the key (§1.2.25,
+   §1.2.31), and they rotate differently. A candidate's `account_hash`
+   hashes its account's `users.id`, so a rotation can recompute it from
+   `users`. A Google account's `users.id` hashes Google's `sub`, which
+   the farm doesn't keep, so no rotation can recompute it. Keeping
+   Google accounts across a rotation means keeping the old key, and at
+   each Google user's next sign-in finding `google:` and the old hash
+   and moving that account to the new ID. Without that, each Google
+   user starts over with a new, empty account, and the old one waits
+   for the 24-month idle deletion (§1.2.17). Deriving the Google key
+   from a separate secret that never rotates would avoid this.
+   (Ops decision.)
 7. **Server-to-server notifications.** The endpoint URL must be
    registered for the App ID in the Apple Developer account, and Apple
    does not document redelivery. A missed `account-deleted` leaves that
