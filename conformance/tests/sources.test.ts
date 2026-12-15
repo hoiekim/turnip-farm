@@ -274,16 +274,12 @@ describe("sources", () => {
       const sourceId = await videoId(`sources-shape-${userId}`);
       const key = sourceKey();
       await seedSource(stack, sourceId, { userId, sourceKey: key, frameCount: 100, canonicalBytes: encodeStagedTkp1({ frameCount: 10, rateHz: 10 }) });
-      // Clips order by created_at, then id. Two seeds in a row can share a
-      // millisecond, so each gets its own time.
       const clipA = await seedClip(stack, sourceId, {
         startFrame: 0, endFrame: 10,
         labels: [{ name: "gainer", origin: "vocabulary" }, { name: "cork", origin: "typed" }],
-        createdAt: new Date(Date.now() - 1000),
       });
       const clipB = await seedClip(stack, sourceId, {
         startFrame: 10, endFrame: 20, labels: [{ name: "hook", origin: "vocabulary" }],
-        createdAt: new Date(),
       });
       await seedModel(stack, "trick-v1", { trainingSourceIds: [sourceId], promotedAt: new Date(Date.now() - 1000) });
       await seedModel(stack, "trick-v2", { trainingSourceIds: [sourceId], promotedAt: new Date() });
