@@ -214,6 +214,12 @@ const RULES: { rule: string; source: string; applies: (a: Answer) => boolean; he
     headers: (a) => ({ "cache-control": "max-age=300", etag: `"${(a.json as { version?: unknown } | undefined)?.version}"` }),
   },
   {
+    rule: "the web sign-in client IDs are cached five minutes, with no ETag",
+    source: "src/server/src/auth/forget.rs handle_web_config",
+    applies: (a) => a.method === "GET" && a.path === "/api/auth/web" && a.status === 200,
+    headers: () => ({ "cache-control": "max-age=300" }),
+  },
+  {
     rule: "the stats are cached a minute, with no ETag",
     source: "src/server/src/pipeline/stats.rs handle_get_stats",
     applies: (a) => a.method === "GET" && a.path === "/api/stats" && a.status === 200,

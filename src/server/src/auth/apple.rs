@@ -92,7 +92,27 @@ pub async fn verify_identity_token(
     state: &AppState,
     token: &str,
 ) -> Result<AppleIdentity, AppleError> {
-    let claims = verify_apple_jwt(state, token, true, &state.jwks_cache).await?;
+    identity_from_token(state, token, &state.config.app_bundle_id).await
+}
+
+/// Verifies an identity token from Sign in with Apple for the web: the
+/// same checks as `verify_identity_token`, with `aud` the Services ID the
+/// `/forget-me` page signs in with (`APPLE_WEB_CLIENT_ID`, §7.1 "Apple on
+/// the web") in place of the app's bundle ID.
+pub async fn verify_web_identity_token(
+    state: &AppState,
+    client_id: &str,
+    token: &str,
+) -> Result<AppleIdentity, AppleError> {
+    identity_from_token(state, token, client_id).await
+}
+
+async fn identity_from_token(
+    state: &AppState,
+    token: &str,
+    audience: &str,
+) -> Result<AppleIdentity, AppleError> {
+    let claims = verify_apple_jwt(state, token, audience, true, &state.jwks_cache).await?;
     let sub = match claims.get("sub") {
         Some(Value::String(sub)) if !sub.is_empty() => sub.clone(),
         _ => return Err(AppleError::InvalidToken),
@@ -112,12 +132,20 @@ pub async fn verify_notification_payload(
     state: &AppState,
     token: &str,
 ) -> Result<Value, AppleError> {
-    verify_apple_jwt(state, token, false, &state.notification_jwks_cache).await
+    verify_apple_jwt(
+        state,
+        token,
+        &state.config.app_bundle_id,
+        false,
+        &state.notification_jwks_cache,
+    )
+    .await
 }
 
 async fn verify_apple_jwt(
     state: &AppState,
     token: &str,
+    audience: &str,
     require_exp: bool,
     cache: &RwLock<JwksCache>,
 ) -> Result<Value, AppleError> {
@@ -138,7 +166,7 @@ async fn verify_apple_jwt(
     validation.leeway = CLOCK_TOLERANCE_SECONDS;
     validation.validate_nbf = true;
     validation.set_issuer(&[APPLE_ISSUER]);
-    validation.set_audience(&[state.config.app_bundle_id.as_str()]);
+    validation.set_audience(&[audience]);
     validation.required_spec_claims = if require_exp {
         ["exp", "sub", "iss", "aud"]
             .iter()

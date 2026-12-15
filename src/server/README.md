@@ -139,10 +139,11 @@ Route {
 The pre-route per-IP limits run in the server, before routing (and
 before any session lookup for the admin bucket):
 
-- `POST /api/auth/apple`, `POST /api/auth/google` and
-  `POST /api/auth/apple/notifications` — the `ip` bucket, 10/min per IP.
-- `GET /api/taxonomy/current`, `/api/models/current`, `/api/stats` — the
-  `public_ip` bucket, 30/min per IP.
+- `POST /api/auth/apple`, `POST /api/auth/google`,
+  `POST /api/auth/apple/notifications` and `POST /api/account/forget` —
+  the `ip` bucket, 10/min per IP.
+- `GET /api/taxonomy/current`, `/api/models/current`, `/api/stats`,
+  `/api/auth/web` — the `public_ip` bucket, 30/min per IP.
 - Every `/api/admin/*` and `/auth/*` request, any method — the `admin_ip`
   bucket, 60/min per IP.
 - `GET /healthz` is in no bucket.

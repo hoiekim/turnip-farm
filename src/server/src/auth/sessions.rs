@@ -112,7 +112,7 @@ fn sign_in_body_error(error: SignInBodyError, message: &str) -> Response<Body> {
     }
 }
 
-fn apple_error_response(error: AppleError) -> Response<Body> {
+pub(crate) fn apple_error_response(error: AppleError) -> Response<Body> {
     match error {
         AppleError::InvalidToken => unauthenticated("Sign in with Apple failed"),
         AppleError::Unavailable => ApiError::new(
@@ -177,7 +177,7 @@ pub async fn handle_sign_in(state: Arc<AppState>, mut request: Request) -> Respo
     session_response(&state, &user_id, Some(sealed)).await
 }
 
-fn google_error_response(error: GoogleError) -> Response<Body> {
+pub(crate) fn google_error_response(error: GoogleError) -> Response<Body> {
     match error {
         GoogleError::InvalidToken => unauthenticated("Sign in with Google failed"),
         GoogleError::Unavailable(message) => {

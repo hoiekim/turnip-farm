@@ -19,6 +19,7 @@ import {
   APPLE_KEY_ID,
   APPLE_TEAM_ID,
   APP_BUNDLE_ID,
+  APPLE_WEB_CLIENT_ID,
   CLIENT_DIR,
   GOOGLE_CLIENT_ID,
   PIPELINE_KEY,
@@ -91,6 +92,8 @@ export const validFarmEnv = async (
     // Google sign-in is on in every stack; a test turns it off with
     // `env: { GOOGLE_CLIENT_ID: undefined }`.
     GOOGLE_CLIENT_ID,
+    // So is Apple on the /forget-me page: `env: { APPLE_WEB_CLIENT_ID: undefined }`.
+    APPLE_WEB_CLIENT_ID,
     TURNIP_PIPELINE_KEY: PIPELINE_KEY,
     INGEST_POLL_INTERVAL_MS: "0",
     LOG_LEVEL: "info",

@@ -74,8 +74,8 @@ pub struct RateLimits {
     /// Per-user token bucket for the contribution POSTs and `POST /api/reports` (§7.2).
     pub user: TokenBucket,
     /// Per-IP token bucket for `POST /api/auth/apple`,
-    /// `POST /api/auth/google` and `POST /api/auth/apple/notifications`
-    /// (§7.2).
+    /// `POST /api/auth/google`, `POST /api/auth/apple/notifications` and
+    /// `POST /api/account/forget` (§7.2).
     pub ip: TokenBucket,
     /// Per-IP token bucket for the public GET endpoints (§7.2).
     pub public_ip: TokenBucket,
@@ -275,6 +275,17 @@ pub fn routes() -> Vec<Route> {
             method: Method::DELETE,
             pattern: &["api", "account"],
             handler: handler(crate::auth::account::handle_delete_account),
+        },
+        // The /forget-me page: deletion from the web, without the app.
+        Route {
+            method: Method::GET,
+            pattern: &["api", "auth", "web"],
+            handler: handler(crate::auth::forget::handle_web_config),
+        },
+        Route {
+            method: Method::POST,
+            pattern: &["api", "account", "forget"],
+            handler: handler(crate::auth::forget::handle_forget),
         },
         // Admin OIDC: login, callback, logout, events,
         // session.
@@ -666,8 +677,8 @@ pub async fn dispatch(state: Arc<AppState>, mut request: Request) -> Response<Bo
 }
 
 /// The pre-route per-IP rate limits, applied before routing (and before any session lookup for the admin
-/// bucket): 10/min on Apple and Google sign-in and Apple notifications,
-/// shared, 30/min on the public
+/// bucket): 10/min on Apple and Google sign-in, Apple notifications and
+/// web deletion, shared, 30/min on the public
 /// GETs, 60/min on every `/api/admin/*` and `/auth/*` request. `GET
 /// /healthz` is in no bucket.
 fn rate_limit_response(
@@ -710,7 +721,8 @@ fn rate_limit_response(
     if *method == Method::POST
         && (path == "/api/auth/apple"
             || path == "/api/auth/google"
-            || path == "/api/auth/apple/notifications")
+            || path == "/api/auth/apple/notifications"
+            || path == "/api/account/forget")
     {
         if let Some(response) = check(&state.limits.ip) {
             return Some(response);
@@ -719,7 +731,8 @@ fn rate_limit_response(
     if *method == Method::GET
         && (path == "/api/taxonomy/current"
             || path == "/api/models/current"
-            || path == "/api/stats")
+            || path == "/api/stats"
+            || path == "/api/auth/web")
     {
         if let Some(response) = check(&state.limits.public_ip) {
             return Some(response);
@@ -1286,6 +1299,7 @@ mod tests {
             },
             pipeline_key: "p".to_string(),
             google_client_id: None,
+            apple_web_client_id: None,
             admin_auth: None,
             trusted_proxies: vec![],
             current_disclosure_version: 3,

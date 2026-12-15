@@ -44,8 +44,9 @@ defined declaratively in `src/server/src/schema.rs` and applied by
   Google for Android (`POST /api/auth/apple`, `POST /api/auth/google`,
   the latter off until `GOOGLE_CLIENT_ID` is set), farm sessions
   (`POST /api/auth/signout`), account deletion (`DELETE /api/account`),
-  and Apple's server-to-server notifications
-  (`POST /api/auth/apple/notifications`).
+  deletion without the app for the `/forget-me` page (`GET /api/auth/web`,
+  `POST /api/account/forget`, §1.2.32), and Apple's server-to-server
+  notifications (`POST /api/auth/apple/notifications`).
 - **Contributions:** `POST /api/sources`, `GET /api/sources/:id`,
   `GET /api/sources/:id/pose`, `DELETE /api/sources/:id`,
   `POST /api/clips`, and `POST /api/clips/:id/labels`, with source-key
@@ -70,7 +71,10 @@ The server also serves a public website at `/`, built from `src/client`
 (Vite + React): `vite build` into `build/client`, the server binary into
 `build/server/`.
 The site is the marketing home page, the support and privacy pages
-(ported from the turnip-ios repo's `site/`), and the read-only status
+(ported from the turnip-ios repo's `site/`), the account deletion page
+at `/forget-me` (BACKEND_DESIGN.md §1.2.32: the in-app steps, deletion
+of the account or of recent contributions after signing in with Apple
+or Google, and what is deleted and kept), and the read-only status
 page at `/status`, showing service health, the current champion model,
 the vocabulary, and community stats (user signups and labeling
 contributions over the last 90 days, from the public `GET /api/stats`
@@ -113,12 +117,14 @@ src/
       bin/healthcheck.rs  the image's health check
     tests/fixtures/  canonical-gzip fixtures the ingest unit tests compare against
   client/          the web client (Vite + React): the public site — the
-                   marketing home at `/`, support and privacy pages, and
-                   the read-only status page at `/status` — and the
+                   marketing home at `/`, support and privacy pages, the
+                   account deletion page at `/forget-me`, and the
+                   read-only status page at `/status` — and the
                    maintainer's holdout and synonyms pages at `/admin` and
                    `/admin/synonyms`; builds into build/client
-    pages/         Home, Support, Privacy, Status, Admin; App.tsx is the
-                   shell (header/footer) and pathname router
+    pages/         Home, Support, Privacy, ForgetMe, Status, Admin; App.tsx
+                   is the shell (header/footer) and pathname router
+    forget.ts      the /forget-me page's request and answer handling
     admin/         the admin pages' API calls, the pose player (with its TKP1 decoder)
                    and the synonyms view
 scripts/           maintainer scripts, run with bun run (see Moderation), plus the
@@ -273,7 +279,8 @@ with status 1 and lists every problem at once.
 | `TURNIP_PIPELINE_KEY`     | yes      | Service key for the training pipeline's endpoints             |
 | `AUTH_ISSUER`, `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET`, `AUTH_REDIRECT_URI` | no (all or none) | The `/admin` page's sign-in through the auth service; unset turns it off (§7.1) |
 | `AUTH_BACKCHANNEL_URL`, `AUTH_AUDIENCE` | no | A private URL for the auth service, and its `aud` for the farm when it isn't the client id |
-| `GOOGLE_CLIENT_ID`        | no       | Web OAuth client ID, `aud` of the Android app's Google ID tokens; unset turns `POST /api/auth/google` off (§7.1) |
+| `GOOGLE_CLIENT_ID`        | no       | Web OAuth client ID, `aud` of the Android app's Google ID tokens and the `/forget-me` page's; unset turns `POST /api/auth/google` and the page's Google sign-in off (§7.1) |
+| `APPLE_WEB_CLIENT_ID`     | no       | Services ID for Sign in with Apple on the `/forget-me` page; unset turns the page's Apple sign-in off (§7.1) |
 | `TRUSTED_PROXIES`         | no       | Trusted proxy addresses and CIDRs, comma-separated (§7.2)     |
 | `CURRENT_DISCLOSURE_VERSION` | no    | Disclosure version contribution requires (default `3`, §7.3)  |
 

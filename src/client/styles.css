@@ -780,3 +780,168 @@ main.admin section ul.vocabulary-list {
     justify-content: flex-start;
   }
 }
+
+/* Account deletion page (/forget-me). */
+main.forget section {
+  max-width: 760px;
+}
+
+main.forget .dim {
+  color: var(--text-dim);
+}
+
+ol.forget-steps {
+  margin: 0 0 16px;
+  padding-left: 22px;
+}
+
+ol.forget-steps li {
+  padding: 4px 0;
+}
+
+.forget-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+main.forget button.btn {
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+main.forget button.btn-ghost {
+  border-color: var(--border);
+}
+
+.forget-choice {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-raised);
+  padding: 16px 20px;
+  margin: 0 0 24px;
+  display: grid;
+  gap: 12px;
+}
+
+.forget-choice legend {
+  font-weight: 600;
+  padding: 0 6px;
+}
+
+.forget-choice label {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  cursor: pointer;
+}
+
+.forget-choice:disabled {
+  opacity: 0.6;
+}
+
+.forget-choice select {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 2px 6px;
+}
+
+.forget-step h3 {
+  font-size: 16px;
+  margin: 0 0 6px;
+}
+
+.forget-step > p {
+  margin: 0;
+}
+
+.forget-providers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.forget-provider {
+  width: 240px;
+  min-height: 44px;
+}
+
+#appleid-signin {
+  height: 44px;
+  cursor: pointer;
+}
+
+.forget-notice {
+  border: 1px solid var(--pink);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-top: 14px;
+}
+
+.forget-notice.is-done {
+  border-color: var(--green);
+}
+
+.forget-notice p {
+  margin: 0;
+}
+
+.forget-error {
+  color: var(--pink-light);
+}
+
+.forget-table {
+  overflow-x: auto;
+}
+
+.forget-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+
+.forget-table th,
+.forget-table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.forget-table thead th {
+  color: var(--text-dim);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.forget-table tbody th {
+  font-weight: 500;
+}
+
+.forget-table td {
+  color: var(--text-dim);
+  min-width: 120px;
+}
+
+@media (max-width: 640px) {
+  .forget-table table {
+    font-size: 14px;
+  }
+
+  .forget-table th,
+  .forget-table td {
+    padding: 8px 6px;
+  }
+
+  .forget-table td {
+    min-width: 0;
+  }
+}

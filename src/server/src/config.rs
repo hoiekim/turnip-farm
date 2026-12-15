@@ -96,6 +96,11 @@ pub struct Config {
     /// the OAuth client ID the Android app asks Google for
     /// (`GOOGLE_CLIENT_ID`). `None` when unset: Google sign-in is off.
     pub google_client_id: Option<String>,
+    /// The `aud` of the Apple identity tokens the `/forget-me` page sends
+    /// (`APPLE_WEB_CLIENT_ID`): a Services ID grouped with the app's App ID
+    /// (BACKEND_DESIGN.md §7.1 "Apple on the web"). `None` when unset: the
+    /// page offers no Apple sign-in.
+    pub apple_web_client_id: Option<String>,
     /// The maintainer's sign-in through the auth service. `None` when the
     /// `AUTH_*` variables are unset: the admin endpoints are off.
     pub admin_auth: Option<AdminAuthConfig>,
@@ -193,6 +198,11 @@ pub fn load_config(env: &HashMap<String, String>) -> Result<Config, ConfigError>
     }
 
     let google_client_id = parse_google_client_id(get("GOOGLE_CLIENT_ID"), &mut problems);
+    let apple_web_client_id = parse_apple_web_client_id(
+        get("APPLE_WEB_CLIENT_ID"),
+        required.get("APP_BUNDLE_ID").map(|value| value.trim()),
+        &mut problems,
+    );
 
     let admin_auth = parse_admin_auth(env, &mut problems);
 
@@ -231,6 +241,7 @@ pub fn load_config(env: &HashMap<String, String>) -> Result<Config, ConfigError>
         },
         pipeline_key: required["TURNIP_PIPELINE_KEY"].to_string(),
         google_client_id,
+        apple_web_client_id,
         admin_auth,
         trusted_proxies,
         current_disclosure_version: current_disclosure_version.unwrap(),
@@ -274,6 +285,29 @@ fn parse_google_client_id(raw: Option<&str>, problems: &mut Vec<String>) -> Opti
         problems.push(format!(
             "GOOGLE_CLIENT_ID must be a Google OAuth client ID ending in {GOOGLE_CLIENT_ID_SUFFIX}"
         ));
+        return None;
+    }
+    Some(value.to_string())
+}
+
+/// `APPLE_WEB_CLIENT_ID`: optional; a Services ID is a reverse-DNS
+/// identifier, and it can't be the app's own bundle ID, whose tokens the
+/// web page must not be able to pass off as its own.
+fn parse_apple_web_client_id(
+    raw: Option<&str>,
+    app_bundle_id: Option<&str>,
+    problems: &mut Vec<String>,
+) -> Option<String> {
+    let value = raw.map(str::trim).filter(|value| !value.is_empty())?;
+    let well_formed = value.contains('.')
+        && !value.starts_with('.')
+        && !value.ends_with('.')
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+    if !well_formed || Some(value) == app_bundle_id {
+        problems.push(
+            "APPLE_WEB_CLIENT_ID must be a Services ID (letters, digits, - and ., with a .) other than APP_BUNDLE_ID"
+                .to_string(),
+        );
         return None;
     }
     Some(value.to_string())
@@ -590,6 +624,7 @@ mod tests {
         assert_eq!(config.retention_interval_ms, 3_600_000);
         assert_eq!(config.admin_auth, None);
         assert_eq!(config.google_client_id, None);
+        assert_eq!(config.apple_web_client_id, None);
         assert!(config.trusted_proxies.is_empty());
         assert_eq!(config.client_dir, None);
     }
@@ -621,6 +656,32 @@ mod tests {
             assert_eq!(
                 error.0,
                 vec!["GOOGLE_CLIENT_ID must be a Google OAuth client ID ending in .apps.googleusercontent.com".to_string()],
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn apple_web_client_id_is_optional_and_must_be_a_services_id() {
+        for (raw, expected) in [
+            ("com.example.turnip.web", Some("com.example.turnip.web")),
+            ("  com.example.turnip.web\n", Some("com.example.turnip.web")),
+            ("", None),
+            ("   ", None),
+        ] {
+            let mut env = valid_env();
+            env.insert("APPLE_WEB_CLIENT_ID".to_string(), raw.to_string());
+            let config = load_config(&env).expect("the env loads");
+            assert_eq!(config.apple_web_client_id.as_deref(), expected, "{raw:?}");
+        }
+        let bundle_id = valid_env()["APP_BUNDLE_ID"].clone();
+        for raw in ["turnipweb", ".com.example", "com.example.", "com.example turnip", "com.example/turnip", bundle_id.as_str()] {
+            let mut env = valid_env();
+            env.insert("APPLE_WEB_CLIENT_ID".to_string(), raw.to_string());
+            let error = load_config(&env).expect_err(raw);
+            assert_eq!(
+                error.0,
+                vec!["APPLE_WEB_CLIENT_ID must be a Services ID (letters, digits, - and ., with a .) other than APP_BUNDLE_ID".to_string()],
                 "{raw}"
             );
         }

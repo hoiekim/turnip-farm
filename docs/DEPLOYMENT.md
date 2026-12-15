@@ -84,7 +84,8 @@ Keep them in a systemd `EnvironmentFile` (e.g.
 | `APPLE_TEAM_ID`, `APPLE_KEY_ID` | Apple Developer account |
 | `APPLE_PRIVATE_KEY` | PKCS#8 PEM of the `.p8` key, on one line with newlines as `\n` (the server decodes them). A literal multiline PEM does NOT work: systemd's `EnvironmentFile` ignores lines without `=`, so only the first line would load — it passes the PKCS#8-header shape check, then fails the ES256 key check at startup and the service exits 1 |
 | `APPLE_REFRESH_TOKEN_KEY` | 32 random bytes (base64) — the AES-256-GCM key for `users.apple_refresh_token`, and the HKDF secret behind Google account IDs (`BACKEND_DESIGN.md` §1.2.31). Generate with `openssl rand -base64 32` |
-| `GOOGLE_CLIENT_ID` | Optional: Sign in with Google for the Android app (`BACKEND_DESIGN.md` §7.1). The client ID of the "Web application" OAuth client, ending in `.apps.googleusercontent.com`. Unset, `POST /api/auth/google` answers 404. See §9 |
+| `GOOGLE_CLIENT_ID` | Optional: Sign in with Google for the Android app and the `/forget-me` page (`BACKEND_DESIGN.md` §7.1). The client ID of the "Web application" OAuth client, ending in `.apps.googleusercontent.com`. Unset, `POST /api/auth/google` answers 404 and the page offers no Google sign-in. See §9 |
+| `APPLE_WEB_CLIENT_ID` | Optional: Sign in with Apple on the `/forget-me` page (`BACKEND_DESIGN.md` §1.2.32, §7.1). The identifier of a Services ID, not `APP_BUNDLE_ID`. Unset, the page offers no Apple sign-in. See §9 |
 | `TURNIP_PIPELINE_KEY` | Random service key for the pipeline endpoints (`BACKEND_DESIGN.md` §7.1). See §9 for rotation |
 | `AUTH_ISSUER`, `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET`, `AUTH_REDIRECT_URI` | Optional, all or none: the `/admin` holdout page's sign-in through the auth service (`BACKEND_DESIGN.md` §7.1 "Admin"). `AUTH_REDIRECT_URI` is `https://<farm host>/auth/callback`. Unset, the admin routes answer 404. See §9 |
 | `AUTH_BACKCHANNEL_URL`, `AUTH_AUDIENCE` | Optional: a private-network URL for the auth service, for the farm's server-to-server calls; and the farm's `aud` when the service name differs from the client id |
@@ -351,13 +352,33 @@ starting position.
      `com.hoiekim.turnip` and the SHA-1 of a signing certificate. Make
      one for the app signing key (Play Console's app signing page) and
      one for the upload or debug key used for local builds.
-  3. Create an OAuth client of type **Web application** with no
-     origins or redirect URIs. Its client ID is `GOOGLE_CLIENT_ID`
-     here, and turnip-android's `turnip.googleServerClientId`.
+  3. Create an OAuth client of type **Web application** with the
+     authorized JavaScript origin `https://turnip.hoie.kim` (for the
+     `/forget-me` page) and no redirect URIs. Its client ID is
+     `GOOGLE_CLIENT_ID` here, and turnip-android's
+     `turnip.googleServerClientId`.
   Then set `GOOGLE_CLIENT_ID` in `/etc/turnip-farm/env` and restart the
   farm. The Android client is never named on the farm: Google issues
   tokens for the web client ID only to apps whose package and
   certificate match an Android client in the same project.
+- **Deletion page (`/forget-me`).** Google Play's "Delete account URL"
+  is `https://turnip.hoie.kim/forget-me`. The page always shows the
+  in-app steps; deleting without the app needs a sign-in provider:
+  - Google: `GOOGLE_CLIENT_ID`, with the JavaScript origin above.
+  - Apple: in the Apple Developer account (Certificates, Identifiers &
+    Profiles > Identifiers), create a **Services ID** (for example the
+    bundle ID plus `.web`). Enable Sign in with Apple on it, choose the
+    app's App ID as the primary App ID, and add the domain
+    `turnip.hoie.kim` with the return URL
+    `https://turnip.hoie.kim/forget-me`. Set its identifier as
+    `APPLE_WEB_CLIENT_ID` in `/etc/turnip-farm/env` and restart the
+    farm. Tokens for it carry the same `sub` as the app's, so they name
+    the same account.
+  Check: `curl https://turnip.hoie.kim/api/auth/web` lists both client
+  IDs. Then, on the page, choose **Only my contributions** from the last
+  day and sign in with each provider, using an account the app uses that
+  contributed nothing that day. "There was nothing to delete" shows the
+  page found the account; "There's no Turnip account" means it did not.
 - **Q4 — R2 topology.** Single bucket, 15-minute presigned-URL TTLs
   (see §7).
 - **Q6 — Apple keys.** `APPLE_PRIVATE_KEY` comes from the Apple

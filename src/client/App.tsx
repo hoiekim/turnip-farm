@@ -1,4 +1,5 @@
 import { AdminPage } from "./pages/Admin";
+import { ForgetMe } from "./pages/ForgetMe";
 import { Home } from "./pages/Home";
 import { Privacy } from "./pages/Privacy";
 import { StatusPage } from "./pages/Status";
@@ -69,6 +70,8 @@ export function App() {
         <Support />
       ) : route === "/privacy" ? (
         <Privacy />
+      ) : route === "/forget-me" ? (
+        <ForgetMe />
       ) : route === "/admin" ? (
         <AdminPage view="holdouts" />
       ) : route === "/admin/synonyms" ? (
@@ -85,6 +88,7 @@ export function App() {
             <a href="/status">Status</a>
             <a href="/support">Support</a>
             <a href="/privacy">Privacy</a>
+            <a href="/forget-me">Delete account</a>
             <a href="https://github.com/hoiekim/turnip-ios">GitHub</a>
             <a href="https://github.com/hoiekim/turnip-ios/blob/main/LICENSE">License</a>
           </nav>

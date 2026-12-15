@@ -223,6 +223,7 @@ mod test_support {
                 },
                 pipeline_key: pipeline_key.to_string(),
                 google_client_id: None,
+                apple_web_client_id: None,
                 admin_auth: None,
                 trusted_proxies: vec![],
                 current_disclosure_version: 3,

@@ -14,11 +14,12 @@
 //! `apple_refresh_token` is always NULL. Google Play's account-deletion
 //! policy asks for the rest: the account and its data, deleted.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use hoie_database_client::{Bound, Db, DbError, Delete, KeyRange, Query, col};
+use hoie_database_client::{Bound, Db, DbError, Delete, KeyRange, Query, Timestamp, col};
 use http::StatusCode;
 use hyper::Response;
 
@@ -54,7 +55,14 @@ pub async fn handle_delete_account(state: Arc<AppState>, request: Request) -> Re
         Ok(user_id) => user_id,
         Err(response) => return response,
     };
-    match delete_account(&state, &user_id).await {
+    account_deletion_response(delete_account(&state, &user_id).await)
+}
+
+/// The answer to a finished `delete_account`, shared with the web deletion
+/// (`POST /api/account/forget`, §7.3): 204 once deleted, 503 with nothing
+/// deleted while Apple is unreachable, 500 when a blob or row delete failed.
+pub fn account_deletion_response(result: anyhow::Result<AccountDeletion>) -> Response<Body> {
+    match result {
         Ok(AccountDeletion::Deleted) => {
             let mut response = Response::new(empty());
             *response.status_mut() = StatusCode::NO_CONTENT;
@@ -208,6 +216,83 @@ pub async fn delete_account_data(state: &AppState, user_id: &str) -> anyhow::Res
         })
         .await?;
     Ok(())
+}
+
+/// Deletes what an account contributed in a period, keeping the account
+/// (`POST /api/account/forget` with `delete: contributions`, §7.3): every
+/// source attributed to it with `attributed_at >= since`, whole, and its
+/// label and synonym candidates submitted since then. `since = None` is all
+/// time. Blobs go first, as in `delete_account_data`; the transaction then
+/// deletes only sources whose blobs went and that are still the account's,
+/// so a source another account wrote in between keeps its blob and rows.
+/// Returns the number of sources deleted.
+pub async fn delete_contributions(
+    state: &AppState,
+    user_id: &str,
+    since: Option<Timestamp>,
+) -> anyhow::Result<usize> {
+    let attributed = |alias: &str| {
+        let mut query = Query::table("source_attribution")
+            .alias(alias)
+            .index("source_attribution_user_id_idx", KeyRange::eq([user_id]));
+        if let Some(since) = since {
+            query = query.filter(col(&format!("{alias}.attributed_at")).ge(since));
+        }
+        query
+    };
+    let r2 = r2_client(state);
+    let rows: Vec<(String, String)> = state
+        .pool
+        .query(
+            attributed("a")
+                .join(Query::table("sources").alias("s").key([col("a.source_id")]))
+                .select("id", col("s.id"))
+                .select("r2_key", col("s.r2_key")),
+        )
+        .await?
+        .map()?;
+    for (source_id, r2_key) in &rows {
+        r2.delete_object(r2_key).await?;
+        r2.delete_object(&staging_key_for(source_id)).await?;
+    }
+    let blobs_deleted: HashSet<String> = rows.into_iter().map(|(id, _)| id).collect();
+    let candidate_key = derive_candidate_key(&state.config.apple.refresh_token_key);
+    let account_hash = candidate_account_hash(&candidate_key, user_id);
+    let account_hash = account_hash.as_str();
+    let candidates = |table: &str, index: &str| {
+        let mut query = Query::table(table).index(index, KeyRange::eq([account_hash]));
+        if let Some(since) = since {
+            query = query.filter(col("submitted_at").ge(since));
+        }
+        Delete::rows(query)
+    };
+    let attributed = &attributed;
+    let blobs_deleted = &blobs_deleted;
+    let deleted = state
+        .pool
+        .transaction(|tx| async move {
+            let still_attributed: Vec<String> = tx
+                .query(attributed("a").select("source_id", col("a.source_id")))
+                .await?
+                .column()?;
+            let source_ids: Vec<&String> = still_attributed
+                .iter()
+                .filter(|id| blobs_deleted.contains(*id))
+                .collect();
+            if !source_ids.is_empty() {
+                tx.delete(Delete::rows(
+                    Query::table("sources").keys(source_ids.iter().map(|id| [id.as_str()])),
+                ))
+                .await?;
+            }
+            tx.delete(candidates("label_candidates", "label_candidates_account_hash_idx"))
+                .await?;
+            tx.delete(candidates("synonym_candidates", "synonym_candidates_account_hash_idx"))
+                .await?;
+            Ok::<_, DbError>(source_ids.len())
+        })
+        .await?;
+    Ok(deleted)
 }
 
 /// Accounts with no authenticated request or sign-in for this long are deleted (§1.2.17).

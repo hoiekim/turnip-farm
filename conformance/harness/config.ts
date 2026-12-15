@@ -35,6 +35,8 @@ export const GOOGLE_CLIENT_ID = "123456789012-conformanceweb.apps.googleusercont
 /** The Android OAuth client of the same project: the `azp` of the app's ID tokens, never their `aud`. */
 export const GOOGLE_ANDROID_CLIENT_ID = "123456789012-conformanceandroid.apps.googleusercontent.com";
 export const GOOGLE_ISSUER = "https://accounts.google.com";
+/** APPLE_WEB_CLIENT_ID: the Services ID the /forget-me page signs in with, the `aud` of its Apple identity tokens. */
+export const APPLE_WEB_CLIENT_ID = "kim.hoie.turnip.conformance.web";
 export const R2_ACCOUNT_ID = "conformance-account";
 export const R2_BUCKET = "turnip-conformance";
 export const R2_ACCESS_KEY_ID = "conformance-access";
