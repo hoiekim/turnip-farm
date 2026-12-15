@@ -182,6 +182,9 @@ describe("auth-google", () => {
   test("bad ID tokens are 401: expired, iat ahead, wrong iss, wrong aud, no sub, HS256, unknown kid, malformed", async () => {
     const sub = randomGoogleSub();
     const nowS = Math.floor(Date.now() / 1000);
+    // Every token carries the right nonce, so each case fails only on the
+    // check it names.
+    const nonce = { nonce: await sha256Hex(new TextEncoder().encode("raw-nonce")) };
     const cases: { name: string; token: string | Promise<string> }[] = [
       { name: "expired", token: idToken(sub, { exp: nowS - 120 }) },
       { name: "no exp", token: idToken(sub, { exp: undefined }) },
@@ -193,15 +196,15 @@ describe("auth-google", () => {
       { name: "Android client as aud", token: idToken(sub, { aud: GOOGLE_ANDROID_CLIENT_ID }) },
       { name: "another project's aud", token: idToken(sub, { aud: "999999999999-other.apps.googleusercontent.com" }) },
       { name: "no sub", token: idToken(sub, { sub: undefined }) },
-      { name: "empty sub", token: stack.upstream.google.idToken({ sub: "", claims: { nonce: await sha256Hex(new TextEncoder().encode("raw-nonce")) } }) },
-      { name: "HS256", token: stack.upstream.google.idToken({ sub, key: new Uint8Array(32) }) },
+      { name: "empty sub", token: stack.upstream.google.idToken({ sub: "", claims: nonce }) },
+      { name: "HS256", token: stack.upstream.google.idToken({ sub, key: new Uint8Array(32), claims: nonce }) },
       { name: "unpublished key", token: (async () => {
         const pair = await generateKeyPair("RS256", { extractable: true });
-        return stack.upstream.google.idToken({ sub, kid: "g2", key: pair.privateKey });
+        return stack.upstream.google.idToken({ sub, kid: "g2", key: pair.privateKey, claims: nonce });
       })() },
       { name: "published kid, another key", token: (async () => {
         const pair = await generateKeyPair("RS256", { extractable: true });
-        return stack.upstream.google.idToken({ sub, kid: "g1", key: pair.privateKey });
+        return stack.upstream.google.idToken({ sub, kid: "g1", key: pair.privateKey, claims: nonce });
       })() },
       { name: "malformed", token: "not-a-jwt" },
     ];

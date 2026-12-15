@@ -41,7 +41,8 @@ pub struct JwksSource {
 /// Why a JWKS fetch failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JwksError {
-    /// The endpoint is unreachable, timed out, or answered 5xx.
+    /// The endpoint is unreachable, timed out, answered 5xx, or cut its
+    /// answer off after the headers.
     Unavailable(String),
     /// The endpoint answered, but not with a key set: a 4xx, a body that
     /// isn't JSON, or JSON without `keys`.
@@ -142,9 +143,14 @@ async fn fetch_jwks(
             JwksError::Invalid(message)
         });
     }
-    let body: Value = response
-        .json()
+    // The body is read whole before it is parsed: a connection that drops
+    // or stalls past the timeout after the headers is an outage, not a
+    // malformed answer.
+    let bytes = response
+        .bytes()
         .await
+        .map_err(|_| JwksError::Unavailable(format!("{provider}'s JWKS answer was cut off")))?;
+    let body: Value = serde_json::from_slice(&bytes)
         .map_err(|_| JwksError::Invalid(format!("{provider}'s JWKS endpoint answered non-JSON")))?;
     let keys = match body.get("keys") {
         Some(Value::Array(keys)) => keys.clone(),
@@ -166,4 +172,67 @@ pub async fn prime_cache(cache: &RwLock<JwksCache>, keys: Vec<Value>) {
     let mut cache = cache.write().await;
     cache.keys = keys;
     cache.fetched_at_ms = now_ms();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Serves one connection: reads the request, writes `response`, holds
+    /// the socket for `hold`, then closes it. Returns the URL.
+    async fn serve_once(response: &'static [u8], hold: Duration) -> &'static str {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0u8; 4096];
+                let _ = socket.read(&mut request).await;
+                let _ = socket.write_all(response).await;
+                tokio::time::sleep(hold).await;
+            }
+        });
+        Box::leak(format!("http://127.0.0.1:{port}/certs").into_boxed_str())
+    }
+
+    async fn fetch(response: &'static [u8], hold: Duration) -> Result<(), JwksError> {
+        let state = crate::pipeline::test_state("p");
+        let source = JwksSource {
+            url: serve_once(response, hold).await,
+            provider: "Test",
+            timeout: Duration::from_millis(300),
+        };
+        fetch_jwks(&state, &source, &RwLock::new(JwksCache::default())).await
+    }
+
+    const CUT_OFF: &[u8] =
+        b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 4096\r\n\r\n{\"keys\":[{\"kty\":";
+
+    #[tokio::test]
+    async fn a_connection_dropped_after_the_headers_is_an_outage() {
+        assert_eq!(
+            fetch(CUT_OFF, Duration::ZERO).await,
+            Err(JwksError::Unavailable("Test's JWKS answer was cut off".into()))
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_stalls_past_the_timeout_is_an_outage() {
+        assert_eq!(
+            fetch(CUT_OFF, Duration::from_secs(5)).await,
+            Err(JwksError::Unavailable("Test's JWKS answer was cut off".into()))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_whole_answer_that_is_not_json_is_invalid() {
+        assert_eq!(
+            fetch(
+                b"HTTP/1.1 200 OK\r\ncontent-length: 13\r\nconnection: close\r\n\r\n<html></html>",
+                Duration::ZERO
+            )
+            .await,
+            Err(JwksError::Invalid("Test's JWKS endpoint answered non-JSON".into()))
+        );
+    }
 }
