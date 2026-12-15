@@ -254,7 +254,9 @@ describe("auth-google", () => {
   describe("Google's keys, on a fresh server", () => {
     // A fresh stack (a fresh server process) holds no keys, so each attempt
     // below fetches them; a failed fetch caches nothing, so the next attempt
-    // fetches again.
+    // fetches again. The server logs a failure before it answers, but its
+    // stderr reaches the harness on a pipe of its own, so the line can land
+    // after the response: each check waits for it first.
     let fresh: Stack;
     beforeAll(async () => {
       fresh = await startStack();
@@ -270,6 +272,7 @@ describe("auth-google", () => {
         const result = await freshAttempt();
         expect(result.status).toBe(503);
         expect(result.json).toEqual(UNAVAILABLE);
+        await fresh.waitForLog("Google's JWKS endpoint is unreachable", { count: 1 });
         expect(fresh.logCount("Google's JWKS endpoint is unreachable")).toBe(1);
       } finally {
         fresh.upstream.hub.setDown(GOOGLE_HOST, false);
@@ -279,6 +282,7 @@ describe("auth-google", () => {
         const result = await freshAttempt();
         expect(result.status).toBe(503);
         expect(result.json).toEqual(UNAVAILABLE);
+        await fresh.waitForLog("Google's JWKS endpoint answered 503", { count: 1 });
         expect(fresh.logCount("Google's JWKS endpoint answered 503")).toBe(1);
       } finally {
         fresh.upstream.google.reset();
@@ -297,6 +301,7 @@ describe("auth-google", () => {
           const result = await freshAttempt();
           expect(result.status).toBe(500);
           expect(result.json).toEqual(INTERNAL);
+          await fresh.waitForLog(log, { count: 1 });
           expect(fresh.logCount(log)).toBe(1);
         } finally {
           fresh.upstream.google.reset();

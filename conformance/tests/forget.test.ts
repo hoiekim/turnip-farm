@@ -362,6 +362,8 @@ describe("forget", () => {
     expect(failed.status).toBe(500);
     expect(failed.json).toEqual(error("INTERNAL", "Could not delete the contributions; retry later"));
     expect((await surviving([source]))[0]!.row).toBe(true);
+    // The log line can reach the harness after the response does.
+    await stack.waitForLog("internal error:", { count: internalErrors + 1 });
     expect(stack.logCount("internal error:")).toBe(internalErrors + 1);
     const retry = await forget(body("google", await googleWebToken(sub), { delete: "contributions", period: "day" }));
     expect(retry.status).toBe(200);
