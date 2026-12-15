@@ -339,7 +339,9 @@ starting position.
   for the `admin` role and a second-factor sign-in, so keep `mfa_roles`
   as shown: without it, signing in ends at `/admin?signin=mfa_required`.
   `events_url` may be a private-network URL if auth reaches the farm
-  that way.
+  that way. Rotation: `bun cli.ts client secret turnip-farm` again,
+  update `AUTH_CLIENT_SECRET`, restart, then
+  `bun cli.ts client retire-old-secrets turnip-farm`.
 - **Google sign-in (Android).** Set it up when the Android app ships
   with contributing. In the Google Cloud console, in one project:
   1. Configure the OAuth consent screen (Google Auth Platform): the
@@ -355,9 +357,7 @@ starting position.
   Then set `GOOGLE_CLIENT_ID` in `/etc/turnip-farm/env` and restart the
   farm. The Android client is never named on the farm: Google issues
   tokens for the web client ID only to apps whose package and
-  certificate match an Android client in the same project. Rotation: `bun cli.ts client secret turnip-farm` again,
-  update `AUTH_CLIENT_SECRET`, restart, then
-  `bun cli.ts client retire-old-secrets turnip-farm`.
+  certificate match an Android client in the same project.
 - **Q4 — R2 topology.** Single bucket, 15-minute presigned-URL TTLs
   (see §7).
 - **Q6 — Apple keys.** `APPLE_PRIVATE_KEY` comes from the Apple
