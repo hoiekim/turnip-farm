@@ -365,9 +365,12 @@ starting position.
   generated locally as above. Note: rotating the refresh-token key
   needs a key ID on the stored ciphertext, which §3 does not have yet —
   that's a schema task before the first rotation, not during it. The
-  rotation also changes every Google account's ID and every label
-  candidate's `account_hash`, both derived from that key, so it has to
-  rewrite them too.
+  rotation also changes two values derived from that key. Each label
+  candidate's `account_hash` can be recomputed from `users.id`. A
+  Google account's ID can't be: it hashes Google's `sub`, which the
+  farm doesn't keep. Unless the farm can match a Google account under
+  the old key at its next sign-in, a rotation leaves each Google user a
+  new, empty account (`BACKEND_DESIGN.md` §9 Q6).
 - **Q7 — server-to-server notifications.** Register the notification
   endpoint URL for the App ID in the Apple Developer account. Apple
   does not document redelivery: a missed `account-deleted` leaves that
