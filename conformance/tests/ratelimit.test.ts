@@ -80,12 +80,14 @@ describe("rate limits", () => {
     expect(elsewhere.status).toBe(200);
   });
 
-  test("public GETs share the 30/min IP bucket across taxonomy, stats, and models", async () => {
+  test("public GETs share the 30/min IP bucket across taxonomy, stats, models, and the web sign-in config", async () => {
     const address = nextAddress();
     const get = (path: string) => stack.anonymous().get(path, { headers: { "X-Forwarded-For": address } });
-    for (let i = 0; i < 15; i++) expect((await get("//api/taxonomy/current")).status).toBe(200);
-    for (let i = 0; i < 15; i++) expect((await get("//api/stats")).status).toBe(200);
+    for (let i = 0; i < 10; i++) expect((await get("//api/taxonomy/current")).status).toBe(200);
+    for (let i = 0; i < 10; i++) expect((await get("//api/stats")).status).toBe(200);
+    for (let i = 0; i < 10; i++) expect((await get("//api/auth/web")).status).toBe(200);
     rateLimited(await get("//api/models/current"));
+    rateLimited(await get("//api/auth/web"));
     expect((await get("//api/taxonomy/current")).status).toBe(429);
     // Another IP has its own bucket.
     const elsewhere = await stack.anonymous().get("//api/taxonomy/current", { headers: { "X-Forwarded-For": nextAddress() } });

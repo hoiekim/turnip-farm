@@ -227,15 +227,20 @@ function DeleteWithoutApp({ config, platform }: { config: WebConfig; platform: R
             <strong>My account</strong> and everything it contributed.
           </span>
         </label>
-        <label>
+        {/* The period picker sits outside the radio's <label>, which may hold only one control. */}
+        <div className="forget-option">
           <input
             type="radio"
             name="delete"
+            id="forget-contributions"
+            aria-describedby="forget-contributions-note"
             checked={choice.delete === "contributions"}
             onChange={() => setChoice({ delete: "contributions", period })}
           />
           <span>
-            <strong>Only my contributions</strong> from{" "}
+            <label htmlFor="forget-contributions">
+              <strong>Only my contributions</strong> from
+            </label>{" "}
             <select
               aria-label="Period"
               value={period}
@@ -251,9 +256,12 @@ function DeleteWithoutApp({ config, platform }: { config: WebConfig; platform: R
                 </option>
               ))}
             </select>
-            . Your account stays, and so does Contribute named clips; turn it off in the app to stop sending more.
+            .{" "}
+            <span id="forget-contributions-note">
+              Your account stays, and so does Contribute named clips; turn it off in the app to stop sending more.
+            </span>
           </span>
-        </label>
+        </div>
       </fieldset>
 
       <div className="forget-step">

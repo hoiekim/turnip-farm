@@ -223,9 +223,11 @@ pub async fn delete_account_data(state: &AppState, user_id: &str) -> anyhow::Res
 /// source attributed to it with `attributed_at >= since`, whole, and its
 /// label and synonym candidates submitted since then. `since = None` is all
 /// time. Blobs go first, as in `delete_account_data`; the transaction then
-/// deletes only sources whose blobs went and that are still the account's,
-/// so a source another account wrote in between keeps its blob and rows.
-/// Returns the number of sources deleted.
+/// deletes only sources whose blobs went and that are still the account's.
+/// So a source first attributed to the account after the list was read
+/// keeps its blob and rows, while one another account took over in between
+/// keeps its rows but has already lost its blob. Returns the number of
+/// sources deleted.
 pub async fn delete_contributions(
     state: &AppState,
     user_id: &str,
