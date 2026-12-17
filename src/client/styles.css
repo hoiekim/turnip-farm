@@ -874,14 +874,23 @@ main.forget button.btn-ghost {
   margin-top: 14px;
 }
 
+/* Both buttons are 240 × 40: Google's "large" button is 40 tall, and Apple's
+   script draws its button to the size of #appleid-signin. */
 .forget-provider {
   width: 240px;
-  min-height: 44px;
+  min-height: 40px;
 }
 
 #appleid-signin {
-  height: 44px;
+  height: 40px;
   cursor: pointer;
+}
+
+/* Google's button is an iframe holding a light page. With this page's dark
+   color-scheme inherited, the browser paints the iframe an opaque white
+   backdrop, a box around the button; the light scheme keeps it transparent. */
+.forget-provider iframe {
+  color-scheme: light;
 }
 
 .forget-notice {
