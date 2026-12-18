@@ -71,7 +71,9 @@ The server also serves a public website at `/`, built from `src/client`
 (Vite + React): `vite build` into `build/client`, the server binary into
 `build/server/`.
 The site is the marketing home page, the support and privacy pages
-(ported from the turnip-ios repo's `site/`), the account deletion page
+(ported from the turnip-ios repo's `site/`), the Android app's privacy
+page at `/privacy/android` (ported from the turnip-android repo's
+`site/`), the account deletion page
 at `/forget-me` (BACKEND_DESIGN.md §1.2.32: the in-app steps, deletion
 of the account or of recent contributions after signing in with Apple
 or Google, and what is deleted and kept), and the read-only status
@@ -117,12 +119,13 @@ src/
       bin/healthcheck.rs  the image's health check
     tests/fixtures/  canonical-gzip fixtures the ingest unit tests compare against
   client/          the web client (Vite + React): the public site — the
-                   marketing home at `/`, support and privacy pages, the
+                   marketing home at `/`, support and privacy pages (iPhone
+                   at `/privacy`, Android at `/privacy/android`), the
                    account deletion page at `/forget-me`, and the
                    read-only status page at `/status` — and the
                    maintainer's holdout and synonyms pages at `/admin` and
                    `/admin/synonyms`; builds into build/client
-    pages/         Home, Support, Privacy, ForgetMe, Status, Admin; App.tsx
+    pages/         Home, Support, Privacy, PrivacyAndroid, ForgetMe, Status, Admin; App.tsx
                    is the shell (header/footer) and pathname router
     forget.ts      the /forget-me page's request and answer handling
     admin/         the admin pages' API calls, the pose player (with its TKP1 decoder)

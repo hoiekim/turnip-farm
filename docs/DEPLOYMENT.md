@@ -346,7 +346,8 @@ starting position.
 - **Google sign-in (Android).** Set it up when the Android app ships
   with contributing. In the Google Cloud console, in one project:
   1. Configure the OAuth consent screen (Google Auth Platform): the
-     app's name, a support email and the Android privacy page. The app
+     app's name, a support email and the Android privacy page
+     (`https://turnip.hoie.kim/privacy/android`). The app
      asks for an ID token only, with no extra scopes.
   2. Create an OAuth client of type **Android** with the package name
      `com.hoiekim.turnip` and the SHA-1 of a signing certificate. Make

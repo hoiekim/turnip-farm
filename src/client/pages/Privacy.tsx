@@ -1,6 +1,7 @@
 // Privacy page, ported verbatim from turnip-ios site/privacy.html: same
 // copy, same structure, same class names. Only the links changed from
-// file names to routes.
+// file names to routes, and the paragraph under the lead pointing to the
+// Android policy (PrivacyAndroid.tsx, /privacy/android) is the farm's own.
 //
 // Keep in sync with turnip-ios docs/PRIVACY.md and site/privacy.html; do
 // not edit the claims in this file alone.
@@ -15,6 +16,10 @@ export function Privacy() {
           on-device with no account. If you opt in to contributing named clips,
           Turnip sends pose keypoints, clip windows, trick names, and an Apple
           account identifier to improve Turnip&apos;s trick detection.
+        </p>
+        <p>
+          Using Turnip on Android? See the{" "}
+          <a href="/privacy/android">Android privacy policy</a>.
         </p>
 
         <div className="faq">

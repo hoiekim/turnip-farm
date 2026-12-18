@@ -2,6 +2,7 @@ import { AdminPage } from "./pages/Admin";
 import { ForgetMe } from "./pages/ForgetMe";
 import { Home } from "./pages/Home";
 import { Privacy } from "./pages/Privacy";
+import { PrivacyAndroid } from "./pages/PrivacyAndroid";
 import { StatusPage } from "./pages/Status";
 import { Support } from "./pages/Support";
 
@@ -36,7 +37,7 @@ function NotFound() {
             <a href="/support">Support</a>
           </li>
           <li>
-            <a href="/privacy">Privacy</a>
+            <a href="/privacy">Privacy</a> (<a href="/privacy/android">Android</a>)
           </li>
         </ul>
       </div>
@@ -70,6 +71,8 @@ export function App() {
         <Support />
       ) : route === "/privacy" ? (
         <Privacy />
+      ) : route === "/privacy/android" ? (
+        <PrivacyAndroid />
       ) : route === "/forget-me" ? (
         <ForgetMe />
       ) : route === "/admin" ? (

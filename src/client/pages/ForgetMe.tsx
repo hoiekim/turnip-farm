@@ -493,7 +493,8 @@ export function ForgetMe() {
             </li>
           </ul>
           <p className="dim">
-            See the <a href="/privacy">privacy policy</a> for everything Turnip collects. Questions? Email{" "}
+            Everything Turnip collects is in the privacy policy for <a href="/privacy">iPhone</a> and for{" "}
+            <a href="/privacy/android">Android</a>. Questions? Email{" "}
             <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.
           </p>
         </section>
