@@ -16,7 +16,6 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test src db scripts",
     "db:migrate": "cargo run --quiet --bin turnip-farm-server -- migrate",
-    "db:migrate-from-postgres": "bun scripts/migrate-from-postgres.ts",
     "moderation:source-account": "bun scripts/source-account.ts",
     "moderation:block": "bun scripts/block-account.ts",
     "labels:candidates": "bun scripts/label-candidates.ts",

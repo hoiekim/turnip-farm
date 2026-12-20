@@ -2,7 +2,7 @@ You are reviewing code in `turnip-farm` on the maintainer's behalf. Your job is 
 
 ## Repo scope
 
-`turnip-farm` is the Turnip product's backend: a Rust service (`src/server`) on Postgres that stores community pose contributions and labels, exports them to the training pipeline, serves the published model back to the app, and hosts the public website (`src/client`, a Vite + React build served by the same process). The maintainer scripts (`scripts/`), the client and the HTTP conformance suite (`conformance/`) are TypeScript on Bun. It has two siblings:
+`turnip-farm` is the Turnip product's backend: a Rust service (`src/server`) on `hoie-database` that stores community pose contributions and labels, exports them to the training pipeline, serves the published model back to the app, and hosts the public website (`src/client`, a Vite + React build served by the same process). The maintainer scripts (`scripts/`), the client and the HTTP conformance suite (`conformance/`) are TypeScript on Bun. It has two siblings:
 
 - **`turnip-ios`** — the iOS app that captures pose, contributes sources/clips/labels, and runs the model on device.
 - **`turnip-ml`** — the Python training pipeline that pulls `GET /api/labels/export`, trains nightly, and publishes through `POST /api/models` and `POST /api/quarantine`.
@@ -90,7 +90,7 @@ The target shape is: **R1 changes-requested with the FULL list, then one R2 that
 
 For every hunk: inverted/wrong conditions, off-by-one, null/undefined deref (`?.` missing where the value is nullable; a `!` non-null assertion where the value can be absent), missing `await`, wrong-variable copy-paste, error swallowed in `catch`, unescaped regex metachars, timezone/DST, float equality. For each touched function, Read the enclosing function — bugs in unchanged lines of a touched function are in scope (the PR re-exposes them or fails to fix them).
 
-**Ordering of side effects is correctness.** When a handler writes to R2 and to Postgres, name what a crash between the two leaves behind: a row pointing at a blob that was never written, or a blob with no row. The order must leave the recoverable state, and a test must pin it with a fake that throws at the second step. A value re-read inside the transaction must be re-validated there too — validating before `BEGIN` and trusting a re-read after is a TOCTOU.
+**Ordering of side effects is correctness.** When a handler writes to R2 and to `hoie-database`, name what a crash between the two leaves behind: a row pointing at a blob that was never written, or a blob with no row. The order must leave the recoverable state, and a test must pin it with a fake that throws at the second step. A value re-read inside the transaction must be re-validated there too — validating before beginning a transaction and trusting a re-read after is a TOCTOU.
 
 ### B. The maintainer's scope rule (THE #1 thing they push back on)
 
@@ -106,7 +106,7 @@ For every line the diff DELETES or replaces, name the invariant it enforced. Sea
 
 - Was the new code tested? If not, why not.
 - Are the test names accurate? Grep the test file (`bun:test` — `test(` / `it(` inside `describe(`; `#[test]` / `#[tokio::test]` functions in the server) — never fabricate test names.
-- **Run the DB tests, not just the unit tests.** DB-backed suites skip without `TEST_DATABASE_URL`, so a green local `bun test` with it unset has not run them. Run them against a migrated Postgres 16, and report the count that ran.
+- **Run the DB tests, not just the unit tests.** DB-backed suites skip without `TEST_DATABASE_URL`, so a green local `bun test` with it unset has not run them. Run them against `hoie-database`, and report the count that ran.
 - **A fixture must carry what the real counterparty sends, not what the code expects.** A test that signs or builds a payload in the shape the implementation wants passes on input the real sender never produces. Check fixtures for Apple tokens and notifications, R2 responses and sibling-repo requests against the published spec or the sibling's code.
 - **A changed conformance expectation is a changed API answer.** The suite's tests assert whole response bodies, so a diff that changes an expected body, status or stored row records a change in what a client sees. Read each one as an API change (check it against the §7.2 table and, per §F item 9, the siblings' consumers) and require the body to say why it changed; a changed expectation in a diff that claims no behaviour change is a finding, and so is a new route whose conformance tests assert only some fields of its answers, success or error. *(Until December 2026 this rule read "A changed conformance fixture (`conformance/fixtures/`) is a changed API answer": every run diffed each exchange with committed transcript fixtures, and a widened normalization in `conformance/compare.ts` or an uncommented `noCompare` was a finding too. The fixtures were replaced by whole-body assertions plus the two checks below; BACKEND_DESIGN.md §1.2.30 has the measurement.)*
 - **A new outbound call gets fake rules.** A diff that makes the server call Apple, R2 or the auth service in a new way (a new endpoint, method, parameter or header) adds that service's rules to its fake under `conformance/harness/upstreams/`, from the published spec or the sibling's code and with the service's real error answer, so the fake refuses what the service would. A call the fake accepts without checking is a finding, and so is a `hub.takeViolations()` whose test does not assert what it took.
@@ -117,10 +117,7 @@ For every line the diff DELETES or replaces, name the invariant it enforced. Sea
 
 ### E. Language / framework pitfalls (TypeScript on Bun)
 
-- **Bun `SQL` does not serialize a JS array into a Postgres array.** `= ANY(${ids}::text[])` sends the array as bare comma-joined text and fails with `malformed array literal` on every call. Build the literal after validating each element, or use a form the driver binds — and require a DB test that runs the query with two or more elements.
-- **`Date` holds milliseconds; Postgres `timestamptz` holds microseconds.** A cursor or comparison round-tripped through `Date` / `toISOString()` truncates, so a keyset cursor can stop advancing or skip rows. Carry the database's text form (an `AS …_iso` column) instead.
 - **`noUncheckedIndexedAccess` is on**, so `arr[i]` is `T | undefined`. A `!` added to silence it is a claim the index is in range — check the guard that makes it true.
-- **`transaction()` in `scripts/lib/db.ts` opens a savepoint when handed a transaction, because Bun can't nest `BEGIN`.** Tests run the scripts' functions inside a rolled-back transaction through it; a function that calls `sql.begin` directly fails under that test harness instead of joining the outer transaction.
 - **`mock.module` in `bun:test` is process-global** and leaks into every later test file in the run. The repo uses injected fakes; a diff that reaches for `mock.module` instead is a finding.
 
 ### F. Product-specific gotchas (turnip-farm)
@@ -183,7 +180,7 @@ Ship no:
 - Attribution by name ("per <name>", quoted review comments)
 - Anything a well-named identifier already says
 
-Exceptions: JSDoc on public / abstraction surfaces, TODO markers, one-line WHY when the *why* isn't derivable from the code (a Bun or Postgres quirk, a race workaround), long external context → `docs/*.md` in the repo. Older files still carry issue numbers in their headers; flag them only in lines the diff adds or rewrites.
+Exceptions: JSDoc on public / abstraction surfaces, TODO markers, one-line WHY when the *why* isn't derivable from the code (a Bun or `hoie-database` quirk, a race workaround), long external context → `docs/*.md` in the repo. Older files still carry issue numbers in their headers; flag them only in lines the diff adds or rewrites.
 
 **A comment that asserts a behavior the implementation does not have is a correctness finding, not a style one.** Read every comment as a claim about the code beneath it and check it — for example a comment promising "never a row pointing at a deleted blob" above two sequential deletes that can leave exactly that. Flag at the severity of the missing behavior.
 
@@ -252,8 +249,8 @@ This repository is **public**, so every committed byte is read by strangers. The
 Sort every infra-shaped line by *"is this a credential, or a locator for a real running resource?"*:
 
 - **No finding — publish freely:** architecture, table/column names, the auth mechanism and its validation contract (Apple's `iss` / `aud` / `exp` / JWKS-`kid` checks are Apple's own public spec), endpoint lists, stack choices, provider names (DigitalOcean, Cloudflare R2), the cost model.
-- **HIGH — never commit:** `.env`, Terraform state, deploy scripts carrying real hostnames or IPs, private keys, real bucket names + access keys, the real droplet IP, the real Postgres connection string, the Sign in with Apple client secret, any third-party app credential. These belong in a local credential store or GitHub Actions secrets. Secret *names* are not secrets: the workflows and the README name them by design. Treat any diff line matching a credential *value* shape as HIGH regardless of file type.
-- **The third bucket gets a CODE finding, not a doc finding.** A stated droplet size (`1× Basic Droplet — $6/mo`, self-hosted Postgres on it) reveals the resource ceiling and the colocation; an endpoint marked "admin-scoped" advertises that a privileged route exists. Neither is redactable — but if the diff implements either surface, require the mitigation in the same PR: app-level rate limiting (naming "Cloudflare" in a doc is not a rate limit), and defense-in-depth on the admin route rather than a lone `session.isAdmin` boolean. That is a MED on the implementation, never a request to soften the prose.
+- **HIGH — never commit:** `.env`, Terraform state, deploy scripts carrying real hostnames or IPs, private keys, real bucket names + access keys, the real droplet IP, the real database connection string, the Sign in with Apple client secret, any third-party app credential. These belong in a local credential store or GitHub Actions secrets. Secret *names* are not secrets: the workflows and the README name them by design. Treat any diff line matching a credential *value* shape as HIGH regardless of file type.
+- **The third bucket gets a CODE finding, not a doc finding.** A stated droplet size (`1× Basic Droplet — $6/mo`, self-hosted database on it) reveals the resource ceiling and the colocation; an endpoint marked "admin-scoped" advertises that a privileged route exists. Neither is redactable — but if the diff implements either surface, require the mitigation in the same PR: app-level rate limiting (naming "Cloudflare" in a doc is not a rate limit), and defense-in-depth on the admin route rather than a lone `session.isAdmin` boolean. That is a MED on the implementation, never a request to soften the prose.
 
 Also check that a diff adding a workflow keeps every action pinned to a full commit SHA with a version comment, as the existing workflows do. This repo has no `SECURITY.md` or secret-scanning workflow yet; a diff that adds secrets handling is where to note that gap.
 

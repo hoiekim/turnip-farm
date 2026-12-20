@@ -4,7 +4,7 @@
 //! All 16 live tables, their constraints and indexes, and the v1
 //! `label_taxonomy` seed live here as the single source of truth. Both the
 //! production container entrypoint (`turnip-farm-server migrate --wait`) and
-//! the conformance/test harness invoke this module instead of `dbmate`.
+//! the conformance/test harness invoke this module.
 
 use std::time::Duration;
 

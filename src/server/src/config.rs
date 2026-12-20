@@ -598,7 +598,7 @@ mod tests {
 
     fn valid_env() -> HashMap<String, String> {
         env(&[
-            ("DATABASE_URL", "postgres://postgres:postgres@127.0.0.1:5432/farm"),
+            ("DATABASE_URL", "database://turnip:turnip@127.0.0.1:5454"),
             ("R2_ACCOUNT_ID", "account"),
             ("R2_ACCESS_KEY_ID", "access"),
             ("R2_SECRET_ACCESS_KEY", "secret"),

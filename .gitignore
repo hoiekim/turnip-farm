@@ -4,10 +4,6 @@ node_modules/
 # build output
 build/
 
-# dbmate schema dump; bare `dbmate migrate` writes it, `bun run db:migrate`
-# doesn't (pg_dump output varies by client version)
-db/schema.sql
-
 # local configuration — copy .env.example to .env
 .env
 .env.*

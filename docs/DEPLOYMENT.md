@@ -422,49 +422,13 @@ months are deleted with their attributed contributions
 (`BACKEND_DESIGN.md` §1.2.17). `source_attribution` itself is kept
 until its account is deleted.
 
-## 11. Cutover from PostgreSQL 16 (and moving hosts)
+## 11. Moving `hoie-database` to a dedicated host
 
-### One-shot cutover from an existing PostgreSQL 16 instance
+Deployments still on PostgreSQL 16 from before the `hoie-database` migration
+move their data using the cutover release (PR #117, `migrate-to-database`)
+and its `scripts/migrate-from-postgres.ts` before upgrading past it.
 
-For an environment that still holds PostgreSQL 16 data from before the
-`hoie-database` migration (`BACKEND_DESIGN.md` §2):
-
-1. Provision `hoie/database:0.2.0` and create the `turnip` database (§3).
-2. Stop the farm service so no writes land in PostgreSQL while the copy
-   runs (`systemctl stop turnip-farm`).
-3. Initialize the 16 live tables and v1 seed on the target `hoie-database`:
-
-   ```sh
-   DATABASE_URL='database://turnip:<password>@localhost:5454' \
-     /opt/turnip-farm/build/server/turnip-farm-server migrate --wait
-   ```
-
-4. Run the one-shot migrator (`scripts/migrate-from-postgres.ts`) from the
-   checkout as the service user, passing the source PostgreSQL URL in
-   `SOURCE_POSTGRES_URL` and the target `hoie-database` URL in
-   `TARGET_DATABASE_URL` (both read only by this script, never by
-   `turnip-farm-server`):
-
-   ```sh
-   cd /opt/turnip-farm && \
-   SOURCE_POSTGRES_URL='postgres://<role>:<password>@localhost:5432/turnip_farm' \
-   TARGET_DATABASE_URL='database://turnip:<password>@localhost:5454' \
-   bun run db:migrate-from-postgres
-   ```
-
-   The script copies all 16 live tables in topological foreign-key order
-   (minting surrogate UUID `id`s on `label_candidates` and
-   `synonym_candidates`, and skipping the dropped `training_segment*`
-   tables and `sources.segments_*` columns) and verifies row counts.
-5. Update `DATABASE_URL` in `/etc/turnip-farm/env` to
-   `database://turnip:<password>@localhost:5454`, start the new
-   `turnip-farm` service, and run §12.
-6. Remove the old PostgreSQL data directory and any PostgreSQL backups
-   within the 30-day retention cap (§10).
-
-### Moving `hoie-database` to a dedicated host
-
-When the time comes: provision `hoie/database:0.2.0-tls` on the new host with
+When moving `hoie-database` to a dedicated host: provision `hoie/database:0.2.0-tls` on the new host with
 TLS (`DATABASE_TLS_CERT` / `DATABASE_TLS_KEY`), stream a backup with
 `database dump` / `database restore` (§3), update `DATABASE_URL` (adding
 `?tls=on` or `?tls_ca=<path>`), run `turnip-farm-server migrate --wait`

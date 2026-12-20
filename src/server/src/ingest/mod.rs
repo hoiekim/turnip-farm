@@ -2,7 +2,7 @@
 //! canonical 10 Hz resampling + blocked-gzip transform.
 //!
 //! Self-contained: no server config, DB, or HTTP types — the worker wires
-//! these to R2 and Postgres.
+//! these to R2 and hoie-database.
 
 pub mod store;
 pub mod tkp1;
