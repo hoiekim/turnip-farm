@@ -553,10 +553,11 @@ Two departures from the master plan's label draft follow from this:
      `training_segment_labels`, `segment_sources`) and the 2 unused
      `sources` columns (`segments_dirty_at`, `segments_cut_at`, together with
      the partial index `sources_segments_dirty_idx`) that had been kept
-     empty and unread since training segments were removed (§1.2.24). A
-     one-shot cutover script (`scripts/migrate-from-postgres.ts`,
-     `bun run db:migrate-from-postgres`) copies existing PostgreSQL 16 rows
-     for the 16 live tables into `hoie-database` (`DEPLOYMENT.md` §11).
+     empty and unread since training segments were removed (§1.2.24). The
+     cutover release (PR #117) carried a one-shot script
+     (`scripts/migrate-from-postgres.ts`, removed once the cutover
+     completed) that copied existing PostgreSQL 16 rows for the 16 live
+     tables into `hoie-database` (`DEPLOYMENT.md` §11).
 - Column types use `hoie-database`'s type system: `Text`, `Int` (64-bit),
   `Float`, `Bool`, `Bytes`, `Uuid`, `Timestamp` (UTC microseconds,
   `default_now()`), `Json`, and `List<Text>`. Because `hoie-database` has no

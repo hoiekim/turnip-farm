@@ -244,9 +244,8 @@ the deployed commit, so the scripts match the schema they run against.
 
 This covers the eight operational scripts — `moderation:block`,
 `moderation:source-account`, `labels:candidates`, `labels:promote`,
-`labels:synonyms`, `labels:merge`, `sources:holdout` and
-`segments:purge-blobs` — plus the one-shot Postgres cutover script
-`db:migrate-from-postgres` (§11). Holdout and synonym merge also have
+`labels:synonyms`, `labels:merge`, `sources:holdout`, and
+`segments:purge-blobs`. Holdout and synonym merge also have
 admin-page equivalents, so they can be done without a checkout; blocking an
 account does not, so the checkout is required for those. (The
 alternative — a CLI in the server's binary for the scripts — was not
