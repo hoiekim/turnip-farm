@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 15
     services:
       database:
-        image: hoie/database:0.1.4
+        image: hoie/database:0.2.0
         env:
           DATABASE_ADMIN_PASSWORD: turnip
         ports:
@@ -91,7 +91,7 @@ jobs:
 
     services:
       database:
-        image: hoie/database:0.1.4
+        image: hoie/database:0.2.0
         env:
           DATABASE_ADMIN_PASSWORD: turnip
         ports:
@@ -164,7 +164,7 @@ jobs:
     timeout-minutes: 30
     services:
       database:
-        image: hoie/database:0.1.4
+        image: hoie/database:0.2.0
         env:
           DATABASE_ADMIN_PASSWORD: turnip
         ports:

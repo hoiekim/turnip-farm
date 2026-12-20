@@ -31,7 +31,7 @@ futures = "0.3.34"
 hex = "0.4.3"
 hkdf = "0.12.4"
 hmac = "0.12.1"
-hoie-database-client = { version = "0.1.4", features = ["tls"] }
+hoie-database-client = { version = "0.2.0", features = ["tls", "serde_json"] }
 http = "1.5.0"
 jsonwebtoken = "9.3.1"
 http-body-util = "0.1.5"

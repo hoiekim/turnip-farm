@@ -371,7 +371,11 @@ describeDb("migrateFromPostgres against hoie-database", () => {
       });
 
       // Verify candidate UUIDs were generated and timestamp precision was preserved.
-      const candidate = await tx.queryOne(Query.table("label_candidates").columns(["id", "name", "submitted_at"]));
+      const candidate = await tx.queryOne(
+        Query.table("label_candidates")
+          .index("label_candidates_name_account_uniq", KeyRange.eq(["aerial"]))
+          .columns(["id", "name", "submitted_at"]),
+      );
       expect(candidate.get("id")).toBeInstanceOf(Uuid);
       expect(candidate.get("name")).toBe("aerial");
       expect((candidate.get("submitted_at") as Timestamp).toISOString()).toBe(ts);

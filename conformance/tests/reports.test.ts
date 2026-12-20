@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Query, Uuid, col } from "@hoie/database-client";
+import { KeyRange, Query, Uuid, col } from "@hoie/database-client";
 import { randomSub, videoId } from "../harness/apple";
 import { seedClip, seedSession, seedSource } from "../harness/seed/contrib";
 import { startStack, type Stack } from "../harness/stack";
@@ -109,7 +109,7 @@ describe("reports", () => {
     await seedSource(stack, sourceId, { userId, canonicalBytes: encodeStagedTkp1({ frameCount: 10, rateHz: 10 }) });
     const clipId = await seedClip(stack, sourceId, { labels: [{ name: "cork" }] });
     const labelRow = await stack.db.queryOne(
-      Query.table("labels").filter(col("clip_id").eq(Uuid.parse(clipId))).columns(["id"]),
+      Query.table("labels").index("labels_clip_trick_uniq", KeyRange.eq([Uuid.parse(clipId)])).columns(["id"]),
     );
     for (const [target_type, target_id] of [
       ["source", sourceId],

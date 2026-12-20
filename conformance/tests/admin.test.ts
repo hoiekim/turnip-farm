@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Query, Timestamp, Update, col, minutes, now } from "@hoie/database-client";
+import { KeyRange, Query, Timestamp, Update, col, minutes, now } from "@hoie/database-client";
 import { ADMIN_COOKIE, LOGIN_COOKIE, adminLogin, callbackAdminLogin, postAuthEvent, seedAdminSession, startAdminLogin } from "../harness/admin";
 import { nextAddress } from "../harness/apple";
 import { startStack, type Stack } from "../harness/stack";
@@ -61,6 +61,7 @@ describe("admin auth", () => {
       expect(setCookies).toContain("Max-Age=0");
       const rows = await stack.db.query(
         Query.table("admin_sessions")
+          .whole()
           .orderBy(col("expires_at").desc())
           .limit(1)
           .columns(["username", "role", "auth_sub", "auth_sid", "recheck_at", "expires_at", "refresh_token"]),
@@ -364,19 +365,19 @@ describe("admin auth", () => {
       const tokenHash = await tokenHashOf(client);
       const before = await stack.db.queryOne(
         Query.table("admin_sessions")
-          .filter(col("token_hash").eq(tokenHash))
+          .index("admin_sessions_token_hash_key", KeyRange.eq([tokenHash]))
           .columns(["recheck_at", "verified_at"]),
       );
       await stack.db.update(
         Update.table("admin_sessions")
-          .filter(col("token_hash").eq(tokenHash))
+          .index("admin_sessions_token_hash_key", KeyRange.eq([tokenHash]))
           .set("recheck_at", now().sub(minutes(1))),
       );
       const result = await client.get("//api/admin/sources", { headers: { "X-Forwarded-For": nextAddress() } });
       expect(result.status).toBe(200);
       const after = await stack.db.queryOne(
         Query.table("admin_sessions")
-          .filter(col("token_hash").eq(tokenHash))
+          .index("admin_sessions_token_hash_key", KeyRange.eq([tokenHash]))
           .columns(["recheck_at", "verified_at", "username", "role"]),
       );
       // The refresh runs (verified_at moves to now) and the next re-check
@@ -399,7 +400,7 @@ describe("admin auth", () => {
       const tokenHash = await tokenHashOf(client);
       await stack.db.update(
         Update.table("admin_sessions")
-          .filter(col("token_hash").eq(tokenHash))
+          .index("admin_sessions_token_hash_key", KeyRange.eq([tokenHash]))
           .set("recheck_at", now().sub(minutes(1))),
       );
       stack.upstream.auth.state.role = "viewer";
@@ -417,7 +418,7 @@ describe("admin auth", () => {
       const tokenHash = await tokenHashOf(client);
       await stack.db.update(
         Update.table("admin_sessions")
-          .filter(col("token_hash").eq(tokenHash))
+          .index("admin_sessions_token_hash_key", KeyRange.eq([tokenHash]))
           .set("recheck_at", now().sub(minutes(1)))
           .set("refresh_token", "no-such-token"),
       );
@@ -439,7 +440,7 @@ describe("admin auth", () => {
       const freshHash = await tokenHashOf(fresh);
       await stack.db.update(
         Update.table("admin_sessions")
-          .filter(col("token_hash").eq(freshHash))
+          .index("admin_sessions_token_hash_key", KeyRange.eq([freshHash]))
           .set("recheck_at", now().sub(minutes(1))),
       );
       stack.upstream.auth.setUnreachable(true);

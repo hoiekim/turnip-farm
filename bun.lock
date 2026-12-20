@@ -5,7 +5,7 @@
     "": {
       "name": "turnip-farm",
       "devDependencies": {
-        "@hoie/database-client": "^0.1.4",
+        "@hoie/database-client": "0.2.0",
         "@types/bun": "^1.4.2",
         "@types/react": "^18.0.9",
         "@types/react-dom": "^18.0.4",
@@ -103,7 +103,7 @@
 
     "@esbuild/win32-x64": ["@esbuild/win32-x64@0.21.5", "", { "os": "win32", "cpu": "x64" }, "sha512-tQd/1efJuzPC6rCFwEvLtci/xNFcTZknmXs98FYDfGE4wP9ClFV98nyKrzJKVPMhdDnjzLhdUyMX4PsQAPjwIw=="],
 
-    "@hoie/database-client": ["@hoie/database-client@0.1.4", "", {}, "sha512-z9IDnCXcdUlFvGOmfuq9KSFgTJnlAr4nJHytSV0sUgoe+UDzyVeBKzx3NcZZplsmU7r3gQcxftiUJo/Pj74AbQ=="],
+    "@hoie/database-client": ["@hoie/database-client@0.2.0", "", {}, "sha512-hyf29UEyYEOWNtrCAdyWO5ogaFsLRN08k6QE8KPC94yK7UR3c4M/VopWORpUDoY3pYqOmddudlkXMF070jLnkQ=="],
 
     "@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 

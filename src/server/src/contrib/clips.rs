@@ -454,7 +454,9 @@ pub async fn handle_post_clips(state: Arc<AppState>, mut req: Request) -> Respon
             // 4–5. Clip upserts (§4) + label-set replacement (§5).
             let tax = tx
                 .query_one(
-                    Query::table("label_taxonomy").select("v", max(col("taxonomy_version"))),
+                    Query::table("label_taxonomy")
+                        .whole()
+                        .select("v", max(col("taxonomy_version"))),
                 )
                 .await?;
             let Some(taxonomy_version) = tax.get::<Option<i64>>("v")? else {
@@ -613,7 +615,9 @@ pub async fn handle_post_clip_labels(state: Arc<AppState>, mut req: Request) -> 
             }
             let tax = tx
                 .query_one(
-                    Query::table("label_taxonomy").select("v", max(col("taxonomy_version"))),
+                    Query::table("label_taxonomy")
+                        .whole()
+                        .select("v", max(col("taxonomy_version"))),
                 )
                 .await?;
             let Some(taxonomy_version) = tax.get::<Option<i64>>("v")? else {

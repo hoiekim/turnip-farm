@@ -21,7 +21,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use hoie_database_client::{Date, Db, DbError, DbResult, Query, Timestamp, Transaction, Type, col, count, scalar};
+use hoie_database_client::{
+    Date, Db, DbError, DbResult, KeyRange, Query, Timestamp, Transaction, Type, col, count, scalar,
+};
 
 use crate::errors::{ApiError, Body};
 use crate::pipeline::{db_error, run_handler};
@@ -67,6 +69,7 @@ async fn daily_series(
     let rows = tx
         .query(
             Query::table(table)
+                .range(KeyRange::all())
                 .filter(col("created_at").ge(d0_ts))
                 .group_by([day_expr.clone()])
                 .select("day", day_expr)
@@ -109,10 +112,30 @@ async fn get_stats(state: Arc<AppState>) -> Result<Response<Body>, ApiError> {
             let totals = tx
                 .query_one(
                     Query::row()
-                        .select("users", scalar(Query::table("users").select("n", count())))
-                        .select("sources", scalar(Query::table("sources").select("n", count())))
-                        .select("clips", scalar(Query::table("clips").select("n", count())))
-                        .select("labels", scalar(Query::table("labels").select("n", count()))),
+                        .select(
+                            "users",
+                            scalar(Query::table("users").range(KeyRange::all()).select("n", count())),
+                        )
+                        .select(
+                            "sources",
+                            scalar(
+                                Query::table("sources")
+                                    .range(KeyRange::all())
+                                    .select("n", count()),
+                            ),
+                        )
+                        .select(
+                            "clips",
+                            scalar(Query::table("clips").range(KeyRange::all()).select("n", count())),
+                        )
+                        .select(
+                            "labels",
+                            scalar(
+                                Query::table("labels")
+                                    .range(KeyRange::all())
+                                    .select("n", count()),
+                            ),
+                        ),
                 )
                 .await?;
             let counts = (

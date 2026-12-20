@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Query, Update, Uuid, col } from "@hoie/database-client";
+import { KeyRange, Query, Update, Uuid, col } from "@hoie/database-client";
 import { consented, randomSub, sourceKey, videoId } from "../harness/apple";
 import { seedClip, seedSession, seedSource, seedStagedBlob } from "../harness/seed/contrib";
 import { seedModel } from "../harness/seed/pipeline";
@@ -308,7 +308,7 @@ describe("sources", () => {
       // With equal created_at the tie-break is lower(name): cork before gainer.
       await stack.db.update(
         Update.table("labels")
-          .filter(col("clip_id").eq(Uuid.parse(clipA)))
+          .index("labels_clip_trick_uniq", KeyRange.eq([Uuid.parse(clipA)]))
           .set("created_at", new Date("2026-01-01T00:00:00Z")),
       );
       const retied = await client.get(`/sources/${sourceId}`, { headers: { "Source-Key": key } });

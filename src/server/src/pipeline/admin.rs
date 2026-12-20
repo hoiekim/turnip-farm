@@ -733,6 +733,7 @@ async fn current_mappings(db: &impl Db) -> DbResult<Vec<Mapping>> {
     let rows = db
         .query(
             Query::table("label_taxonomy")
+                .whole()
                 .columns(["raw", "canonical"])
                 .order_by(col("taxonomy_version").desc())
                 .order_by(col("raw")),
@@ -808,6 +809,7 @@ pub async fn list_synonym_candidates(
     let (rows, mappings) = pool
         .read(|tx| async move {
             let mut query = Query::table("synonym_candidates")
+                .index("synonym_candidates_pair_account_uniq", KeyRange::all())
                 .group_by([col("name").lower(), col("same_as").lower()])
                 .having(count().ge(min_accounts))
                 .select("name", min(col("name")))
@@ -990,6 +992,7 @@ pub async fn merge_labels(
         let version_row = tx
             .query_one(
                 Query::table("label_taxonomy")
+                    .whole()
                     .select("version", max(col("taxonomy_version"))),
             )
             .await?;
@@ -1030,6 +1033,7 @@ pub async fn merge_labels(
         let pairs = tx
             .query(
                 Query::table("synonym_candidates")
+                    .index("synonym_candidates_pair_account_uniq", KeyRange::all())
                     .select("name", col("name").lower())
                     .select("same_as", col("same_as").lower())
                     .distinct(),

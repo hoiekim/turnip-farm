@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Query, Update, Uuid, col, now } from "@hoie/database-client";
+import { KeyRange, Query, Update, Uuid, col, now } from "@hoie/database-client";
 import { consented, randomSub, sourceKey, videoId } from "../harness/apple";
 import { parseTimestamp } from "../harness/database";
 import { seedClip, seedSession, seedSource } from "../harness/seed/contrib";
@@ -56,13 +56,21 @@ describe("export", () => {
   const tieTimestamps = async (sourceIds: string[], at = "2026-01-02T03:04:05.123456Z") => {
     if (sourceIds.length === 0) return;
     const ts = parseTimestamp(at);
-    await stack.db.update(Update.table("sources").filter(col("id").inList(sourceIds)).set("updated_at", ts));
-    await stack.db.update(Update.table("clips").filter(col("source_id").inList(sourceIds)).set("updated_at", ts));
+    await stack.db.update(Update.table("sources").keys(sourceIds.map((id) => [id])).set("updated_at", ts));
+    await stack.db.update(
+      Update.table("clips").indexRanges("clips_source_id_idx", sourceIds.map((id) => KeyRange.eq([id]))).set("updated_at", ts),
+    );
     const clipIds = (
-      await stack.db.query(Query.table("clips").filter(col("source_id").inList(sourceIds)).columns(["id"]))
+      await stack.db.query(
+        Query.table("clips").indexRanges("clips_source_id_idx", sourceIds.map((id) => KeyRange.eq([id]))).columns(["id"]),
+      )
     ).column("id") as Uuid[];
     if (clipIds.length > 0) {
-      await stack.db.update(Update.table("labels").filter(col("clip_id").inList(clipIds)).set("updated_at", ts));
+      await stack.db.update(
+        Update.table("labels")
+          .indexRanges("labels_clip_trick_uniq", clipIds.map((id) => KeyRange.eq([id])))
+          .set("updated_at", ts),
+      );
     }
   };
 

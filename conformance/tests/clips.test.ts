@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Query, Uuid, col } from "@hoie/database-client";
+import { KeyRange, Query, Uuid, col } from "@hoie/database-client";
 import { consented, randomSub, sourceKey, videoId } from "../harness/apple";
 import { seedClip, seedSession, seedSource } from "../harness/seed/contrib";
 import { startStack, type Stack } from "../harness/stack";
@@ -351,7 +351,7 @@ describe("clips", () => {
     });
     const labels = await stack.db.query(
       Query.table("labels")
-        .filter(col("clip_id").eq(clipUuid))
+        .index("labels_clip_trick_uniq", KeyRange.eq([clipUuid]))
         .orderBy(col("trick_name").asc())
         .columns(["trick_name", "origin", "taxonomy_version"]),
     );
@@ -533,7 +533,7 @@ describe("clips", () => {
       // names, never a duplicate, never a label nobody sent.
       const rows = await stack.db.query(
         Query.table("labels")
-          .filter(col("clip_id").eq(Uuid.parse(clipId)))
+          .index("labels_clip_trick_uniq", KeyRange.eq([Uuid.parse(clipId)]))
           .orderBy(col("trick_name").asc())
           .columns(["trick_name"]),
       );
@@ -570,7 +570,7 @@ describe("clips", () => {
       }
       const rows = await stack.db.query(
         Query.table("labels")
-          .filter(col("clip_id").eq(Uuid.parse(clipId)))
+          .index("labels_clip_trick_uniq", KeyRange.eq([Uuid.parse(clipId)]))
           .orderBy(col("trick_name").asc())
           .columns(["trick_name"]),
       );

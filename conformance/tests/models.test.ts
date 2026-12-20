@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Query, col } from "@hoie/database-client";
+import { KeyRange, Query, col } from "@hoie/database-client";
 import { randomSub, sourceKey, videoId } from "../harness/apple";
 import { seedSession, seedSource } from "../harness/seed/contrib";
 import { seedModel, seedTaxonomyRow, seedTrainingSourcePage } from "../harness/seed/pipeline";
@@ -204,14 +204,14 @@ describe("models", () => {
       });
       const recorded = await stack.db.query(
         Query.table("model_training_sources")
-          .filter(col("model_version").eq("trick-v1"))
+          .index("model_training_sources_model_version_idx", KeyRange.eq(["trick-v1"]))
           .orderBy(col("source_id").asc())
           .columns(["source_id"]),
       );
       expect((recorded.column("source_id") as string[]).sort()).toEqual([firstId, secondId].sort());
       const row = await stack.db.queryOpt(
         Query.table("models")
-          .filter(col("version").eq("trick-v1"))
+          .index("models_version_key", KeyRange.eq(["trick-v1"]))
           .columns(["byte_size", "min_client_version", "input_desc", "output_desc", "val_metrics", "name_metrics"]),
       );
       expect(row?.int("byte_size")).toBe(12345);
@@ -257,7 +257,7 @@ describe("models", () => {
       expect(result.body.training_sources_recorded).toBe(2);
       const recorded = await stack.db.query(
         Query.table("model_training_sources")
-          .filter(col("model_version").eq("trick-v1"))
+          .index("model_training_sources_model_version_idx", KeyRange.eq(["trick-v1"]))
           .orderBy(col("source_id").asc())
           .columns(["source_id"]),
       );
@@ -307,7 +307,7 @@ describe("models", () => {
       expect(result.body).toEqual({ version: "trick-v1", training_sources_staged: 1 });
       const pages = await stack.db.query(
         Query.table("model_training_source_pages")
-          .filter(col("model_version").eq("trick-v1"))
+          .range(KeyRange.eq(["trick-v1"]))
           .columns(["source_id"]),
       );
       expect(pages.column("source_id")).toEqual([firstId]);

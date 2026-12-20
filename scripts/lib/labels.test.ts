@@ -40,7 +40,7 @@ async function seedSynonym(tx: Transaction, name: string, sameAs: string, accoun
 }
 
 async function maxTaxonomyVersion(tx: Db): Promise<number> {
-  const row = await tx.queryOne(Query.table("label_taxonomy").select("v", max(col("taxonomy_version"))));
+  const row = await tx.queryOne(Query.table("label_taxonomy").whole().select("v", max(col("taxonomy_version"))));
   return row.int("v");
 }
 
@@ -50,6 +50,7 @@ async function maxTaxonomyVersion(tx: Db): Promise<number> {
 async function vocabularyOf(tx: Db) {
   const rows = await tx.query(
     Query.table("label_taxonomy")
+      .whole()
       .columns(["raw", "canonical", "taxonomy_version"])
       .orderBy(col("raw").asc())
       .orderBy(col("taxonomy_version").desc()),
@@ -99,7 +100,7 @@ describeDb("known names: normalized raw or canonical, at any version", () => {
       expect(await promoteLabelCli(["Raiz  Flip"], tx, capture().io)).toBe(1);
       expect(await promoteLabelCli(["Back   Flip", "Back  Flip"], tx, capture().io)).toBe(0);
       const row = await tx.queryOne(
-        Query.table("label_taxonomy").filter(col("raw").like("back%")).columns(["raw", "canonical"]),
+        Query.table("label_taxonomy").whole().filter(col("raw").like("back%")).columns(["raw", "canonical"]),
       );
       expect(row.toObject()).toEqual({ raw: "back flip", canonical: "back flip" });
     }));
@@ -196,8 +197,12 @@ describeDb("synonym maintainer scripts", () => {
         canonical: "cartfull",
         aliases: ["cartfull", "cartwheel full twist"],
       });
-      expect(await tx.query(Query.table("synonym_candidates"))).toHaveLength(0);
-      expect(await tx.query(Query.table("label_candidates"))).toHaveLength(0);
+      expect(
+        await tx.query(Query.table("synonym_candidates").index("synonym_candidates_pair_account_uniq", KeyRange.all())),
+      ).toHaveLength(0);
+      expect(
+        await tx.query(Query.table("label_candidates").index("label_candidates_name_account_uniq", KeyRange.all())),
+      ).toHaveLength(0);
 
       // A second merge is refused.
       const again = capture();
@@ -218,6 +223,7 @@ describeDb("synonym maintainer scripts", () => {
       expect(vocab.vocabulary.find((e) => e.canonical === "screw")!.aliases).toEqual(["cork", "corkscrew", "screw"]);
       const rows = await tx.query(
         Query.table("label_taxonomy")
+          .whole()
           .filter(col("taxonomy_version").eq(before + 1))
           .columns(["raw", "canonical"])
           .orderBy(col("raw").asc()),
@@ -228,7 +234,11 @@ describeDb("synonym maintainer scripts", () => {
         ["screw", "screw"],
       ]);
       // Only the pair the merge settled is dropped.
-      const left = await tx.query(Query.table("synonym_candidates").columns(["name", "same_as"]));
+      const left = await tx.query(
+        Query.table("synonym_candidates")
+          .index("synonym_candidates_pair_account_uniq", KeyRange.all())
+          .columns(["name", "same_as"]),
+      );
       expect(left.rows.map((r) => [r.get("name"), r.get("same_as")])).toEqual([["gainer", "hook"]]);
     }));
 
@@ -251,6 +261,8 @@ describeDb("synonym maintainer scripts", () => {
         expect(await mergeLabelsCli(args, tx, out.io)).toBe(2);
         expect(out.err).toEqual(["usage: bun run labels:merge <name> <same_as>"]);
       }
-      expect(await tx.query(Query.table("label_taxonomy").filter(col("taxonomy_version").gt(1)))).toHaveLength(0);
+      expect(
+        await tx.query(Query.table("label_taxonomy").whole().filter(col("taxonomy_version").gt(1))),
+      ).toHaveLength(0);
     }));
 });

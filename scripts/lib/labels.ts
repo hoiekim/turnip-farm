@@ -44,7 +44,7 @@ export function normalizeName(name: string): string {
  * of its own (`labels:promote raiz "raiz flip"`), since the app lists it.
  */
 export async function vocabulary(db: Db): Promise<Set<string>> {
-  const rows = await db.query(Query.table("label_taxonomy").columns(["raw", "canonical"]));
+  const rows = await db.query(Query.table("label_taxonomy").whole().columns(["raw", "canonical"]));
   const known = new Set<string>();
   for (const row of rows) {
     known.add(normalizeName(row.get("raw") as string));
@@ -69,6 +69,7 @@ interface Mapping {
 async function currentMappings(db: Db): Promise<Mapping[]> {
   const rows = await db.query(
     Query.table("label_taxonomy")
+      .whole()
       .columns(["raw", "canonical"])
       .orderBy(col("taxonomy_version").desc())
       .orderBy(col("raw").asc()),
@@ -95,7 +96,9 @@ function resolver(mappings: readonly Mapping[]): Map<string, string> {
 }
 
 async function nextTaxonomyVersion(db: Db): Promise<number> {
-  const row = await db.queryOne(Query.table("label_taxonomy").select("max_version", max(col("taxonomy_version"))));
+  const row = await db.queryOne(
+    Query.table("label_taxonomy").whole().select("max_version", max(col("taxonomy_version"))),
+  );
   const current = row.get("max_version");
   return (current === null ? 0 : Number(current)) + 1;
 }
@@ -113,6 +116,7 @@ export async function labelCandidatesCli(args: string[], db: Db, io: Output): Pr
   // lower(name) group, so count() equals the distinct account count.
   const rows = await db.query(
     Query.table("label_candidates")
+      .index("label_candidates_name_account_uniq", KeyRange.all())
       .groupBy([col("name").lower()])
       .having(count().ge(min))
       .orderBy(count().desc())
@@ -185,6 +189,7 @@ export async function listSynonymCandidates(db: Db, min = 1): Promise<SynonymCan
   // (lower(name), lower(same_as)) group, so count() is exact.
   const rows = await db.query(
     Query.table("synonym_candidates")
+      .index("synonym_candidates_pair_account_uniq", KeyRange.all())
       .groupBy([col("name").lower(), col("same_as").lower()])
       .having(count().ge(min))
       .orderBy(count().desc())
@@ -314,6 +319,7 @@ export async function mergeLabels(db: Db, name: string, into: string): Promise<M
     const after = resolver(await currentMappings(tx));
     const pairRows = await tx.query(
       Query.table("synonym_candidates")
+        .index("synonym_candidates_pair_account_uniq", KeyRange.all())
         .select("name", col("name").lower())
         .select("same_as", col("same_as").lower())
         .distinct(),

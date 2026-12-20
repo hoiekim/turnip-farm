@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Query, col } from "@hoie/database-client";
+import { KeyRange, Query, col } from "@hoie/database-client";
 import { consented, randomSub } from "../harness/apple";
 import { candidateHash, seedSession } from "../harness/seed/contrib";
 import { startStack, type Stack } from "../harness/stack";
@@ -82,7 +82,7 @@ describe("labels", () => {
       expect(result.status).toBe(202);
       const rows = await stack.db.query(
         Query.table("label_candidates")
-          .filter(col("account_hash").eq(hash))
+          .index("label_candidates_account_hash_idx", KeyRange.eq([hash]))
           .orderBy(col("name").asc())
           .columns(["name", "account_hash"]),
       );
@@ -98,7 +98,7 @@ describe("labels", () => {
       const hashes = [await candidateHash(first.userId), await candidateHash(second.userId)];
       const rows = await stack.db.query(
         Query.table("label_candidates")
-          .filter(col("name").lower().eq("raiz").and(col("account_hash").inList(hashes)))
+          .indexRanges("label_candidates_name_account_uniq", hashes.map((h) => KeyRange.eq(["raiz", h])))
           .orderBy(col("account_hash").asc())
           .columns(["name", "account_hash"]),
       );
@@ -201,7 +201,7 @@ describe("labels", () => {
       const rows = (
         await stack.db.query(
           Query.table("synonym_candidates")
-            .filter(col("account_hash").inList([hash1, hash2]))
+            .indexRanges("synonym_candidates_account_hash_idx", [hash1, hash2].map((h) => KeyRange.eq([h])))
             .columns(["name", "same_as", "account_hash"]),
         )
       ).objects() as { name: string; same_as: string; account_hash: string }[];

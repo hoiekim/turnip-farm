@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Insert, Query, Timestamp, col, hours, now } from "@hoie/database-client";
+import { Insert, KeyRange, Query, Timestamp, col, hours, now } from "@hoie/database-client";
 import { generateKeyPair } from "jose";
 import { APPLE_ISSUER, GOOGLE_ANDROID_CLIENT_ID } from "../harness/config";
 import { nextAddress, randomSub, sha256Hex, signIn } from "../harness/apple";
@@ -106,7 +106,7 @@ describe("auth-google", () => {
     expect(await stack.db.count("users", col("id").eq(`google:${sub}`))).toBe(0);
 
     const session = await stack.db.queryOne(
-      Query.table("sessions").filter(col("user_id").eq(userId)).columns(["token_hash", "expires_at"]),
+      Query.table("sessions").index("sessions_user_id_idx", KeyRange.eq([userId])).columns(["token_hash", "expires_at"]),
     );
     expect(session.get("token_hash")).toBe(await sha256Hex(new TextEncoder().encode(sessionToken)));
     const expiresMs = (session.get("expires_at") as Timestamp).toDate().getTime() - Date.now();

@@ -248,12 +248,14 @@ pub fn tables() -> Vec<TableDef> {
         .column(ColumnDef::new("holdout_report_r2_key", Type::Text).nullable())
         .column(ColumnDef::new("training_run_id", Type::Text).nullable())
         .column(
-            ColumnDef::new("val_metrics", Type::Json).default(Value::Json(serde_json::json!({}))),
+            ColumnDef::new("val_metrics", Type::Json)
+                .default(Value::Json(serde_json::json!({}).into())),
         )
         .column(ColumnDef::new("promoted_at", Type::Timestamp).nullable())
         .column(ColumnDef::new("created_at", Type::Timestamp).default_now())
         .column(
-            ColumnDef::new("name_metrics", Type::Json).default(Value::Json(serde_json::json!({}))),
+            ColumnDef::new("name_metrics", Type::Json)
+                .default(Value::Json(serde_json::json!({}).into())),
         )
         .primary_key(["id"])
         .unique("models_version_key", ["version"])

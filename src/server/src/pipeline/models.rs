@@ -225,15 +225,15 @@ async fn post_models(state: Arc<AppState>, mut request: Request) -> Result<Respo
                         .set("sha256", input_ref.sha256.as_str())
                         .set("byte_size", input_ref.byte_size)
                         .set("min_client_version", input_ref.min_client_version.clone())
-                        .set("input_desc", Value::Json(input_ref.input_desc.clone()))
-                        .set("output_desc", Value::Json(input_ref.output_desc.clone()))
+                        .set("input_desc", Value::Json(input_ref.input_desc.clone().into()))
+                        .set("output_desc", Value::Json(input_ref.output_desc.clone().into()))
                         .set(
                             "holdout_report_r2_key",
                             input_ref.holdout_report_r2_key.clone(),
                         )
                         .set("training_run_id", input_ref.training_run_id.clone())
-                        .set("val_metrics", Value::Json(input_ref.val_metrics.clone()))
-                        .set("name_metrics", Value::Json(input_ref.name_metrics.clone()))
+                        .set("val_metrics", Value::Json(input_ref.val_metrics.clone().into()))
+                        .set("name_metrics", Value::Json(input_ref.name_metrics.clone().into()))
                         .set("promoted_at", now())
                         .on_conflict_do_nothing_on("models_version_key")
                         .returning(["id", "promoted_at"]),

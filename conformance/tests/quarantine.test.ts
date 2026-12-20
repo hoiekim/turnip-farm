@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Query, Timestamp, Uuid, col } from "@hoie/database-client";
+import { KeyRange, Query, Timestamp, Uuid, col } from "@hoie/database-client";
 import { randomSub, sourceKey, videoId } from "../harness/apple";
 import { seedClip, seedSession, seedSource, seedStagedBlob } from "../harness/seed/contrib";
 import { seedQuarantine as seedQuarantineRow } from "../harness/seed/pipeline";
@@ -98,7 +98,7 @@ describe("quarantine", () => {
     });
     const row = await stack.db.queryOpt(
       Query.table("data_quarantine")
-        .filter(col("source_id").eq(first.sourceId))
+        .index("data_quarantine_open_uniq", KeyRange.eq([first.sourceId]))
         .columns(["reason", "metrics"]),
     );
     expect(row?.get("reason")).toBe("regression in the nightly run");
@@ -122,7 +122,7 @@ describe("quarantine", () => {
     expect(result.status).toBe(200);
     const row = await stack.db.queryOpt(
       Query.table("data_quarantine")
-        .filter(col("source_id").eq(sourceId))
+        .index("data_quarantine_open_uniq", KeyRange.eq([sourceId]))
         .filter(col("metrics").isNotNull())
         .columns(["metrics"]),
     );
@@ -154,6 +154,7 @@ describe("quarantine", () => {
       expect(result.body).toEqual({ source_id: sourceId, resolution: "released" });
       const row = await stack.db.queryOpt(
         Query.table("data_quarantine")
+          .whole()
           .filter(col("source_id").eq(sourceId))
           .columns(["resolved_at", "resolution"]),
       );

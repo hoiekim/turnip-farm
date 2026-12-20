@@ -165,7 +165,9 @@ describeDb("blocking", () => {
       await seedUser(tx, USER_ID);
       await seedUser(tx, OTHER_USER);
       expect(await setBlocked(tx, USER_ID, true)).toBe("changed");
-      const rows = await tx.query(Query.table("users").columns(["id", "is_blocked"]).orderBy(col("id").asc()));
+      const rows = await tx.query(
+        Query.table("users").keys([[USER_ID], [OTHER_USER]]).columns(["id", "is_blocked"]).orderBy(col("id").asc()),
+      );
       expect(rows.rows.map((r) => [r.get("id"), r.get("is_blocked")])).toEqual([
         [USER_ID, true],
         [OTHER_USER, false],

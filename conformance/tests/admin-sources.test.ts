@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Insert, Query, Timestamp, Update, col, hours, max, now, type Uuid } from "@hoie/database-client";
+import { Insert, KeyRange, Query, Timestamp, Update, col, hours, max, now, type Uuid } from "@hoie/database-client";
 import { ADMIN_COOKIE, seedAdminSession } from "../harness/admin";
 import { randomSub, sourceKey, videoId } from "../harness/apple";
 import { candidateHash, seedClip, seedSession, seedSource } from "../harness/seed/contrib";
@@ -185,12 +185,20 @@ describe("admin sources", () => {
       // a server that never touched it would leave the old timestamp.
       const hourAgo = now().sub(hours(1));
       await stack.db.update(Update.table("sources").key([sourceId]).set("updated_at", hourAgo));
-      await stack.db.update(Update.table("clips").filter(col("source_id").eq(sourceId)).set("updated_at", hourAgo));
+      await stack.db.update(
+        Update.table("clips").index("clips_source_id_idx", KeyRange.eq([sourceId])).set("updated_at", hourAgo),
+      );
       const clipIds = (
-        await stack.db.query(Query.table("clips").filter(col("source_id").eq(sourceId)).columns(["id"]))
+        await stack.db.query(
+          Query.table("clips").index("clips_source_id_idx", KeyRange.eq([sourceId])).columns(["id"]),
+        )
       ).column("id") as Uuid[];
       if (clipIds.length > 0) {
-        await stack.db.update(Update.table("labels").filter(col("clip_id").inList(clipIds)).set("updated_at", hourAgo));
+        await stack.db.update(
+          Update.table("labels")
+            .indexRanges("labels_clip_trick_uniq", clipIds.map((id) => KeyRange.eq([id])))
+            .set("updated_at", hourAgo),
+        );
       }
       const before = await stack.db.queryOne(
         Query.table("sources").key([sourceId]).columns(["updated_at"]),
@@ -396,13 +404,13 @@ describe("admin sources", () => {
 
     test("two names already one trick answer merged false and change nothing", async () => {
       const before = await stack.db.queryOne(
-        Query.table("label_taxonomy").select("n", max(col("taxonomy_version"))),
+        Query.table("label_taxonomy").whole().select("n", max(col("taxonomy_version"))),
       );
       const result = await admin.post("//api/admin/merges", { name: "cork", same_as: "corkscrew" }, { headers: originHeaders() });
       expect(result.status).toBe(200);
       expect(result.body).toEqual({ merged: false, name: "cork", canonical: "cork" });
       const after = await stack.db.queryOne(
-        Query.table("label_taxonomy").select("n", max(col("taxonomy_version"))),
+        Query.table("label_taxonomy").whole().select("n", max(col("taxonomy_version"))),
       );
       expect(after.int("n")).toBe(before.int("n"));
     });
@@ -434,6 +442,7 @@ describe("admin sources", () => {
       });
       const rows = await stack.db.query(
         Query.table("label_taxonomy")
+          .whole()
           .filter(col("taxonomy_version").eq(2))
           .orderBy(col("raw").asc())
           .columns(["raw", "canonical", "taxonomy_version"]),
@@ -462,6 +471,7 @@ describe("admin sources", () => {
       });
       const rows = await stack.db.query(
         Query.table("label_taxonomy")
+          .whole()
           .filter(col("taxonomy_version").eq(3))
           .orderBy(col("raw").asc())
           .columns(["raw", "canonical"]),

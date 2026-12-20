@@ -138,7 +138,8 @@ export class Database {
 
   /** Counts rows in `table`, optionally filtered by `filter`. */
   async count(table: string, filter?: Expr): Promise<number> {
-    const q = filter ? Query.table(table).filter(filter) : Query.table(table);
+    const base = Query.table(table).whole();
+    const q = filter ? base.filter(filter) : base;
     const row = await this.client.queryOne(q.select("n", count()));
     return row.int("n");
   }

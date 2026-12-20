@@ -29,7 +29,7 @@
     "typecheck:conformance": "tsc --noEmit -p conformance"
   },
   "devDependencies": {
-    "@hoie/database-client": "^0.1.4",
+    "@hoie/database-client": "0.2.0",
     "@types/bun": "^1.4.2",
     "@types/react": "^18.0.9",
     "@types/react-dom": "^18.0.4",

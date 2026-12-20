@@ -8,9 +8,9 @@ semantics, the training-data export pattern, and the full REST API, at a
 level of detail intended to be implementable without guessing. Companion
 documents: the pose wire-format specification (`POSE_FORMAT.md`); the iOS
 contribution design and the ML training design are specified separately.
-Stack: a Rust server (`src/server`) + `hoie-database` (`hoie/database:0.1.4`,
-`hoie-database-client` 0.1.4) + R2, with the web client and the maintainer
-scripts in TypeScript on Bun (`@hoie/database-client` 0.1.4); the conformance
+Stack: a Rust server (`src/server`) + `hoie-database` (`hoie/database:0.2.0`,
+`hoie-database-client` 0.2.0) + R2, with the web client and the maintainer
+scripts in TypeScript on Bun (`@hoie/database-client` 0.2.0); the conformance
 suite (`conformance/README.md`) pins the server's HTTP behaviour.
 
 ## 1. Design decisions
@@ -527,9 +527,9 @@ Two departures from the master plan's label draft follow from this:
 
 ## 2. Conventions
 
-- `hoie-database` (`hoie/database:0.1.4`), accessed from the Rust server via
-  `hoie-database-client` 0.1.4 and from the TypeScript maintainer scripts and
-  tests via `@hoie/database-client` 0.1.4. There is no SQL and no `dbmate`:
+- `hoie-database` (`hoie/database:0.2.0`), accessed from the Rust server via
+  `hoie-database-client` 0.2.0 and from the TypeScript maintainer scripts and
+  tests via `@hoie/database-client` 0.2.0. There is no SQL and no `dbmate`:
   all 16 live tables, their columns, check constraints, foreign keys,
   indexes, and the v1 `label_taxonomy` seed live declaratively in
   `src/server/src/schema.rs` as the single source of truth.

@@ -78,10 +78,8 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
     return inserted.one().get("id") as Uuid;
   }
 
-  async function rowCount(tx: Transaction, table: string, filter?: ReturnType<typeof col>): Promise<number> {
-    const base = Query.table(table).select("n", count());
-    const q = filter ? base.filter(filter) : base;
-    return (await tx.queryOne(q)).int("n");
+  async function rowCount(tx: Transaction, query: Query): Promise<number> {
+    return (await tx.queryOne(query.select("n", count()))).int("n");
   }
 
   test("has exactly the 16 live §3 tables (no dropped segment tables)", async () => {
@@ -367,6 +365,7 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
   test("seeds all 6 taxonomy version 1 rows (§1.2.8)", async () => {
     const rows = await db.query(
       Query.table("label_taxonomy")
+        .whole()
         .filter(col("taxonomy_version").eq(1))
         .columns(["raw", "canonical", "taxonomy_version"])
         .orderBy(col("raw").asc()),
@@ -518,7 +517,10 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
       expect(await violation(tx, insert("hook", "vocabulary"))).toBeUndefined();
 
       const rows = await tx.query(
-        Query.table("labels").filter(col("clip_id").eq(clipId)).columns(["trick_name"]).orderBy(col("trick_name").asc()),
+        Query.table("labels")
+          .index("labels_clip_trick_uniq", KeyRange.eq([clipId]))
+          .columns(["trick_name"])
+          .orderBy(col("trick_name").asc()),
       );
       expect(rows.column("trick_name")).toEqual(["Cork", "hook"]);
     });
@@ -645,7 +647,7 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
       const resolve = (resolvedAt: Date | null, resolution: string | null) => () =>
         tx.update(
           Update.table("data_quarantine")
-            .filter(col("source_id").eq(SOURCE_ID))
+            .index("data_quarantine_open_uniq", KeyRange.eq([SOURCE_ID]))
             .set("resolved_at", resolvedAt)
             .set("resolution", resolution),
         );
@@ -695,7 +697,10 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
       expect(await violation(tx, insert("clip"))).toBeUndefined();
 
       const report = await tx.queryOne(
-        Query.table("reports").filter(col("reporter_user_id").eq("user-1")).columns(["status"]),
+        Query.table("reports")
+          .index("reports_status_idx", KeyRange.eq(["open"]))
+          .filter(col("reporter_user_id").eq("user-1"))
+          .columns(["status"]),
       );
       expect(report.get("status")).toBe("open");
     });
@@ -792,10 +797,10 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
       await tx.delete(Delete.from("sources").key([SOURCE_ID]));
 
       expect({
-        clips: await rowCount(tx, "clips", col("id").eq(clipId)),
-        labels: await rowCount(tx, "labels", col("clip_id").eq(clipId)),
-        quarantine: await rowCount(tx, "data_quarantine", col("source_id").eq(SOURCE_ID)),
-        attribution: await rowCount(tx, "source_attribution", col("source_id").eq(SOURCE_ID)),
+        clips: await rowCount(tx, Query.table("clips").key([clipId])),
+        labels: await rowCount(tx, Query.table("labels").index("labels_clip_trick_uniq", KeyRange.eq([clipId]))),
+        quarantine: await rowCount(tx, Query.table("data_quarantine").index("data_quarantine_open_uniq", KeyRange.eq([SOURCE_ID]))),
+        attribution: await rowCount(tx, Query.table("source_attribution").key([SOURCE_ID])),
       }).toEqual({ clips: 0, labels: 0, quarantine: 0, attribution: 0 });
     });
   });
@@ -823,11 +828,11 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
       await tx.delete(Delete.from("users").key(["user-1"]));
 
       expect({
-        sessions: await rowCount(tx, "sessions", col("user_id").eq("user-1")),
-        consents: await rowCount(tx, "consents", col("user_id").eq("user-1")),
-        attribution: await rowCount(tx, "source_attribution", col("user_id").eq("user-1")),
-        reports: await rowCount(tx, "reports", col("reporter_user_id").eq("user-1")),
-        sources: await rowCount(tx, "sources", col("id").eq(SOURCE_ID)),
+        sessions: await rowCount(tx, Query.table("sessions").index("sessions_user_id_idx", KeyRange.eq(["user-1"]))),
+        consents: await rowCount(tx, Query.table("consents").range(KeyRange.eq(["user-1"]))),
+        attribution: await rowCount(tx, Query.table("source_attribution").index("source_attribution_user_id_idx", KeyRange.eq(["user-1"]))),
+        reports: await rowCount(tx, Query.table("reports").index("reports_status_idx", KeyRange.eq(["open"])).filter(col("reporter_user_id").eq("user-1"))),
+        sources: await rowCount(tx, Query.table("sources").key([SOURCE_ID])),
       }).toEqual({ sessions: 0, consents: 0, attribution: 0, reports: 0, sources: 1 });
     });
   });
@@ -870,8 +875,8 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
       });
       // Deleting the source cascades the membership rows; models stay.
       await tx.delete(Delete.from("sources").key([SOURCE_ID]));
-      expect(await rowCount(tx, "model_training_sources")).toBe(0);
-      expect(await rowCount(tx, "models", col("version").eq("trick-v1.3"))).toBe(1);
+      expect(await rowCount(tx, Query.table("model_training_sources").key([SOURCE_ID, "trick-v1.3"]))).toBe(0);
+      expect(await rowCount(tx, Query.table("models").index("models_version_key", KeyRange.eq(["trick-v1.3"])))).toBe(1);
     });
   });
 
@@ -899,7 +904,7 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
         constraint: PRIMARY,
       });
       await tx.delete(Delete.from("sources").key([SOURCE_ID]));
-      expect(await rowCount(tx, "model_training_source_pages")).toBe(0);
+      expect(await rowCount(tx, Query.table("model_training_source_pages").key(["trick-v1.3", DIGEST, SOURCE_ID]))).toBe(0);
     });
   });
 });

@@ -71,6 +71,7 @@ describe("schema", () => {
   test("the v1 taxonomy seed rows exist", async () => {
     const rows = await stack.db.query(
       Query.table("label_taxonomy")
+        .whole()
         .filter(col("taxonomy_version").eq(1))
         .orderBy(col("raw").asc())
         .columns(["raw", "canonical", "taxonomy_version"]),

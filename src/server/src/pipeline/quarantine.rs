@@ -149,7 +149,7 @@ async fn post_quarantine(state: Arc<AppState>, mut request: Request) -> Result<R
                         Insert::into("data_quarantine")
                             .set("source_id", id.as_str())
                             .set("reason", input_ref.reason.as_str())
-                            .set("metrics", Value::Json(input_ref.metrics.clone()))
+                            .set("metrics", Value::Json(input_ref.metrics.clone().into()))
                             .on_conflict_do_nothing_on("data_quarantine_open_uniq")
                             .returning(["id"]),
                     )

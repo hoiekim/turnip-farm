@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Insert, Query, Update, col, hours, now, type Uuid } from "@hoie/database-client";
+import { Insert, KeyRange, Query, Update, col, hours, now, type Uuid } from "@hoie/database-client";
 import { consented, randomSub, signIn, videoId } from "../harness/apple";
 import { randomGoogleSub, signInWithGoogle } from "../harness/google";
 import { GOOGLE_HOST } from "../harness/upstreams/google";
@@ -53,7 +53,9 @@ describe("account", () => {
     const clipIds = sourceIds.length
       ? ((
           await stack.db.query(
-            Query.table("clips").filter(col("source_id").inList(sourceIds)).columns(["id"]),
+            Query.table("clips")
+              .indexRanges("clips_source_id_idx", sourceIds.map((id) => KeyRange.eq([id])))
+              .columns(["id"]),
           )
         ).column("id") as Uuid[])
       : [];

@@ -64,7 +64,11 @@ pub async fn purge_expired_attribution(pool: &DbPool) -> Result<(), ApiError> {
     ))
     .await
     .map_err(db_error)?;
-    pool.delete(Delete::from("reports").filter(col("created_at").lt(now() - days(30))))
+    pool.delete(
+        Delete::from("reports")
+            .range(KeyRange::all())
+            .filter(col("created_at").lt(now() - days(30))),
+    )
         .await
         .map_err(db_error)?;
     let candidate_cutoff = now() - days(i64::from(LABEL_CANDIDATE_TTL_DAYS));

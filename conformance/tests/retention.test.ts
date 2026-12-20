@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Insert, Query, Update, col, days, hours, minutes, now } from "@hoie/database-client";
+import { Insert, KeyRange, Query, Update, col, days, hours, minutes, now } from "@hoie/database-client";
 import { randomSub, signIn, videoId } from "../harness/apple";
 import { subCalendarMonths } from "../harness/database";
 import { candidateHash, seedSession, seedSource } from "../harness/seed/contrib";
@@ -22,7 +22,9 @@ describe("retention", () => {
     });
     try {
       expect(await stack.db.count("reports")).toBe(1);
-      const remaining = await stack.db.queryOpt(Query.table("reports").columns(["reason"]));
+      const remaining = await stack.db.queryOpt(
+        Query.table("reports").index("reports_status_idx", KeyRange.eq(["open"])).columns(["reason"]),
+      );
       expect(remaining?.get("reason")).toBe("fresh");
     } finally {
       await stack.stop();
@@ -75,7 +77,11 @@ describe("retention", () => {
     try {
       expect(await stack.db.count("label_candidates")).toBe(1);
       expect(await stack.db.count("synonym_candidates")).toBe(1);
-      const remaining = await stack.db.queryOpt(Query.table("label_candidates").columns(["name"]));
+      const remaining = await stack.db.queryOpt(
+        Query.table("label_candidates")
+          .index("label_candidates_name_account_uniq", KeyRange.eq(["fresh-trick"]))
+          .columns(["name"]),
+      );
       expect(remaining?.get("name")).toBe("fresh-trick");
     } finally {
       await stack.stop();
@@ -93,7 +99,7 @@ describe("retention", () => {
         const two = await seedSource(s, await videoId(`retention-attr-${consented}`), { userId: second.userId });
         await s.db.update(
           Update.table("source_attribution")
-            .filter(col("source_id").inList([one.sourceId, two.sourceId]))
+            .keys([[one.sourceId], [two.sourceId]])
             .set("attributed_at", now().sub(days(31))),
         );
         await s.db.insert(Insert.into("consents").set("user_id", consented).set("disclosure_version", 3));
@@ -101,7 +107,9 @@ describe("retention", () => {
     });
     try {
       expect(await stack.db.count("source_attribution")).toBe(1);
-      const kept = await stack.db.queryOpt(Query.table("source_attribution").columns(["user_id"]));
+      const kept = await stack.db.queryOpt(
+        Query.table("source_attribution").index("source_attribution_user_id_idx", KeyRange.eq([consented])).columns(["user_id"]),
+      );
       expect(kept?.get("user_id")).toBe(consented);
     } finally {
       await stack.stop();
@@ -151,7 +159,7 @@ describe("retention", () => {
     });
     try {
       expect(await stack.db.count("admin_sessions")).toBe(1);
-      const live = await stack.db.queryOpt(Query.table("admin_sessions").columns(["auth_sub"]));
+      const live = await stack.db.queryOpt(Query.table("admin_sessions").whole().columns(["auth_sub"]));
       expect(live?.get("auth_sub")).toBe("sub-new");
     } finally {
       await stack.stop();

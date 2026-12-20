@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Insert, Query, Timestamp, col, hours, now } from "@hoie/database-client";
+import { Insert, KeyRange, Query, Timestamp, col, hours, now } from "@hoie/database-client";
 import { generateKeyPair, jwtVerify } from "jose";
 import { APP_BUNDLE_ID, APPLE_KEY_ID, APPLE_TEAM_ID, APPLE_ISSUER, getFarmAppleKey } from "../harness/config";
 import { nextAddress, randomSub, sha256Hex, signIn } from "../harness/apple";
@@ -125,7 +125,7 @@ describe("auth-apple", () => {
     expect(refreshToken).toBeInstanceOf(Uint8Array);
     expect((refreshToken as Uint8Array).byteLength).toBeGreaterThan(0);
     const session = await stack.db.queryOne(
-      Query.table("sessions").filter(col("user_id").eq(sub)).columns(["token_hash", "expires_at"]),
+      Query.table("sessions").index("sessions_user_id_idx", KeyRange.eq([sub])).columns(["token_hash", "expires_at"]),
     );
     expect(session.get("token_hash")).toBe(await sha256Hex(new TextEncoder().encode(sessionToken)));
     const expiresMs = (session.get("expires_at") as Timestamp).toDate().getTime() - Date.now();

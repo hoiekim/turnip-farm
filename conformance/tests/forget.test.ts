@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Insert, Query, Update, col, days, now } from "@hoie/database-client";
+import { Insert, KeyRange, Query, Update, col, days, now } from "@hoie/database-client";
 import { APP_BUNDLE_ID, APPLE_WEB_CLIENT_ID, GOOGLE_CLIENT_ID } from "../harness/config";
 import { nextAddress, randomSub, sha256Hex, signIn, videoId } from "../harness/apple";
 import { googleUserId, randomGoogleSub, signInWithGoogle } from "../harness/google";
@@ -85,7 +85,7 @@ describe("forget", () => {
   /** Which of `sourceIds` still have rows, a pose blob, a staged blob, clips. */
   const surviving = async (sourceIds: string[]) => {
     const rows = (
-      await stack.db.query(Query.table("sources").filter(col("id").inList(sourceIds)).columns(["id"]))
+      await stack.db.query(Query.table("sources").keys(sourceIds.map((id) => [id])).columns(["id"]))
     ).column("id") as string[];
     return sourceIds.map((id) => ({
       row: rows.includes(id),

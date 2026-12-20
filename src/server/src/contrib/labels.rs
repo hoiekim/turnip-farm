@@ -59,7 +59,11 @@ pub const EXPORT_PAGE_LIMIT: i64 = 10_000;
 /// row of its own, since the app lists it.
 pub async fn vocabulary(state: &AppState) -> Result<HashSet<String>, ApiError> {
     let rows = pool(state)
-        .query(Query::table("label_taxonomy").columns(["raw", "canonical"]))
+        .query(
+            Query::table("label_taxonomy")
+                .whole()
+                .columns(["raw", "canonical"]),
+        )
         .await
         .map_err(db_error)?;
     let mut vocab = HashSet::with_capacity(rows.len() * 2);
@@ -118,6 +122,7 @@ async fn current_mappings(state: &AppState) -> Result<Vec<Mapping>, ApiError> {
     let rows = pool(state)
         .query(
             Query::table("label_taxonomy")
+                .whole()
                 .columns(["raw", "canonical"])
                 .order_by(col("taxonomy_version").desc())
                 .order_by(col("raw").asc()),
@@ -548,6 +553,7 @@ async fn export_page(state: &AppState, cursor: Option<Cursor>) -> Response<Body>
             let tax_rows = tx
                 .query(
                     Query::table("label_taxonomy")
+                        .whole()
                         .columns(["raw", "canonical", "taxonomy_version"])
                         .order_by(col("taxonomy_version").asc())
                         .order_by(col("raw").asc()),
@@ -595,6 +601,7 @@ async fn export_page(state: &AppState, cursor: Option<Cursor>) -> Response<Body>
 
             let mut export_query = Query::table("sources")
                 .alias("s")
+                .range(KeyRange::all())
                 .filter(col("s.sha256").is_not_null())
                 .filter(not_quarantined.clone())
                 .join(
@@ -670,6 +677,7 @@ async fn export_page(state: &AppState, cursor: Option<Cursor>) -> Response<Body>
                 .query(
                     Query::table("sources")
                         .alias("s")
+                        .range(KeyRange::all())
                         .filter(col("s.sha256").is_not_null())
                         .filter(col("s.holdout").eq(false))
                         .filter(not_quarantined)

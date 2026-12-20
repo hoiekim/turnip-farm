@@ -626,7 +626,7 @@ export async function migrateFromPostgres(
     const pgRow = pgCountRows[0];
     sourceCounts[table] = Number(pgRow ? toInt(pgRow.n) : 0n);
 
-    const targetRow = await target.queryOne(Query.table(table).select("n", count()));
+    const targetRow = await target.queryOne(Query.table(table).whole().select("n", count()));
     targetCounts[table] = targetRow.int("n");
   }
 

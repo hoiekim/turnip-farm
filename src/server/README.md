@@ -2,7 +2,7 @@
 
 The farm's backend in Rust: the HTTP API (`docs/BACKEND_DESIGN.md` §7)
 against the `hoie-database` schema defined declaratively in
-`src/schema.rs` (`hoie-database-client` 0.1.4; 16 live tables plus the v1
+`src/schema.rs` (`hoie-database-client` 0.2.0; 16 live tables plus the v1
 `label_taxonomy` seed). The modules are listed in `src/lib.rs`;
 `src/bin/healthcheck.rs` is the image's `HEALTHCHECK` (`Dockerfile`).
 
@@ -17,7 +17,7 @@ DATABASE_URL=database://turnip:turnip@127.0.0.1:5454 \
 ```
 
 To run the database-backed Rust unit tests (`db.rs`, `clips.rs`
-concurrency, `worker.rs` ingest), start a local `hoie/database:0.1.4`
+concurrency, `worker.rs` ingest), start a local `hoie/database:0.2.0`
 server, create the `turnip` database, migrate it, and point
 `TEST_DATABASE_URL` at it (defaults to
 `database://turnip:turnip@127.0.0.1:5454` when unset; those tests skip if
@@ -26,7 +26,7 @@ no database is reachable, and CI fails if any skip):
 ```sh
 docker run -d --name turnip-db -p 127.0.0.1:5454:5454 \
   -e DATABASE_ADMIN_PASSWORD=turnip \
-  hoie/database:0.1.4
+  hoie/database:0.2.0
 docker exec -e DATABASE_PASSWORD=turnip turnip-db \
   database create --if-not-exists turnip
 DATABASE_URL=database://turnip:turnip@127.0.0.1:5454 \
