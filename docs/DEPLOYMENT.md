@@ -98,6 +98,11 @@ Keep them in a systemd `EnvironmentFile` (e.g.
 
 ## 3. hoie-database
 
+> **Upgrading from `0.1.x`:** Upgrade `hoie/database` to `0.2.0` **before**
+> deploying the `0.2.0` server image. `hoie/database:0.2.0` accepts protocol
+> versions 2..10, whereas `hoie/database:0.1.4` rejects protocol 10 from
+> `0.2.0` clients with `ProtocolMismatch`.
+
 1. Prepare the persistent data and backup directories (as root; the
    `hoie/database` container runs as uid `1000`, so `/var/lib/turnip-db`
    must be writable by uid `1000`) and start `hoie/database:0.2.0` bound to
