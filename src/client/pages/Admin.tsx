@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PosePlayer } from "../admin/PosePlayer";
 import {
   AdminError,
-  type AdminSource,
   type AdminSessionInfo,
+  type AdminSource,
   type HoldoutFilter,
+  exportLabelsJson,
   getSession,
+  getVocabulary,
   listSources,
   setHoldout,
   shortId,
@@ -13,22 +15,15 @@ import {
 import { CANONICAL_HZ, formatSeconds } from "../admin/pose";
 import { SynonymsConsole } from "../admin/Synonyms";
 
-// The maintainer's pages: the holdout at /admin (BACKEND_DESIGN.md
-// §1.2.28) and synonyms at /admin/synonyms (§1.2.29), over the §7.3 admin
-// endpoints. The maintainer signs in through the auth service (§7.1
-// "Admin"), which leaves an admin session cookie the endpoints check; a
-// page shows nothing until GET /api/admin/session answers. Neither shows a
-// contributor account id: the endpoints return none.
-
 export type AdminView = "holdouts" | "synonyms";
 
 const VIEWS: { view: AdminView; path: string; label: string; title: string; lead: string }[] = [
   {
     view: "holdouts",
     path: "/admin",
-    label: "Holdouts",
-    title: "Turnip — Holdouts",
-    lead: "The curated holdout: sources turnip-ml evaluates on and never trains on.",
+    label: "Pose Studio",
+    title: "Turnip — Pose Studio",
+    lead: "Browse sources, compare pose engines, inspect detection failures, label trick windows, and manage holdouts.",
   },
   {
     view: "synonyms",
@@ -39,92 +34,7 @@ const VIEWS: { view: AdminView; path: string; label: string; title: string; lead
   },
 ];
 
-const MARK_NOTE =
-  "Holdout should be footage of people who never contribute: turnip-ml evaluates on it and never trains on it.";
-const UNMARK_NOTE = "Unmarked, this source can be trained on again from turnip-ml's next export pull.";
-
-const FILTERS: { value: HoldoutFilter; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "false", label: "Not holdout" },
-  { value: "true", label: "Holdout only" },
-];
-
-function SourceRow({
-  source,
-  selected,
-  onPlay,
-  onSetHoldout,
-}: {
-  source: AdminSource;
-  selected: boolean;
-  onPlay: (source: AdminSource) => void;
-  onSetHoldout: (source: AdminSource, holdout: boolean) => Promise<void>;
-}) {
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const names = [...new Set(source.clips.flatMap((c) => c.names))];
-  const mark = !source.holdout;
-
-  const confirm = async () => {
-    setBusy(true);
-    try {
-      await onSetHoldout(source, mark);
-      setConfirming(false);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <li className={`source-row${selected ? " is-selected" : ""}`}>
-      <div className="source-main">
-        <code title={source.id}>{shortId(source.id)}</code>
-        {source.holdout && <span className="tag tag-holdout">holdout</span>}
-        {source.quarantined && <span className="tag tag-quarantine">quarantined</span>}
-        {!source.ingested && <span className="tag">not ingested</span>}
-      </div>
-      <div className="source-meta">
-        <span>Registered {new Date(source.created_at).toLocaleString()}</span>
-        {source.ingested && (
-          <span>
-            {source.ingested_at
-              ? `Ingested ${new Date(source.ingested_at).toLocaleString()}`
-              : "Ingested (time not recorded)"}
-          </span>
-        )}
-        <span>
-          {source.frame_count} frames · {formatSeconds(source.frame_count / CANONICAL_HZ)}
-        </span>
-        <span>
-          {source.clips.length} {source.clips.length === 1 ? "clip" : "clips"}
-          {names.length > 0 ? `: ${names.join(", ")}` : ""}
-        </span>
-      </div>
-      {confirming ? (
-        <div className="confirm">
-          <p>{mark ? MARK_NOTE : UNMARK_NOTE}</p>
-          <div className="source-actions">
-            <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void confirm()}>
-              {mark ? "Yes, mark as holdout" : "Yes, unmark"}
-            </button>
-            <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => setConfirming(false)}>
-              Cancel
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="source-actions">
-          <button className="btn btn-ghost" type="button" disabled={!source.ingested} onClick={() => onPlay(source)}>
-            {selected ? "Playing" : "Play pose"}
-          </button>
-          <button className="btn btn-ghost" type="button" onClick={() => setConfirming(true)}>
-            {mark ? "Mark as holdout" : "Unmark"}
-          </button>
-        </div>
-      )}
-    </li>
-  );
-}
+type QuickFilter = "all" | "holdout" | "multi-engine" | "has-drafts";
 
 interface Listing {
   sources: AdminSource[];
@@ -135,7 +45,6 @@ interface Listing {
 
 function useListing(filter: HoldoutFilter, onSignedOut: () => void) {
   const [listing, setListing] = useState<Listing>({ sources: [], cursor: null, state: "loading" });
-  // A newer load (a filter change, a reload) supersedes one in flight.
   const requestRef = useRef(0);
 
   const load = useCallback(
@@ -163,154 +72,279 @@ function useListing(filter: HoldoutFilter, onSignedOut: () => void) {
     void load(null);
   }, [load]);
 
-  const replace = (updated: AdminSource) =>
-    setListing((l) => ({
-      ...l,
-      sources: l.sources
-        .map((s) => (s.id === updated.id ? updated : s))
-        .filter((s) => filter === "all" || s.holdout === (filter === "true")),
-    }));
+  const replace = useCallback(
+    (updated: AdminSource) =>
+      setListing((l) => ({
+        ...l,
+        sources: l.sources
+          .map((s) => (s.id === updated.id ? updated : s))
+          .filter((s) => filter === "all" || s.holdout === (filter === "true")),
+      })),
+    [filter],
+  );
 
   return { listing, reload: () => load(null), more: () => load(listing.cursor), replace };
-}
-
-function SourceList({
-  listing,
-  empty,
-  selectedId,
-  onPlay,
-  onSetHoldout,
-  onMore,
-}: {
-  listing: Listing;
-  empty: string;
-  selectedId: string | null;
-  onPlay: (source: AdminSource) => void;
-  onSetHoldout: (source: AdminSource, holdout: boolean) => Promise<void>;
-  onMore: () => void;
-}) {
-  return (
-    <>
-      {listing.state === "error" && <p className="admin-error">{listing.message}</p>}
-      {listing.sources.length === 0 && listing.state === "ready" && <p className="dim">{empty}</p>}
-      <ul className="source-list">
-        {listing.sources.map((source) => (
-          <SourceRow
-            key={source.id}
-            source={source}
-            selected={source.id === selectedId}
-            onPlay={onPlay}
-            onSetHoldout={onSetHoldout}
-          />
-        ))}
-      </ul>
-      {listing.state === "loading" && <p>Loading…</p>}
-      {listing.cursor !== null && listing.state !== "loading" && (
-        <p>
-          <button className="btn btn-ghost" type="button" onClick={onMore}>
-            Load more
-          </button>
-        </p>
-      )}
-    </>
-  );
 }
 
 function SessionBar({ session }: { session: AdminSessionInfo }) {
   return (
     <form className="admin-session" method="post" action="/auth/logout">
       <span className="dim">Signed in as {session.username}</span>
-      <button className="btn btn-ghost" type="submit">
+      <button className="btn-sm" type="submit">
         Sign out
       </button>
     </form>
   );
 }
 
-function Console({ session, onSignedOut }: { session: AdminSessionInfo; onSignedOut: () => void }) {
-  const [filter, setFilter] = useState<HoldoutFilter>("all");
-  const [selected, setSelected] = useState<AdminSource | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const playerRef = useRef<HTMLElement>(null);
-  const selectedId = selected?.id;
-  useEffect(() => {
-    if (selectedId) playerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [selectedId]);
-  const holdouts = useListing("true", onSignedOut);
-  const browse = useListing(filter, onSignedOut);
+function downloadJson(filename: string, data: unknown) {
+  const blob = new Blob([JSON.stringify(data, null, 2) + "\n"], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
-  const onSetHoldout = async (source: AdminSource, holdout: boolean) => {
+function Console({ session, onSignedOut }: { session: AdminSessionInfo; onSignedOut: () => void }) {
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
+  const [search, setSearch] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [vocabulary, setVocabulary] = useState<string[]>([]);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyHoldout, setBusyHoldout] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  const serverFilter: HoldoutFilter = quickFilter === "holdout" ? "true" : "all";
+  const browse = useListing(serverFilter, onSignedOut);
+
+  useEffect(() => {
+    getVocabulary()
+      .then((v) => setVocabulary(v.vocabulary.map((e) => e.canonical)))
+      .catch(() => {});
+  }, []);
+
+  const filteredSources = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return browse.listing.sources.filter((s) => {
+      if (quickFilter === "multi-engine" && s.engines.length < 2) return false;
+      if (quickFilter === "has-drafts" && !s.eval_clips.some((c) => c.status === "draft")) return false;
+      if (!q) return true;
+      const haystack = [
+        s.label_name ?? "",
+        s.eval_group ?? "",
+        s.id,
+        ...s.engines,
+        ...s.clips.flatMap((c) => c.names),
+        ...s.eval_clips.flatMap((c) => c.names),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [browse.listing.sources, quickFilter, search]);
+
+  // Auto-select first ingested source so the stage is immediately usable.
+  useEffect(() => {
+    if (selectedId && filteredSources.some((s) => s.id === selectedId)) return;
+    const first = filteredSources.find((s) => s.ingested) ?? filteredSources[0] ?? null;
+    setSelectedId(first?.id ?? null);
+  }, [filteredSources, selectedId]);
+
+  const selected = filteredSources.find((s) => s.id === selectedId) ?? null;
+
+  const toggleHoldout = async (source: AdminSource) => {
     setActionError(null);
+    setBusyHoldout(true);
+    const nextHoldout = !source.holdout;
     try {
-      await setHoldout(source.id, holdout);
+      await setHoldout(source.id, nextHoldout);
+      browse.replace({ ...source, holdout: nextHoldout });
     } catch (err) {
       if (err instanceof AdminError && err.status === 401) onSignedOut();
       setActionError(err instanceof Error ? err.message : "The change failed.");
-      return;
+    } finally {
+      setBusyHoldout(false);
     }
-    const updated = { ...source, holdout };
-    browse.replace(updated);
-    if (selected?.id === source.id) setSelected(updated);
-    await holdouts.reload();
+  };
+
+  const handleExport = async (includeDrafts: boolean) => {
+    setActionError(null);
+    setExporting(true);
+    try {
+      const payload = await exportLabelsJson(includeDrafts);
+      downloadJson(includeDrafts ? "labels-with-drafts.json" : "labels.json", payload);
+    } catch (err) {
+      if (err instanceof AdminError && err.status === 401) onSignedOut();
+      setActionError(err instanceof Error ? err.message : "Export failed.");
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
-    <>
-      <SessionBar session={session} />
+    <div className="studio-shell">
+      <div className="studio-topbar">
+        <SessionBar session={session} />
+        <div className="studio-topbar-actions">
+          <button
+            type="button"
+            className="btn-sm btn-sm-primary"
+            disabled={exporting}
+            onClick={() => void handleExport(false)}
+          >
+            Export labels.json
+          </button>
+          <button
+            type="button"
+            className="btn-sm"
+            disabled={exporting}
+            onClick={() => void handleExport(true)}
+            title="Include unconfirmed draft windows"
+          >
+            Export w/ drafts
+          </button>
+        </div>
+      </div>
+
       {actionError && <p className="admin-error">{actionError}</p>}
 
-      <section>
-        <h2>Current holdouts</h2>
-        <SourceList
-          listing={holdouts.listing}
-          empty="No source is flagged as holdout. turnip-ml won't train until at least one is."
-          selectedId={selected?.id ?? null}
-          onPlay={setSelected}
-          onSetHoldout={onSetHoldout}
-          onMore={() => void holdouts.more()}
-        />
-      </section>
+      <div className="studio-layout">
+        {/* Left sidebar: fast searchable source browser */}
+        <aside className="studio-sidebar" aria-label="Sources">
+          <div className="sidebar-controls">
+            <input
+              type="search"
+              className="sidebar-search"
+              placeholder="Filter by name, id, trick, engine…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <div className="sidebar-filters">
+              {(
+                [
+                  ["all", "All"],
+                  ["holdout", "Holdout"],
+                  ["multi-engine", "Compare"],
+                  ["has-drafts", "Drafts"],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  className={`filter-pill${quickFilter === val ? " is-active" : ""}`}
+                  onClick={() => setQuickFilter(val)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
 
-      {selected && (
-        <section ref={playerRef}>
-          <h2>
-            Pose <code title={selected.id}>{shortId(selected.id)}</code>
-          </h2>
-          <PosePlayer source={selected} onSignedOut={onSignedOut} />
+          {browse.listing.state === "error" && <p className="admin-error">{browse.listing.message}</p>}
+          {filteredSources.length === 0 && browse.listing.state === "ready" && (
+            <p className="dim sidebar-empty">No sources match.</p>
+          )}
+
+          <ul className="studio-source-list">
+            {filteredSources.map((source) => {
+              const title = source.label_name ?? shortId(source.id);
+              const draftCount = source.eval_clips.filter((c) => c.status === "draft").length;
+              const confirmedCount = source.eval_clips.filter((c) => c.status === "confirmed").length;
+              return (
+                <li key={source.id}>
+                  <button
+                    type="button"
+                    className={`studio-source-item${source.id === selectedId ? " is-selected" : ""}`}
+                    onClick={() => setSelectedId(source.id)}
+                  >
+                    <div className="ssi-top">
+                      <span className="ssi-title" title={source.label_name ?? source.id}>
+                        {title}
+                      </span>
+                      <span className="ssi-dur">{formatSeconds(source.frame_count / CANONICAL_HZ)}</span>
+                    </div>
+                    <div className="ssi-tags">
+                      {source.holdout && <span className="mini-tag tag-holdout">holdout</span>}
+                      {source.engines.length > 1 && (
+                        <span className="mini-tag tag-engines">{source.engines.length} engines</span>
+                      )}
+                      {confirmedCount > 0 && (
+                        <span className="mini-tag tag-confirmed">{confirmedCount} ✓</span>
+                      )}
+                      {draftCount > 0 && <span className="mini-tag tag-draft">{draftCount} draft</span>}
+                      {source.clips.length > 0 && confirmedCount === 0 && draftCount === 0 && (
+                        <span className="mini-tag">{source.clips.length} clips</span>
+                      )}
+                      {!source.ingested && <span className="mini-tag">pending</span>}
+                    </div>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+
+          {browse.listing.state === "loading" && <p className="dim sidebar-empty">Loading…</p>}
+          {browse.listing.cursor !== null && browse.listing.state !== "loading" && (
+            <div className="sidebar-more">
+              <button className="btn-sm" type="button" onClick={() => void browse.more()}>
+                Load more sources
+              </button>
+            </div>
+          )}
+        </aside>
+
+        {/* Right main stage: Pose Studio */}
+        <section className="studio-main">
+          {!selected ? (
+            <div className="studio-empty">Select a source from the list to inspect its poses.</div>
+          ) : (
+            <>
+              <div className="studio-source-header">
+                <div>
+                  <h2 className="studio-source-title">
+                    {selected.label_name ?? <code>{shortId(selected.id)}</code>}
+                  </h2>
+                  <div className="studio-source-meta">
+                    <code title={selected.id}>{shortId(selected.id)}</code>
+                    {selected.eval_group && <span>· {selected.eval_group}</span>}
+                    <span>
+                      · {selected.frame_count} frames ({formatSeconds(selected.frame_count / CANONICAL_HZ)})
+                    </span>
+                    {selected.quarantined && <span className="mini-tag tag-quarantine">quarantined</span>}
+                  </div>
+                </div>
+                <div className="studio-source-actions">
+                  <button
+                    type="button"
+                    className={`btn-sm${selected.holdout ? " btn-sm-confirm" : ""}`}
+                    disabled={busyHoldout}
+                    onClick={() => void toggleHoldout(selected)}
+                  >
+                    {selected.holdout ? "✓ Holdout" : "Mark holdout"}
+                  </button>
+                </div>
+              </div>
+
+              {selected.ingested ? (
+                <PosePlayer
+                  source={selected}
+                  vocabulary={vocabulary}
+                  onSignedOut={onSignedOut}
+                  onSourceUpdated={browse.replace}
+                />
+              ) : (
+                <div className="studio-empty">This source has not been ingested yet.</div>
+              )}
+            </>
+          )}
         </section>
-      )}
-
-      <section>
-        <h2>Sources</h2>
-        <p className="dim">Newest first. Durations are at the canonical 10 Hz.</p>
-        <div className="filter-row" role="radiogroup" aria-label="Holdout filter">
-          {FILTERS.map((f) => (
-            <button
-              key={f.value}
-              type="button"
-              role="radio"
-              aria-checked={filter === f.value}
-              className={`btn ${filter === f.value ? "btn-primary" : "btn-ghost"}`}
-              onClick={() => setFilter(f.value)}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-        <SourceList
-          listing={browse.listing}
-          empty="No sources match."
-          selectedId={selected?.id ?? null}
-          onPlay={setSelected}
-          onSetHoldout={onSetHoldout}
-          onMore={() => void browse.more()}
-        />
-      </section>
-    </>
+      </div>
+    </div>
   );
 }
 
-// Why /auth/callback sent the browser back without a session (auth/admin.ts).
 const SIGN_IN_FAILURES: Record<string, string> = {
   failed: "The sign-in didn't complete. Try again.",
   unavailable: "The sign-in service is unreachable. Try again shortly.",
@@ -355,22 +389,26 @@ export function AdminPage({ view = "holdouts" }: { view?: AdminView }) {
   }, []);
 
   return (
-    <main className="page admin">
-      <div className="wrap">
-        <nav className="admin-nav" aria-label="Admin pages">
-          {VIEWS.map((v) => (
-            <a
-              key={v.view}
-              href={v.path}
-              className={`btn ${v.view === view ? "btn-primary" : "btn-ghost"}`}
-              aria-current={v.view === view ? "page" : undefined}
-            >
-              {v.label}
-            </a>
-          ))}
-        </nav>
-        <h1>{page.label}</h1>
-        <p className="lead">{page.lead}</p>
+    <main className={`page admin${view === "holdouts" ? " admin-studio" : ""}`}>
+      <div className={view === "holdouts" ? "wrap wrap-wide" : "wrap"}>
+        <div className="admin-header-row">
+          <div>
+            <nav className="admin-nav" aria-label="Admin pages">
+              {VIEWS.map((v) => (
+                <a
+                  key={v.view}
+                  href={v.path}
+                  className={`btn-sm ${v.view === view ? "btn-sm-primary" : ""}`}
+                  aria-current={v.view === view ? "page" : undefined}
+                >
+                  {v.label}
+                </a>
+              ))}
+            </nav>
+            <h1>{page.label}</h1>
+            <p className="lead">{page.lead}</p>
+          </div>
+        </div>
         {state.kind === "checking" && <p>Checking your session…</p>}
         {state.kind === "off" && <p>Admin sign-in isn't configured on this farm (the AUTH_* settings are unset).</p>}
         {state.kind === "error" && <p className="admin-error">{state.message}</p>}

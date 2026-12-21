@@ -2,7 +2,18 @@
 // built with the TKP1 encoder below (POSE_FORMAT.md).
 
 import { describe, expect, test } from "bun:test";
-import { CONFIDENCE_FLOOR, PoseError, advance, decodePose, formatSeconds, gapRuns, gunzipCapped, skeletonAt } from "./pose";
+import {
+  CONFIDENCE_FLOOR,
+  type Pose,
+  PoseError,
+  advance,
+  analyzeComparison,
+  decodePose,
+  formatSeconds,
+  gapRuns,
+  gunzipCapped,
+  skeletonAt,
+} from "./pose";
 import {
   CANONICAL_HZ,
   type DecodedTkp1,
@@ -131,4 +142,44 @@ describe("playback", () => {
     expect(formatSeconds(65.25)).toBe("1:05.3");
     expect(formatSeconds(59.96)).toBe("1:00.0");
   });
+
+  test("analyzeComparison classifies gap, unusable, inverted-drop, and leg-drop failures", () => {
+    const makePose = (frames: [number, number, number][][]): Pose => {
+      const values = new Float32Array(frames.length * 17 * 3);
+      const gaps: boolean[] = [];
+      frames.forEach((kps, fi) => {
+        let allZero = true;
+        for (let k = 0; k < 17; k++) {
+          const [x, y, c] = kps[k] ?? [0, 0, 0];
+          values[fi * 51 + k * 3] = x;
+          values[fi * 51 + k * 3 + 1] = y;
+          values[fi * 51 + k * 3 + 2] = c;
+          if (c !== 0) allZero = false;
+        }
+        gaps.push(allZero);
+      });
+      return { frameCount: frames.length, values, gaps };
+    };
+
+    const upright = (): [number, number, number][] =>
+      Array.from({ length: 17 }, (_, k) => [0.5, k < 11 ? 0.3 : 0.7, 0.9]);
+    const inverted = (): [number, number, number][] =>
+      Array.from({ length: 17 }, (_, k) => [0.5, k < 11 ? 0.7 : 0.3, 0.9]);
+    const noLegs = (): [number, number, number][] =>
+      Array.from({ length: 17 }, (_, k) => [0.5, k < 11 ? 0.3 : 0.7, k >= 13 ? 0.1 : 0.9]);
+    const gap = (): [number, number, number][] => Array.from({ length: 17 }, () => [0, 0, 0]);
+
+    const ref = makePose([upright(), upright(), inverted(), upright()]);
+    const base = makePose([upright(), gap(), gap(), noLegs()]);
+
+    const summary = analyzeComparison(base, ref);
+    expect(summary.frameCount).toBe(4);
+    expect(summary.refUsableCount).toBe(4);
+    expect(summary.baseUsableCount).toBe(2);
+    expect(summary.failures).toEqual([null, "gap", "inverted-drop", "leg-drop"]);
+    expect(summary.failureCount).toBe(3);
+    expect(summary.invertedDropCount).toBe(1);
+    expect(summary.runs).toEqual([{ start: 1, end: 4, kind: "inverted-drop" }]);
+  });
 });
+

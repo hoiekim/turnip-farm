@@ -9,6 +9,14 @@ export interface AdminClip {
   names: string[];
 }
 
+export interface AdminEvalClip {
+  id: string;
+  start_frame: number;
+  end_frame: number;
+  names: string[];
+  status: "draft" | "confirmed";
+}
+
 export interface AdminSource {
   id: string;
   created_at: string;
@@ -19,6 +27,10 @@ export interface AdminSource {
   holdout: boolean;
   quarantined: boolean;
   clips: AdminClip[];
+  label_name: string | null;
+  eval_group: string | null;
+  engines: string[];
+  eval_clips: AdminEvalClip[];
 }
 
 export interface SourcePage {
@@ -92,9 +104,29 @@ export async function setHoldout(sourceId: string, holdout: boolean): Promise<vo
   await call(holdout ? "PUT" : "DELETE", `/api/admin/sources/${sourceId}/holdout`);
 }
 
-export async function fetchPoseBlob(sourceId: string): Promise<Uint8Array<ArrayBuffer>> {
-  const res = await call("GET", `/api/admin/sources/${sourceId}/pose`);
+export async function fetchPoseBlob(sourceId: string, engine?: string): Promise<Uint8Array<ArrayBuffer>> {
+  const qs = engine ? `?${new URLSearchParams({ engine })}` : "";
+  const res = await call("GET", `/api/admin/sources/${sourceId}/pose${qs}`);
   return new Uint8Array(await res.arrayBuffer());
+}
+
+export async function saveEvalClips(
+  sourceId: string,
+  evalClips: Omit<AdminEvalClip, "id">[],
+  meta?: { label_name?: string; eval_group?: string },
+): Promise<{ source_id: string; eval_clips: AdminEvalClip[] }> {
+  const res = await call("PUT", `/api/admin/sources/${sourceId}/eval-clips`, {
+    eval_clips: evalClips,
+    ...(meta?.label_name ? { label_name: meta.label_name } : {}),
+    ...(meta?.eval_group ? { eval_group: meta.eval_group } : {}),
+  });
+  return (await res.json()) as { source_id: string; eval_clips: AdminEvalClip[] };
+}
+
+export async function exportLabelsJson(includeDrafts = false): Promise<unknown> {
+  const qs = includeDrafts ? "?include_drafts=true" : "";
+  const res = await call("GET", `/api/admin/labels-export${qs}`);
+  return (await res.json()) as unknown;
 }
 
 /** The first 12 hex characters of a video id. */

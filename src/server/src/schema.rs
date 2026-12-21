@@ -364,6 +364,63 @@ pub fn tables() -> Vec<TableDef> {
         .index(IndexDef::new("admin_sessions_expires_at_idx").on(["expires_at"]))
         .check("admin_sessions_token_hash_hex", is_hex64("token_hash"));
 
+    let source_poses = TableDef::new("source_poses")
+        .column(ColumnDef::new("source_id", Type::Text))
+        .column(ColumnDef::new("engine", Type::Text))
+        .column(ColumnDef::new("r2_key", Type::Text))
+        .column(ColumnDef::new("sha256", Type::Text))
+        .column(ColumnDef::new("frame_count", Type::Int))
+        .column(ColumnDef::new("sample_rate", Type::Float))
+        .column(ColumnDef::new("created_at", Type::Timestamp).default_now())
+        .primary_key(["source_id", "engine"])
+        .index(IndexDef::new("source_poses_source_id_idx").on(["source_id"]))
+        .foreign_key(["source_id"], "sources", OnDelete::Cascade)
+        .check(
+            "source_poses_engine_check",
+            is_trimmed_nonempty("engine").and(col("engine").length().le(64)),
+        )
+        .check("source_poses_sha_hex", is_hex64("sha256"))
+        .check("source_poses_frame_count_check", col("frame_count").gt(0));
+
+    let source_eval_meta = TableDef::new("source_eval_meta")
+        .column(ColumnDef::new("source_id", Type::Text))
+        .column(ColumnDef::new("label_name", Type::Text))
+        .column(ColumnDef::new("eval_group", Type::Text))
+        .column(ColumnDef::new("updated_at", Type::Timestamp).default_now())
+        .primary_key(["source_id"])
+        .foreign_key(["source_id"], "sources", OnDelete::Cascade)
+        .check(
+            "source_eval_meta_label_name_check",
+            is_trimmed_nonempty("label_name").and(col("label_name").length().le(256)),
+        )
+        .check(
+            "source_eval_meta_eval_group_check",
+            is_trimmed_nonempty("eval_group").and(col("eval_group").length().le(64)),
+        );
+
+    let eval_draft_clips = TableDef::new("eval_draft_clips")
+        .column(ColumnDef::new("id", Type::Uuid).default_random_uuid())
+        .column(ColumnDef::new("source_id", Type::Text))
+        .column(ColumnDef::new("start_frame", Type::Int))
+        .column(ColumnDef::new("end_frame", Type::Int))
+        .column(
+            ColumnDef::new("names", Type::list(Type::Text)).default(Value::List(Vec::new())),
+        )
+        .column(ColumnDef::new("status", Type::Text).default("draft"))
+        .column(ColumnDef::new("updated_at", Type::Timestamp).default_now())
+        .primary_key(["id"])
+        .index(IndexDef::new("eval_draft_clips_source_id_idx").on(["source_id"]))
+        .foreign_key(["source_id"], "sources", OnDelete::Cascade)
+        .check("eval_draft_clips_start_frame_check", col("start_frame").ge(0))
+        .check(
+            "eval_draft_clips_frame_order",
+            col("end_frame").gt(col("start_frame")),
+        )
+        .check(
+            "eval_draft_clips_status_check",
+            col("status").in_list(text_list(&["draft", "confirmed"])),
+        );
+
     vec![
         users,
         sessions,
@@ -381,6 +438,9 @@ pub fn tables() -> Vec<TableDef> {
         data_quarantine,
         reports,
         admin_sessions,
+        source_poses,
+        source_eval_meta,
+        eval_draft_clips,
     ]
 }
 

@@ -472,6 +472,20 @@ pub fn routes() -> Vec<Route> {
                 crate::pipeline::admin::handle_post_admin_merge(state, request).await
             }),
         },
+        Route {
+            method: Method::PUT,
+            pattern: &["api", "admin", "sources", ":id", "eval-clips"],
+            handler: handler(|state, request| async move {
+                crate::pipeline::admin::handle_put_admin_eval_clips(state, request).await
+            }),
+        },
+        Route {
+            method: Method::GET,
+            pattern: &["api", "admin", "labels-export"],
+            handler: handler(|state, request| async move {
+                crate::pipeline::admin::handle_get_admin_labels_export(state, request).await
+            }),
+        },
     ]
 }
 

@@ -317,6 +317,15 @@ struct AdminClip {
 }
 
 #[derive(Debug, Clone, Serialize)]
+struct AdminEvalClip {
+    id: String,
+    start_frame: i32,
+    end_frame: i32,
+    names: Vec<String>,
+    status: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 struct AdminSource {
     id: String,
     created_at: String,
@@ -327,6 +336,10 @@ struct AdminSource {
     holdout: bool,
     quarantined: bool,
     clips: Vec<AdminClip>,
+    label_name: Option<String>,
+    eval_group: Option<String>,
+    engines: Vec<String>,
+    eval_clips: Vec<AdminEvalClip>,
 }
 
 /// `GET /api/admin/sources?holdout=all|true|false&cursor=<opaque>`
@@ -499,6 +512,71 @@ async fn list_admin_sources(
                 quarantined_ids.insert(row.get("source_id")?);
             }
 
+            let pose_rows = tx
+                .query(
+                    Query::table("source_poses")
+                        .index_ranges(
+                            "source_poses_source_id_idx",
+                            source_ids.iter().map(|id| KeyRange::eq([id.as_str()])),
+                        )
+                        .columns(["source_id", "engine"]),
+                )
+                .await?;
+            let mut engines_by_source: HashMap<String, BTreeSet<String>> = HashMap::new();
+            for row in pose_rows {
+                let source_id: String = row.get("source_id")?;
+                let engine: String = row.get("engine")?;
+                engines_by_source.entry(source_id).or_default().insert(engine);
+            }
+
+            let meta_rows = tx
+                .query(
+                    Query::table("source_eval_meta")
+                        .keys(source_ids.iter().map(|id| [id.as_str()]))
+                        .columns(["source_id", "label_name", "eval_group"]),
+                )
+                .await?;
+            let mut meta_by_source: HashMap<String, (String, String)> = HashMap::new();
+            for row in meta_rows {
+                let source_id: String = row.get("source_id")?;
+                let label_name: String = row.get("label_name")?;
+                let eval_group: String = row.get("eval_group")?;
+                meta_by_source.insert(source_id, (label_name, eval_group));
+            }
+
+            let eval_clip_rows = tx
+                .query(
+                    Query::table("eval_draft_clips")
+                        .index_ranges(
+                            "eval_draft_clips_source_id_idx",
+                            source_ids.iter().map(|id| KeyRange::eq([id.as_str()])),
+                        )
+                        .columns(["id", "source_id", "start_frame", "end_frame", "names", "status"])
+                        .order_by(col("start_frame"))
+                        .order_by(col("end_frame"))
+                        .order_by(col("id")),
+                )
+                .await?;
+            let mut eval_clips_by_source: HashMap<String, Vec<AdminEvalClip>> = HashMap::new();
+            for row in eval_clip_rows {
+                let id: Uuid = row.get("id")?;
+                let source_id: String = row.get("source_id")?;
+                let start_frame: i32 = row.get("start_frame")?;
+                let end_frame: i32 = row.get("end_frame")?;
+                let names: Vec<String> = row.get("names")?;
+                let status: String = row.get("status")?;
+                eval_clips_by_source
+                    .entry(source_id)
+                    .or_default()
+                    .push(AdminEvalClip {
+                        id: id.to_string(),
+                        start_frame,
+                        end_frame,
+                        names,
+                        status,
+                    });
+            }
+
             let mut sources: Vec<AdminSource> = Vec::with_capacity(page_rows.len());
             for row in page_rows {
                 let id: String = row.get("id")?;
@@ -508,6 +586,15 @@ async fn list_admin_sources(
                 let sha256: Option<String> = row.get("sha256")?;
                 let quarantined = quarantined_ids.contains(&id);
                 let clips = clips_by_source.remove(&id).unwrap_or_default();
+                let engines = engines_by_source
+                    .remove(&id)
+                    .map(|set| set.into_iter().collect())
+                    .unwrap_or_default();
+                let (label_name, eval_group) = match meta_by_source.remove(&id) {
+                    Some((ln, eg)) => (Some(ln), Some(eg)),
+                    None => (None, None),
+                };
+                let eval_clips = eval_clips_by_source.remove(&id).unwrap_or_default();
                 sources.push(AdminSource {
                     id,
                     created_at: format_timestamp_us(created_at),
@@ -522,6 +609,10 @@ async fn list_admin_sources(
                     holdout: row.get("holdout")?,
                     quarantined,
                     clips,
+                    label_name,
+                    eval_group,
+                    engines,
+                    eval_clips,
                 });
             }
             Ok((sources, has_more))
@@ -623,26 +714,53 @@ async fn get_admin_source_pose(
     if !is_video_id(&source_id) {
         return Err(ApiError::new(ErrorCode::NotFound, "Not found"));
     }
-    let source = state
-        .pool
-        .query_opt(
-            Query::table("sources")
-                .key([source_id.as_str()])
-                .columns(["r2_key", "sha256"]),
-        )
-        .await
-        .map_err(db_error)?;
-    let Some(source) = source else {
-        return Err(ApiError::new(ErrorCode::NotFound, "Not found"));
+    let engine = crate::pipeline::query_param(&request, "engine")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let r2_key: String = if let Some(engine_name) = engine {
+        if engine_name.len() > 64 {
+            return Err(ApiError::with_details(
+                ErrorCode::ValidationError,
+                "engine must be at most 64 characters",
+                serde_json::json!({ "field": "engine" }),
+            ));
+        }
+        let pose_row = state
+            .pool
+            .query_opt(
+                Query::table("source_poses")
+                    .key([source_id.as_str(), engine_name.as_str()])
+                    .columns(["r2_key"]),
+            )
+            .await
+            .map_err(db_error)?;
+        let Some(pose_row) = pose_row else {
+            return Err(ApiError::new(ErrorCode::NotFound, "Not found"));
+        };
+        pose_row.get("r2_key").map_err(db_error)?
+    } else {
+        let source = state
+            .pool
+            .query_opt(
+                Query::table("sources")
+                    .key([source_id.as_str()])
+                    .columns(["r2_key", "sha256"]),
+            )
+            .await
+            .map_err(db_error)?;
+        let Some(source) = source else {
+            return Err(ApiError::new(ErrorCode::NotFound, "Not found"));
+        };
+        let sha256: Option<String> = source.get("sha256").map_err(db_error)?;
+        if sha256.is_none() {
+            return Err(ApiError::new(
+                ErrorCode::BlobMissing,
+                "The pose blob is not ingested yet",
+            ));
+        }
+        source.get("r2_key").map_err(db_error)?
     };
-    let sha256: Option<String> = source.get("sha256").map_err(db_error)?;
-    if sha256.is_none() {
-        return Err(ApiError::new(
-            ErrorCode::BlobMissing,
-            "The pose blob is not ingested yet",
-        ));
-    }
-    let r2_key: String = source.get("r2_key").map_err(db_error)?;
     let stream = match r2_client(&state)
         .get_stream(&r2_key, Some(MAX_CANONICAL_BLOB_BYTES))
         .await
@@ -1124,6 +1242,425 @@ async fn post_admin_merge(
     Ok(json_response_headers(
         http::StatusCode::OK,
         body,
+        &[crate::pipeline::NO_STORE],
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// PUT /api/admin/sources/:id/eval-clips
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+struct ParsedEvalClipInput {
+    start_frame: i32,
+    end_frame: i32,
+    names: Vec<String>,
+    status: String,
+}
+
+#[derive(Debug, Clone)]
+struct ParsedEvalClipsRequest {
+    clips: Vec<ParsedEvalClipInput>,
+    label_name: Option<String>,
+    eval_group: Option<String>,
+}
+
+fn parse_eval_clips_body(body: &serde_json::Value) -> Result<ParsedEvalClipsRequest, ApiError> {
+    let clips_arr = body
+        .get("eval_clips")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            ApiError::with_details(
+                ErrorCode::ValidationError,
+                "eval_clips must be an array",
+                serde_json::json!({ "field": "eval_clips" }),
+            )
+        })?;
+    if clips_arr.len() > 500 {
+        return Err(ApiError::with_details(
+            ErrorCode::ValidationError,
+            "eval_clips may contain at most 500 items",
+            serde_json::json!({ "field": "eval_clips" }),
+        ));
+    }
+    let mut parsed = Vec::with_capacity(clips_arr.len());
+    for item in clips_arr {
+        let start_frame = item
+            .get("start_frame")
+            .and_then(|v| v.as_i64())
+            .and_then(|v| i32::try_from(v).ok())
+            .ok_or_else(|| {
+                ApiError::with_details(
+                    ErrorCode::ValidationError,
+                    "start_frame must be an integer",
+                    serde_json::json!({ "field": "start_frame" }),
+                )
+            })?;
+        let end_frame = item
+            .get("end_frame")
+            .and_then(|v| v.as_i64())
+            .and_then(|v| i32::try_from(v).ok())
+            .ok_or_else(|| {
+                ApiError::with_details(
+                    ErrorCode::ValidationError,
+                    "end_frame must be an integer",
+                    serde_json::json!({ "field": "end_frame" }),
+                )
+            })?;
+        if start_frame < 0 || end_frame <= start_frame {
+            return Err(ApiError::with_details(
+                ErrorCode::ValidationError,
+                "start_frame must be >= 0 and end_frame must be > start_frame",
+                serde_json::json!({ "field": "eval_clips" }),
+            ));
+        }
+        let status = item
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("confirmed");
+        if status != "draft" && status != "confirmed" {
+            return Err(ApiError::with_details(
+                ErrorCode::ValidationError,
+                "status must be draft or confirmed",
+                serde_json::json!({ "field": "status" }),
+            ));
+        }
+        let names_arr = item
+            .get("names")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| {
+                ApiError::with_details(
+                    ErrorCode::ValidationError,
+                    "names must be an array of strings",
+                    serde_json::json!({ "field": "names" }),
+                )
+            })?;
+        let mut seen = BTreeSet::new();
+        for name_val in names_arr {
+            let Some(raw) = name_val.as_str() else {
+                return Err(ApiError::with_details(
+                    ErrorCode::ValidationError,
+                    "each name must be a string",
+                    serde_json::json!({ "field": "names" }),
+                ));
+            };
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.len() > MAX_CANDIDATE_LENGTH {
+                return Err(ApiError::with_details(
+                    ErrorCode::ValidationError,
+                    "each name must be 1 to 64 characters after trimming",
+                    serde_json::json!({ "field": "names" }),
+                ));
+            }
+            seen.insert(trimmed.to_string());
+        }
+        parsed.push(ParsedEvalClipInput {
+            start_frame,
+            end_frame,
+            names: seen.into_iter().collect(),
+            status: status.to_string(),
+        });
+    }
+    let label_name = match body.get("label_name") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() || trimmed.len() > 256 {
+                return Err(ApiError::with_details(
+                    ErrorCode::ValidationError,
+                    "label_name must be 1 to 256 characters",
+                    serde_json::json!({ "field": "label_name" }),
+                ));
+            }
+            Some(trimmed.to_string())
+        }
+        _ => {
+            return Err(ApiError::with_details(
+                ErrorCode::ValidationError,
+                "label_name must be a string",
+                serde_json::json!({ "field": "label_name" }),
+            ));
+        }
+    };
+    let eval_group = match body.get("eval_group") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() || trimmed.len() > 64 {
+                return Err(ApiError::with_details(
+                    ErrorCode::ValidationError,
+                    "eval_group must be 1 to 64 characters",
+                    serde_json::json!({ "field": "eval_group" }),
+                ));
+            }
+            Some(trimmed.to_string())
+        }
+        _ => {
+            return Err(ApiError::with_details(
+                ErrorCode::ValidationError,
+                "eval_group must be a string",
+                serde_json::json!({ "field": "eval_group" }),
+            ));
+        }
+    };
+    Ok(ParsedEvalClipsRequest {
+        clips: parsed,
+        label_name,
+        eval_group,
+    })
+}
+
+/// `PUT /api/admin/sources/:id/eval-clips` — replace a source's draft/confirmed
+/// evaluation trick windows and optional eval metadata in one transaction.
+pub async fn handle_put_admin_eval_clips(
+    state: Arc<AppState>,
+    request: Request,
+) -> Response<Body> {
+    if let Err(response) = require_admin(&state, &request).await {
+        return response;
+    }
+    run_handler(put_admin_eval_clips(state, request)).await
+}
+
+async fn put_admin_eval_clips(
+    state: Arc<AppState>,
+    mut request: Request,
+) -> Result<Response<Body>, BodyError> {
+    let source_id = request.params.get("id").cloned().unwrap_or_default();
+    if !is_video_id(&source_id) {
+        return Err(BodyError::Api(ApiError::new(
+            ErrorCode::NotFound,
+            "Not found",
+        )));
+    }
+    let cap = body_cap_for(&request.method, &request.path);
+    let body = read_json_body(&mut request, cap).await?;
+    let ParsedEvalClipsRequest {
+        clips,
+        label_name,
+        eval_group,
+    } = parse_eval_clips_body(&body)?;
+    let source_id_tx = source_id.clone();
+
+    let saved = state
+        .pool
+        .exclusive(|tx| async move {
+            let Some(source_row) = tx
+                .query_opt(
+                    Query::table("sources")
+                        .key([source_id_tx.as_str()])
+                        .columns(["frame_count"]),
+                )
+                .await?
+            else {
+                return Err(TxError::Api(ApiError::new(
+                    ErrorCode::NotFound,
+                    "Not found",
+                )));
+            };
+            let frame_count: i32 = source_row.get("frame_count")?;
+            for clip in &clips {
+                if clip.end_frame > frame_count {
+                    return Err(TxError::Api(ApiError::with_details(
+                        ErrorCode::ValidationError,
+                        format!("end_frame exceeds source frame_count ({frame_count})"),
+                        serde_json::json!({ "field": "end_frame" }),
+                    )));
+                }
+            }
+
+            if let (Some(ln), Some(eg)) = (label_name, eval_group) {
+                tx.delete(
+                    Delete::from("source_eval_meta")
+                        .filter(col("source_id").eq(source_id_tx.as_str())),
+                )
+                .await?;
+                tx.insert(
+                    Insert::into("source_eval_meta")
+                        .set("source_id", source_id_tx.as_str())
+                        .set("label_name", ln.as_str())
+                        .set("eval_group", eg.as_str()),
+                )
+                .await?;
+            }
+
+            tx.delete(
+                Delete::from("eval_draft_clips")
+                    .filter(col("source_id").eq(source_id_tx.as_str())),
+            )
+            .await?;
+
+            let mut out = Vec::with_capacity(clips.len());
+            for clip in clips {
+                let name_values = Value::List(
+                    clip.names
+                        .iter()
+                        .map(|n| Value::from(n.as_str()))
+                        .collect(),
+                );
+                let inserted = tx
+                    .insert(
+                        Insert::into("eval_draft_clips")
+                            .set("source_id", source_id_tx.as_str())
+                            .set("start_frame", clip.start_frame)
+                            .set("end_frame", clip.end_frame)
+                            .set("names", name_values)
+                            .set("status", clip.status.as_str())
+                            .returning(["id"]),
+                    )
+                    .await?;
+                let id: Uuid = inserted
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| TxError::Api(internal("insert eval_draft_clips returned no row")))?
+                    .get("id")?;
+                out.push(AdminEvalClip {
+                    id: id.to_string(),
+                    start_frame: clip.start_frame,
+                    end_frame: clip.end_frame,
+                    names: clip.names,
+                    status: clip.status,
+                });
+            }
+            out.sort_by_key(|c| (c.start_frame, c.end_frame));
+            Ok::<_, TxError>(out)
+        })
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(json_response_headers(
+        http::StatusCode::OK,
+        serde_json::json!({
+            "source_id": source_id,
+            "eval_clips": saved,
+        }),
+        &[crate::pipeline::NO_STORE],
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/admin/labels-export
+// ---------------------------------------------------------------------------
+
+/// `GET /api/admin/labels-export?include_drafts=false|true` — exports the
+/// `labels.json` format consumed by `TrickDetectionEvaluationTests` and
+/// `PoseModels/spike/report_spike.py`.
+pub async fn handle_get_admin_labels_export(
+    state: Arc<AppState>,
+    request: Request,
+) -> Response<Body> {
+    if let Err(response) = require_admin(&state, &request).await {
+        return response;
+    }
+    run_handler(get_admin_labels_export(state, request)).await
+}
+
+async fn get_admin_labels_export(
+    state: Arc<AppState>,
+    request: Request,
+) -> Result<Response<Body>, ApiError> {
+    let include_drafts = match crate::pipeline::query_param(&request, "include_drafts") {
+        None => false,
+        Some(v) if v == "true" => true,
+        Some(v) if v == "false" => false,
+        Some(_) => {
+            return Err(ApiError::with_details(
+                ErrorCode::ValidationError,
+                "include_drafts must be true or false",
+                serde_json::json!({ "field": "include_drafts" }),
+            ));
+        }
+    };
+
+    let exported = state
+        .pool
+        .read(|tx| async move {
+            let meta_rows = tx
+                .query(
+                    Query::table("source_eval_meta")
+                        .columns(["source_id", "label_name", "eval_group"])
+                        .order_by(col("label_name")),
+                )
+                .await?;
+            let mut source_ids: Vec<String> = Vec::with_capacity(meta_rows.len());
+            let mut metas: Vec<(String, String, String)> = Vec::with_capacity(meta_rows.len());
+            for row in meta_rows {
+                let source_id: String = row.get("source_id")?;
+                let label_name: String = row.get("label_name")?;
+                let eval_group: String = row.get("eval_group")?;
+                source_ids.push(source_id.clone());
+                metas.push((source_id, label_name, eval_group));
+            }
+            if source_ids.is_empty() {
+                return Ok::<_, DbError>(Vec::new());
+            }
+
+            let source_rows = tx
+                .query(
+                    Query::table("sources")
+                        .keys(source_ids.iter().map(|id| [id.as_str()]))
+                        .columns(["id", "sample_rate"]),
+                )
+                .await?;
+            let mut rates: HashMap<String, f64> = HashMap::new();
+            for row in source_rows {
+                let id: String = row.get("id")?;
+                let sr: f64 = row.get("sample_rate")?;
+                rates.insert(id, if sr > 0.0 { sr } else { 10.0 });
+            }
+
+            let clip_rows = tx
+                .query(
+                    Query::table("eval_draft_clips")
+                        .index_ranges(
+                            "eval_draft_clips_source_id_idx",
+                            source_ids.iter().map(|id| KeyRange::eq([id.as_str()])),
+                        )
+                        .columns(["source_id", "start_frame", "end_frame", "names", "status"])
+                        .order_by(col("start_frame"))
+                        .order_by(col("end_frame")),
+                )
+                .await?;
+            let mut tricks_by_source: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
+            for row in clip_rows {
+                let status: String = row.get("status")?;
+                if !include_drafts && status != "confirmed" {
+                    continue;
+                }
+                let source_id: String = row.get("source_id")?;
+                let start_frame: i32 = row.get("start_frame")?;
+                let end_frame: i32 = row.get("end_frame")?;
+                let names: Vec<String> = row.get("names")?;
+                let hz = *rates.get(&source_id).unwrap_or(&10.0);
+                let start_s = ((start_frame as f64 / hz) * 100.0).round() / 100.0;
+                let end_s = ((end_frame as f64 / hz) * 100.0).round() / 100.0;
+                let mut obj = serde_json::json!({
+                    "window": [start_s, end_s],
+                    "names": names,
+                });
+                if status == "draft" {
+                    obj["draft"] = serde_json::json!(true);
+                }
+                tricks_by_source.entry(source_id).or_default().push(obj);
+            }
+
+            let mut out = Vec::with_capacity(metas.len());
+            for (source_id, label_name, eval_group) in metas {
+                let tricks = tricks_by_source.remove(&source_id).unwrap_or_default();
+                out.push(serde_json::json!({
+                    "video": label_name,
+                    "group": eval_group,
+                    "tricks": tricks,
+                }));
+            }
+            Ok(out)
+        })
+        .await
+        .map_err(db_error)?;
+
+    Ok(json_response_headers(
+        http::StatusCode::OK,
+        serde_json::json!({ "clips": exported }),
         &[crate::pipeline::NO_STORE],
     ))
 }

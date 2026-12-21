@@ -144,3 +144,138 @@ export function gapRuns(gaps: boolean[]): [number, number][] {
   if (start >= 0) runs.push([start, gaps.length]);
   return runs;
 }
+
+export const USABLE_MIN_JOINTS = 6;
+
+export type FailureKind = "gap" | "unusable" | "inverted-drop" | "leg-drop";
+
+export interface FailureRun {
+  start: number;
+  end: number;
+  kind: FailureKind;
+}
+
+export interface ComparisonSummary {
+  frameCount: number;
+  baseUsableCount: number;
+  refUsableCount: number;
+  failures: (FailureKind | null)[];
+  runs: FailureRun[];
+  failureCount: number;
+  invertedDropCount: number;
+}
+
+/** Number of keypoints strictly above the confidence floor (float32 match). */
+export function visibleJointCount(pose: Pose, frame: number, floor = CONFIDENCE_FLOOR): number {
+  if (pose.gaps[frame] !== false) return 0;
+  const base = frame * TKP1_KEYPOINT_COUNT * 3;
+  const fFloor = Math.fround(floor);
+  let count = 0;
+  for (let k = 0; k < TKP1_KEYPOINT_COUNT; k++) {
+    if (pose.values[base + k * 3 + 2]! > fFloor) count++;
+  }
+  return count;
+}
+
+/** Whether a frame has a usable pose (>= 6 joints above floor). */
+export function isUsablePose(pose: Pose, frame: number, floor = CONFIDENCE_FLOOR): boolean {
+  return visibleJointCount(pose, frame, floor) >= USABLE_MIN_JOINTS;
+}
+
+/** Whether the torso is inverted (hips above shoulders; y increases downward). */
+export function isInvertedPose(pose: Pose, frame: number, floor = CONFIDENCE_FLOOR): boolean {
+  if (pose.gaps[frame] !== false) return false;
+  const base = frame * TKP1_KEYPOINT_COUNT * 3;
+  const fFloor = Math.fround(floor);
+  const vis = (k: number) => pose.values[base + k * 3 + 2]! > fFloor;
+  if (!vis(5) || !vis(6) || !vis(11) || !vis(12)) return false;
+  const shY = 0.5 * (pose.values[base + 5 * 3 + 1]! + pose.values[base + 6 * 3 + 1]!);
+  const hipY = 0.5 * (pose.values[base + 11 * 3 + 1]! + pose.values[base + 12 * 3 + 1]!);
+  return hipY < shY + 0.01;
+}
+
+/**
+ * Classifies how `basePose` (e.g. MoveNet) failed on `frame` compared to
+ * `refPose` (e.g. RTMPose). Returns null if `basePose` did not fail relative to `refPose`.
+ */
+export function classifyFrameFailure(
+  basePose: Pose,
+  refPose: Pose,
+  frame: number,
+  floor = CONFIDENCE_FLOOR,
+): FailureKind | null {
+  if (!isUsablePose(refPose, frame, floor)) return null;
+  const baseUsable = isUsablePose(basePose, frame, floor);
+  const refInverted = isInvertedPose(refPose, frame, floor);
+  if (!baseUsable) {
+    if (refInverted) return "inverted-drop";
+    return basePose.gaps[frame] !== false ? "gap" : "unusable";
+  }
+  // Base is usable, but check if it dropped legs (knees/ankles 13-16) that ref saw.
+  const fFloor = Math.fround(floor);
+  const bBase = frame * TKP1_KEYPOINT_COUNT * 3;
+  const rBase = frame * TKP1_KEYPOINT_COUNT * 3;
+  let refLegs = 0;
+  let baseLegs = 0;
+  for (const k of [13, 14, 15, 16]) {
+    if (refPose.values[rBase + k * 3 + 2]! > fFloor) refLegs++;
+    if (basePose.values[bBase + k * 3 + 2]! > fFloor) baseLegs++;
+  }
+  if (refLegs >= 3 && baseLegs <= 1) {
+    return refInverted ? "inverted-drop" : "leg-drop";
+  }
+  return null;
+}
+
+/** Computes frame-by-frame failure diagnostics and contiguous failure runs. */
+export function analyzeComparison(
+  basePose: Pose,
+  refPose: Pose,
+  floor = CONFIDENCE_FLOOR,
+): ComparisonSummary {
+  const frameCount = Math.min(basePose.frameCount, refPose.frameCount);
+  const failures: (FailureKind | null)[] = new Array(frameCount);
+  let baseUsableCount = 0;
+  let refUsableCount = 0;
+  let failureCount = 0;
+  let invertedDropCount = 0;
+
+  for (let i = 0; i < frameCount; i++) {
+    if (isUsablePose(basePose, i, floor)) baseUsableCount++;
+    if (isUsablePose(refPose, i, floor)) refUsableCount++;
+    const kind = classifyFrameFailure(basePose, refPose, i, floor);
+    failures[i] = kind;
+    if (kind !== null) {
+      failureCount++;
+      if (kind === "inverted-drop") invertedDropCount++;
+    }
+  }
+
+  const runs: FailureRun[] = [];
+  let i = 0;
+  while (i < frameCount) {
+    if (failures[i] === null) {
+      i++;
+      continue;
+    }
+    const start = i;
+    let bestKind: FailureKind = failures[i]!;
+    while (i < frameCount && failures[i] !== null) {
+      if (failures[i] === "inverted-drop") bestKind = "inverted-drop";
+      else if (failures[i] === "gap" && bestKind !== "inverted-drop") bestKind = "gap";
+      i++;
+    }
+    runs.push({ start, end: i, kind: bestKind });
+  }
+
+  return {
+    frameCount,
+    baseUsableCount,
+    refUsableCount,
+    failures,
+    runs,
+    failureCount,
+    invertedDropCount,
+  };
+}
+

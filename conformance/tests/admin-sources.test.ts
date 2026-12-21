@@ -92,6 +92,10 @@ describe("admin sources", () => {
         frame_count: 100,
         sample_rate: 10,
         holdout: false,
+        label_name: null,
+        eval_group: null,
+        engines: [],
+        eval_clips: [],
       };
       expect(sources.find((s) => s.id === sourceId)).toEqual({
         id: sourceId,

@@ -84,13 +84,14 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
     return (await tx.queryOne(q)).int("n");
   }
 
-  test("has exactly the 16 live §3 tables (no dropped segment tables)", async () => {
+  test("has exactly the 19 live §3 tables (no dropped segment tables)", async () => {
     const tables = await db.describe();
     expect(tables.map((t) => t.name).sort()).toEqual([
       "admin_sessions",
       "clips",
       "consents",
       "data_quarantine",
+      "eval_draft_clips",
       "label_candidates",
       "label_taxonomy",
       "labels",
@@ -100,13 +101,15 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
       "reports",
       "sessions",
       "source_attribution",
+      "source_eval_meta",
+      "source_poses",
       "sources",
       "synonym_candidates",
       "users",
     ]);
   });
 
-  test("has the expected columns, primary keys, indexes, and foreign keys on all 16 tables", async () => {
+  test("has the expected columns, primary keys, indexes, and foreign keys on all 19 tables", async () => {
     const tables = await db.describe();
     const byName = new Map(tables.map((t) => [t.name, t]));
 
@@ -179,6 +182,9 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
         "created_at",
         "expires_at",
       ],
+      source_poses: ["source_id", "engine", "r2_key", "sha256", "frame_count", "sample_rate", "created_at"],
+      source_eval_meta: ["source_id", "label_name", "eval_group", "updated_at"],
+      eval_draft_clips: ["id", "source_id", "start_frame", "end_frame", "names", "status", "updated_at"],
     };
 
     const expectedPks: Record<string, string[]> = {
@@ -198,6 +204,9 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
       data_quarantine: ["id"],
       reports: ["id"],
       admin_sessions: ["id"],
+      source_poses: ["source_id", "engine"],
+      source_eval_meta: ["source_id"],
+      eval_draft_clips: ["id"],
     };
 
     const expectedIndexes: Record<string, { name: string; unique: boolean }[]> = {
@@ -246,6 +255,9 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
         { name: "admin_sessions_expires_at_idx", unique: false },
         { name: "admin_sessions_token_hash_key", unique: true },
       ],
+      source_poses: [{ name: "source_poses_source_id_idx", unique: false }],
+      source_eval_meta: [],
+      eval_draft_clips: [{ name: "eval_draft_clips_source_id_idx", unique: false }],
     };
 
     const expectedForeignKeys: Record<
@@ -330,6 +342,33 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
         },
       ],
       admin_sessions: [],
+      source_poses: [
+        {
+          name: "source_poses_source_id_fkey",
+          columns: ["source_id"],
+          refTable: "sources",
+          refColumns: ["id"],
+          onDelete: "cascade",
+        },
+      ],
+      source_eval_meta: [
+        {
+          name: "source_eval_meta_source_id_fkey",
+          columns: ["source_id"],
+          refTable: "sources",
+          refColumns: ["id"],
+          onDelete: "cascade",
+        },
+      ],
+      eval_draft_clips: [
+        {
+          name: "eval_draft_clips_source_id_fkey",
+          columns: ["source_id"],
+          refTable: "sources",
+          refColumns: ["id"],
+          onDelete: "cascade",
+        },
+      ],
     };
 
     for (const [tableName, cols] of Object.entries(expectedColumns)) {

@@ -25,6 +25,7 @@
     "labels:merge": "bun scripts/merge-labels.ts",
     "segments:purge-blobs": "bun scripts/purge-segment-blobs.ts",
     "sources:holdout": "bun scripts/source-holdout.ts",
+    "pose:import-spike": "bun scripts/import-pose-spike.ts",
     "test:conformance": "bun conformance/run.ts",
     "typecheck:conformance": "tsc --noEmit -p conformance"
   },
