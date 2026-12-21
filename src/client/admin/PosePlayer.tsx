@@ -198,22 +198,27 @@ export function PosePlayer({
     setPosition(clamped);
   }, []);
 
-  // Reset when source changes.
+  // Reset only when switching to a different source — saving eval clips on
+  // the current source updates source.eval_clips in the parent list and must
+  // not wipe poseCache or jump playback back to frame 0.
+  const latestSourceRef = useRef(source);
+  latestSourceRef.current = source;
   useEffect(() => {
-    const [a, b] = defaultEnginePair(source.engines);
+    const s = latestSourceRef.current;
+    const [a, b] = defaultEnginePair(s.engines);
     setEngineA(a);
     setEngineB(b);
     setViewMode(b ? "side-by-side" : "single");
     setPoseCache({});
     setPlaying(false);
     seek(0);
-    setEvalClips(source.eval_clips);
-    setSelectedClipId(source.eval_clips[0]?.id ?? null);
+    setEvalClips(s.eval_clips);
+    setSelectedClipId(s.eval_clips[0]?.id ?? null);
     setMarkIn(null);
     setMarkOut(null);
     setSaveState("idle");
     setSaveError(null);
-  }, [source.id, source.engines, source.eval_clips, seek]);
+  }, [source.id, seek]);
 
   // Fetch an engine's pose blob on demand and cache it per source.
   const ensureEngineLoaded = useCallback(
@@ -365,7 +370,10 @@ export function PosePlayer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [togglePlay, frame, frameCount, seek, jumpToFailure]);
 
-  const persistClips = async (nextClips: AdminEvalClip[]) => {
+  const persistClips = async (
+    nextClips: AdminEvalClip[],
+    selectMatch?: { start_frame: number; end_frame: number },
+  ) => {
     setEvalClips(nextClips);
     setSaveState("saving");
     setSaveError(null);
@@ -380,6 +388,16 @@ export function PosePlayer({
         })),
       );
       setEvalClips(res.eval_clips);
+      if (selectMatch) {
+        const matched = res.eval_clips.find(
+          (c) => c.start_frame === selectMatch.start_frame && c.end_frame === selectMatch.end_frame,
+        );
+        if (matched) setSelectedClipId(matched.id);
+      } else {
+        setSelectedClipId((prev) =>
+          prev && res.eval_clips.some((c) => c.id === prev) ? prev : (res.eval_clips[0]?.id ?? null),
+        );
+      }
       setSaveState("saved");
       onSourceUpdated({ ...source, eval_clips: res.eval_clips });
     } catch (err) {
@@ -403,17 +421,18 @@ export function PosePlayer({
     setSelectedClipId(draft.id);
     setMarkIn(null);
     setMarkOut(null);
-    void persistClips(next);
+    void persistClips(next, { start_frame: s, end_frame: e });
   };
 
   const selectedClip = evalClips.find((c) => c.id === selectedClipId) ?? null;
 
   const updateSelectedClip = (patch: Partial<AdminEvalClip>) => {
     if (!selectedClip) return;
+    const updated = { ...selectedClip, ...patch };
     const next = evalClips
-      .map((c) => (c.id === selectedClip.id ? { ...c, ...patch } : c))
+      .map((c) => (c.id === selectedClip.id ? updated : c))
       .sort((a, b) => a.start_frame - b.start_frame);
-    void persistClips(next);
+    void persistClips(next, { start_frame: updated.start_frame, end_frame: updated.end_frame });
   };
 
   const deleteSelectedClip = () => {

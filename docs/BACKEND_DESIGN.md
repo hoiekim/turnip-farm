@@ -902,6 +902,48 @@ TABLE admin_sessions
   INDEX  admin_sessions_auth_sub_idx (auth_sub)
   INDEX  admin_sessions_expires_at_idx (expires_at)
   CHECK  admin_sessions_token_hash_hex: is_hex64(token_hash)
+
+TABLE source_poses
+  source_id     Text       REFERENCES sources(id) ON DELETE CASCADE
+  engine        Text
+    -- Alternate pose-engine run for side-by-side comparison in Pose Studio
+    -- (e.g. "movenet", "rtmpose-s+cal", "rtmo-s+cal").
+  r2_key        Text
+    -- Deterministic: "poses/<source_id>/<engine>.tkp1.gz".
+  sha256        Text
+  frame_count   Int
+  sample_rate   Float
+  created_at    Timestamp  DEFAULT now()
+  PRIMARY KEY (source_id, engine)
+  INDEX  source_poses_source_id_idx (source_id)
+  CHECK  source_poses_engine_check: is_trimmed_nonempty(engine) AND length(engine) <= 64
+  CHECK  source_poses_sha_hex: is_hex64(sha256)
+  CHECK  source_poses_frame_count_check: frame_count > 0
+
+TABLE source_eval_meta
+  source_id     Text       PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE
+  label_name    Text
+    -- Maintainer-only display / video filename for evaluation sources; absent on contributor sources.
+  eval_group    Text
+    -- Evaluation group for labels.json export (e.g. "camera-roll", "app-recording", "tripod").
+  updated_at    Timestamp  DEFAULT now()
+  CHECK  source_eval_meta_label_name_check: is_trimmed_nonempty(label_name) AND length(label_name) <= 256
+  CHECK  source_eval_meta_eval_group_check: is_trimmed_nonempty(eval_group) AND length(eval_group) <= 64
+
+TABLE eval_draft_clips
+  id            Uuid       PRIMARY KEY DEFAULT random_uuid()
+  source_id     Text       REFERENCES sources(id) ON DELETE CASCADE
+  start_frame   Int
+  end_frame     Int
+  names         List<Text> DEFAULT []
+  status        Text       DEFAULT 'draft'
+    -- 'draft' (auto-generated or unverified) or 'confirmed' (maintainer verified).
+    -- Separate from clips/labels so drafts never enter GET /api/labels/export.
+  updated_at    Timestamp  DEFAULT now()
+  INDEX  eval_draft_clips_source_id_idx (source_id)
+  CHECK  eval_draft_clips_start_frame_check: start_frame >= 0
+  CHECK  eval_draft_clips_frame_order: end_frame > start_frame
+  CHECK  eval_draft_clips_status_check: status IN ('draft', 'confirmed')
 ```
 
 `turnip-farm-server migrate` seeds the version-1 taxonomy rows (`SEED_TAXONOMY_V1`

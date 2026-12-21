@@ -7,6 +7,7 @@ const LIVE_TABLES = [
   "clips",
   "consents",
   "data_quarantine",
+  "eval_draft_clips",
   "label_candidates",
   "label_taxonomy",
   "labels",
@@ -16,6 +17,8 @@ const LIVE_TABLES = [
   "reports",
   "sessions",
   "source_attribution",
+  "source_eval_meta",
+  "source_poses",
   "sources",
   "synonym_candidates",
   "users",
@@ -63,7 +66,7 @@ describe("schema", () => {
   });
   afterAll(() => stack?.stop());
 
-  test("all 16 live tables exist", async () => {
+  test("all 19 live tables exist", async () => {
     const tables = await stack.db.client.describe();
     expect(tables.map((t) => t.name).sort()).toEqual(LIVE_TABLES);
   });

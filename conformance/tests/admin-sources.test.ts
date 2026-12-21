@@ -476,4 +476,118 @@ describe("admin sources", () => {
       ]);
     });
   });
+
+  describe("Pose Studio: engine poses, eval clips, and labels export", () => {
+    test("GET /api/admin/sources/:id/pose?engine= streams alternate engine blob and rejects unknown/overlong engines", async () => {
+      const { sourceId } = await setupSource({});
+      const engineBlob = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0x01, 0x02, 0x03]);
+      const engineKey = `poses/${sourceId}/rtmpose-s+cal.tkp1.gz`;
+      stack.upstream.r2.put(engineKey, Buffer.from(engineBlob));
+      await stack.db.insert(
+        Insert.into("source_poses")
+          .set("source_id", sourceId)
+          .set("engine", "rtmpose-s+cal")
+          .set("r2_key", engineKey)
+          .set("sha256", "c".repeat(64))
+          .set("frame_count", 100)
+          .set("sample_rate", 10.0),
+      );
+
+      const ok = await fetch(
+        `${stack.anonymous().origin}/api/admin/sources/${sourceId}/pose?engine=rtmpose-s%2Bcal`,
+        { headers: { Cookie: `${ADMIN_COOKIE}=${adminToken}` } },
+      );
+      expect(ok.status).toBe(200);
+      expect(ok.headers.get("content-type")).toBe("application/gzip");
+      expect(new Uint8Array(await ok.arrayBuffer())).toEqual(engineBlob);
+
+      const unknown = await admin.get(`//api/admin/sources/${sourceId}/pose?engine=nope`);
+      expect(unknown.status).toBe(404);
+
+      const tooLong = await admin.get(`//api/admin/sources/${sourceId}/pose?engine=${"a".repeat(65)}`);
+      expect(tooLong.status).toBe(422);
+    });
+
+    test("PUT /api/admin/sources/:id/eval-clips validates, saves, surfaces in GET /api/admin/sources, and exports via GET /api/admin/labels-export", async () => {
+      const { sourceId } = await setupSource({});
+
+      // Anonymous is rejected.
+      const anon = await stack.anonymous().put(
+        `//api/admin/sources/${sourceId}/eval-clips`,
+        { eval_clips: [] },
+        { headers: originHeaders() },
+      );
+      expect(anon.status).toBe(401);
+
+      // Partial metadata (label_name without eval_group) is rejected with 422.
+      const partialMeta = await admin.put(
+        `//api/admin/sources/${sourceId}/eval-clips`,
+        { eval_clips: [], label_name: "IMG_9999.MOV" },
+        { headers: originHeaders() },
+      );
+      expect(partialMeta.status).toBe(422);
+
+      // Out-of-bounds end_frame (> frame_count = 100) is rejected with 422.
+      const oob = await admin.put(
+        `//api/admin/sources/${sourceId}/eval-clips`,
+        { eval_clips: [{ start_frame: 10, end_frame: 101, names: ["cork"], status: "draft" }] },
+        { headers: originHeaders() },
+      );
+      expect(oob.status).toBe(422);
+
+      // Valid save with one confirmed and one draft clip + eval metadata.
+      const saved = await admin.put(
+        `//api/admin/sources/${sourceId}/eval-clips`,
+        {
+          label_name: "IMG_9999.MOV",
+          eval_group: "camera-roll",
+          eval_clips: [
+            { start_frame: 10, end_frame: 25, names: ["cork"], status: "confirmed" },
+            { start_frame: 40, end_frame: 60, names: ["gainer"], status: "draft" },
+          ],
+        },
+        { headers: originHeaders() },
+      );
+      expect(saved.status).toBe(200);
+      expect((saved.body.eval_clips as unknown[]).length).toBe(2);
+
+      // GET /api/admin/sources exposes label_name, eval_group, and eval_clips.
+      const listed = await admin.get("//api/admin/sources?holdout=all");
+      expect(listed.status).toBe(200);
+      const row = (listed.body.sources as Record<string, unknown>[]).find((s) => s.id === sourceId)!;
+      expect(row.label_name).toBe("IMG_9999.MOV");
+      expect(row.eval_group).toBe("camera-roll");
+      expect((row.eval_clips as unknown[]).length).toBe(2);
+
+      // GET /api/admin/labels-export excludes drafts by default, includes them with include_drafts=true.
+      const confirmedOnly = await admin.get("//api/admin/labels-export");
+      expect(confirmedOnly.status).toBe(200);
+      const confirmedClip = (confirmedOnly.body.clips as { video: string; group: string; tricks: unknown[] }[]).find(
+        (c) => c.video === "IMG_9999.MOV",
+      )!;
+      expect(confirmedClip).toEqual({
+        video: "IMG_9999.MOV",
+        group: "camera-roll",
+        tricks: [{ window: [1, 2.5], names: ["cork"] }],
+      });
+
+      const withDrafts = await admin.get("//api/admin/labels-export?include_drafts=true");
+      expect(withDrafts.status).toBe(200);
+      const draftClip = (withDrafts.body.clips as { video: string; group: string; tricks: unknown[] }[]).find(
+        (c) => c.video === "IMG_9999.MOV",
+      )!;
+      expect(draftClip).toEqual({
+        video: "IMG_9999.MOV",
+        group: "camera-roll",
+        tricks: [
+          { window: [1, 2.5], names: ["cork"] },
+          { window: [4, 6], names: ["gainer"], draft: true },
+        ],
+      });
+
+      // Invalid include_drafts query param returns 422.
+      const badExport = await admin.get("//api/admin/labels-export?include_drafts=maybe");
+      expect(badExport.status).toBe(422);
+    });
+  });
 });

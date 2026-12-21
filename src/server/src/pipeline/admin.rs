@@ -1403,6 +1403,18 @@ fn parse_eval_clips_body(body: &serde_json::Value) -> Result<ParsedEvalClipsRequ
             ));
         }
     };
+    if label_name.is_some() != eval_group.is_some() {
+        let missing = if label_name.is_none() {
+            "label_name"
+        } else {
+            "eval_group"
+        };
+        return Err(ApiError::with_details(
+            ErrorCode::ValidationError,
+            "label_name and eval_group must be provided together",
+            serde_json::json!({ "field": missing }),
+        ));
+    }
     Ok(ParsedEvalClipsRequest {
         clips: parsed,
         label_name,
@@ -1741,5 +1753,48 @@ mod tests {
         for raw in ["0", "01", "abc", "1.5", "-1", "1000000", ""] {
             assert!(!valid(raw), "{raw}");
         }
+    }
+
+    #[test]
+    fn parse_eval_clips_body_validates_clips_and_metadata_pairs() {
+        let ok = parse_eval_clips_body(&serde_json::json!({
+            "eval_clips": [
+                { "start_frame": 10, "end_frame": 25, "names": [" cork ", "gainer", "cork"], "status": "draft" }
+            ],
+            "label_name": "IMG_7402.MOV",
+            "eval_group": "camera-roll"
+        }))
+        .expect("valid payload");
+        assert_eq!(ok.clips.len(), 1);
+        assert_eq!(ok.clips[0].names, vec!["cork", "gainer"]);
+        assert_eq!(ok.clips[0].status, "draft");
+        assert_eq!(ok.label_name.as_deref(), Some("IMG_7402.MOV"));
+        assert_eq!(ok.eval_group.as_deref(), Some("camera-roll"));
+
+        // Partial metadata must be rejected with 422 rather than silently dropped.
+        assert!(parse_eval_clips_body(&serde_json::json!({
+            "eval_clips": [],
+            "label_name": "IMG_7402.MOV"
+        }))
+        .is_err());
+        assert!(parse_eval_clips_body(&serde_json::json!({
+            "eval_clips": [],
+            "eval_group": "camera-roll"
+        }))
+        .is_err());
+
+        // Bad frame order, bad status, and blank name are rejected.
+        assert!(parse_eval_clips_body(&serde_json::json!({
+            "eval_clips": [{ "start_frame": 10, "end_frame": 10, "names": ["cork"] }]
+        }))
+        .is_err());
+        assert!(parse_eval_clips_body(&serde_json::json!({
+            "eval_clips": [{ "start_frame": 0, "end_frame": 5, "names": ["cork"], "status": "pending" }]
+        }))
+        .is_err());
+        assert!(parse_eval_clips_body(&serde_json::json!({
+            "eval_clips": [{ "start_frame": 0, "end_frame": 5, "names": ["   "] }]
+        }))
+        .is_err());
     }
 }
