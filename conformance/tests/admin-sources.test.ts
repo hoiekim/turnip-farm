@@ -509,7 +509,7 @@ describe("admin sources", () => {
     });
 
     test("PUT /api/admin/sources/:id/eval-clips validates, saves, surfaces in GET /api/admin/sources, and exports via GET /api/admin/labels-export", async () => {
-      const { sourceId } = await setupSource({});
+      const { sourceId } = await setupSource({ holdout: true });
 
       // Anonymous is rejected.
       const anon = await stack.anonymous().put(
@@ -552,7 +552,7 @@ describe("admin sources", () => {
       expect((saved.body.eval_clips as unknown[]).length).toBe(2);
 
       // GET /api/admin/sources exposes label_name, eval_group, and eval_clips.
-      const listed = await admin.get("//api/admin/sources?holdout=all");
+      const listed = await admin.get("//api/admin/sources?holdout=true");
       expect(listed.status).toBe(200);
       const row = (listed.body.sources as Record<string, unknown>[]).find((s) => s.id === sourceId)!;
       expect(row.label_name).toBe("IMG_9999.MOV");
