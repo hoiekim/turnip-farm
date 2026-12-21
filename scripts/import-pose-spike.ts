@@ -20,7 +20,7 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { Client, Delete, Insert, KeyRange, Query, Update, col } from "@hoie/database-client";
+import { Client, Delete, Insert, KeyRange, Query, Update } from "@hoie/database-client";
 import {
   CANONICAL_HZ,
   TKP1_FRAME_BYTES,
@@ -334,7 +334,7 @@ async function main() {
         const evalGroup =
           draftByVideo.get(video)?.group ??
           (video.startsWith("turnip-recording") ? "app-recording" : "camera-roll");
-        await tx.delete(Delete.from("source_eval_meta").filter(col("source_id").eq(sourceId)));
+        await tx.delete(Delete.from("source_eval_meta").key([sourceId]));
         await tx.insert(
           Insert.into("source_eval_meta")
             .set("source_id", sourceId)
@@ -359,11 +359,7 @@ async function main() {
         uploadedBlobs++;
 
         await db.exclusive(async (tx) => {
-          await tx.delete(
-            Delete.from("source_poses")
-              .filter(col("source_id").eq(sourceId))
-              .filter(col("engine").eq(engine)),
-          );
+          await tx.delete(Delete.from("source_poses").key([sourceId, engine]));
           await tx.insert(
             Insert.into("source_poses")
               .set("source_id", sourceId)
@@ -391,7 +387,9 @@ async function main() {
           }
           if (hasConfirmed && !args.overwriteDrafts) return;
 
-          await tx.delete(Delete.from("eval_draft_clips").filter(col("source_id").eq(sourceId)));
+          await tx.delete(
+            Delete.from("eval_draft_clips").index("eval_draft_clips_source_id_idx", KeyRange.eq([sourceId])),
+          );
           for (const t of draft.tricks) {
             const startFrame = Math.max(
               0,

@@ -1470,11 +1470,8 @@ async fn put_admin_eval_clips(
             }
 
             if let (Some(ln), Some(eg)) = (label_name, eval_group) {
-                tx.delete(
-                    Delete::from("source_eval_meta")
-                        .filter(col("source_id").eq(source_id_tx.as_str())),
-                )
-                .await?;
+                tx.delete(Delete::from("source_eval_meta").key([source_id_tx.as_str()]))
+                    .await?;
                 tx.insert(
                     Insert::into("source_eval_meta")
                         .set("source_id", source_id_tx.as_str())
@@ -1484,10 +1481,10 @@ async fn put_admin_eval_clips(
                 .await?;
             }
 
-            tx.delete(
-                Delete::from("eval_draft_clips")
-                    .filter(col("source_id").eq(source_id_tx.as_str())),
-            )
+            tx.delete(Delete::from("eval_draft_clips").index(
+                "eval_draft_clips_source_id_idx",
+                KeyRange::eq([source_id_tx.as_str()]),
+            ))
             .await?;
 
             let mut out = Vec::with_capacity(clips.len());
@@ -1578,6 +1575,7 @@ async fn get_admin_labels_export(
             let meta_rows = tx
                 .query(
                     Query::table("source_eval_meta")
+                        .range(KeyRange::all())
                         .columns(["source_id", "label_name", "eval_group"])
                         .order_by(col("label_name")),
                 )
