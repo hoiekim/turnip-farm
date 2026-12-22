@@ -4,14 +4,21 @@
 import { describe, expect, test } from "bun:test";
 import {
   CONFIDENCE_FLOOR,
+  FULL_VIEWPORT,
   type Pose,
   PoseError,
   advance,
   analyzeComparison,
+  computeFollowCamera,
   decodePose,
   formatSeconds,
   gapRuns,
   gunzipCapped,
+  nearbyTracksAt,
+  poseObservationAt,
+  resolveMatchedSkeleton,
+  resolveTrackedSkeleton,
+  segmentPoseTracks,
   skeletonAt,
 } from "./pose";
 import {
@@ -180,6 +187,92 @@ describe("playback", () => {
     expect(summary.failureCount).toBe(3);
     expect(summary.invertedDropCount).toBe(1);
     expect(summary.runs).toEqual([{ start: 1, end: 4, kind: "inverted-drop" }]);
+  });
+});
+
+describe("multi-person track stabilization & follow camera", () => {
+  const makePose = (frames: [number, number, number][][]): Pose => {
+    const values = new Float32Array(frames.length * 17 * 3);
+    const gaps: boolean[] = [];
+    frames.forEach((kps, fi) => {
+      let allZero = true;
+      for (let k = 0; k < 17; k++) {
+        const [x, y, c] = kps[k] ?? [0, 0, 0];
+        values[fi * 51 + k * 3] = x;
+        values[fi * 51 + k * 3 + 1] = y;
+        values[fi * 51 + k * 3 + 2] = c;
+        if (c !== 0) allZero = false;
+      }
+      gaps.push(allZero);
+    });
+    return { frameCount: frames.length, values, gaps };
+  };
+
+  const personAt = (cx: number, cy: number, h = 0.12): [number, number, number][] =>
+    Array.from({ length: 17 }, (_, k) => {
+      const dx = k % 2 === 0 ? -h * 0.2 : h * 0.2;
+      const dy = (k / 16 - 0.5) * h;
+      return [cx + dx, cy + dy, 0.9];
+    });
+  const gap = (): [number, number, number][] => Array.from({ length: 17 }, () => [0, 0, 0]);
+
+  test("segments alternating bystander/athlete flashes into separate tracks and bridges flashes", () => {
+    // Bystander sits stationary at x=0.12; athlete moves smoothly from x=0.68 -> 0.88 with bystander flashes in between.
+    const frames: [number, number, number][][] = [
+      personAt(0.12, 0.55), // 0 bystander
+      personAt(0.12, 0.55), // 1 bystander
+      personAt(0.68, 0.50), // 2 athlete
+      personAt(0.70, 0.50), // 3 athlete
+      personAt(0.72, 0.50), // 4 athlete
+      personAt(0.12, 0.55), // 5 flash to bystander!
+      personAt(0.12, 0.55), // 6 flash to bystander!
+      personAt(0.78, 0.50), // 7 athlete returns
+      personAt(0.80, 0.50), // 8 athlete
+      personAt(0.82, 0.50), // 9 athlete
+      gap(),                // 10 genuine gap (must NOT be bridged!)
+      personAt(0.86, 0.50), // 11 athlete
+    ];
+    const pose = makePose(frames);
+    const analysis = segmentPoseTracks(pose);
+
+    expect(analysis.tracks.length).toBe(2);
+    expect(analysis.rawSwitchCount).toBeGreaterThanOrEqual(3);
+    // Athlete track (id 1) is moving, so stabilized active track picks athlete across the trick window
+    const athleteId = analysis.frameTrack[2]!;
+    const bystanderId = analysis.frameTrack[0]!;
+    expect(athleteId).not.toBe(bystanderId);
+    expect(analysis.frameTrack[7]).toBe(athleteId);
+    expect(analysis.activeTrackPerFrame[5]).toBe(athleteId);
+
+    // Frame 5 (bystander flash) resolves as bridged interpolation of the athlete between f4 (0.72) and f7 (0.78)
+    const bridged = resolveTrackedSkeleton(pose, analysis, 5, athleteId);
+    expect(bridged.kind).toBe("bridged");
+    if (bridged.kind === "bridged") {
+      expect(bridged.skeleton.points[5]!.x).toBeCloseTo(0.74, 1);
+    }
+
+    // Frame 10 (genuine gap) stays an honest gap
+    expect(resolveTrackedSkeleton(pose, analysis, 10, athleteId)).toEqual({ kind: "gap" });
+
+    // Nearby tracks lists both overlapping people
+    expect(nearbyTracksAt(analysis, 5).map((t) => t.id).sort()).toEqual([bystanderId, athleteId].sort());
+
+    // Follow camera zooms cleanly around the small athlete (h=0.12) and ignores bystander at x=0.12
+    const cam = computeFollowCamera(pose, analysis, 5, athleteId);
+    expect(cam.w).toBeLessThan(0.5);
+    expect(cam.x).toBeGreaterThan(0.45);
+    expect(cam.x + cam.w).toBeGreaterThan(0.75);
+  });
+
+  test("resolveMatchedSkeleton keeps secondary engine aligned to focused person and filters bystanders", () => {
+    const poseA = makePose([personAt(0.70, 0.50), personAt(0.12, 0.55), gap()]);
+    const analysisA = segmentPoseTracks(poseA);
+    const anchor = poseObservationAt(makePose([personAt(0.71, 0.50)]), 0);
+
+    expect(resolveMatchedSkeleton(poseA, analysisA, 0, anchor).kind).toBe("real");
+    expect(resolveMatchedSkeleton(poseA, analysisA, 1, anchor).kind).toBe("filtered-other");
+    expect(resolveMatchedSkeleton(poseA, analysisA, 2, anchor).kind).toBe("gap");
+    expect(computeFollowCamera(makePose([gap()]), segmentPoseTracks(makePose([gap()])), 0, -1)).toEqual(FULL_VIEWPORT);
   });
 });
 

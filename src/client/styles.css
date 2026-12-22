@@ -1119,6 +1119,16 @@ main.page.admin-studio .admin-title-bar h1 {
   background: rgba(239, 68, 68, 0.25);
 }
 
+.btn-sm-active {
+  background: rgba(224, 80, 156, 0.16);
+  border-color: rgba(224, 80, 156, 0.55);
+  color: #fbcfe8;
+}
+
+.btn-sm-active:hover:not(:disabled) {
+  background: rgba(224, 80, 156, 0.26);
+}
+
 .studio-layout {
   display: grid;
   grid-template-columns: 300px minmax(0, 1fr);
@@ -1402,6 +1412,33 @@ main.page section.studio-main h2.studio-source-title {
   flex-wrap: wrap;
 }
 
+.studio-focus-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  background: #0c0c10;
+  border: 1px solid #24242d;
+  border-radius: 10px;
+}
+
+.focus-group,
+.focus-person-picker,
+.focus-toggles {
+  display: flex;
+  align-items: center;
+  gap: 6px 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.stat-pill-track {
+  background: rgba(168, 85, 247, 0.16);
+  color: #d8b4fe;
+}
+
 .studio-seg {
   display: inline-flex;
   background: #0a0a0d;
@@ -1608,6 +1645,11 @@ main.admin select.speed-select {
   color: #fca5a5;
 }
 
+.pane-badge.is-warn {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+}
+
 .pane-canvas-wrap {
   position: relative;
   width: 100%;
@@ -1639,7 +1681,7 @@ main.admin select.speed-select {
   display: block;
   margin: 0 auto;
   max-width: 100%;
-  max-height: min(46vh, 420px);
+  max-height: min(44vh, 390px);
   width: auto;
   height: auto;
   border: 1px solid var(--border);

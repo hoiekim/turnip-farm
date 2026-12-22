@@ -279,3 +279,510 @@ export function analyzeComparison(
   };
 }
 
+// ============================================================================
+// Multi-person track segmentation, bystander flash suppression & follow camera
+// ============================================================================
+
+export interface PoseObservation {
+  cx: number;
+  cy: number;
+  w: number;
+  h: number;
+}
+
+export interface PoseTrack {
+  id: number;
+  firstFrame: number;
+  lastFrame: number;
+  frameCount: number;
+  motion: number;
+  avgCenter: { x: number; y: number };
+  avgHeight: number;
+}
+
+export interface TrackAnalysis {
+  tracks: PoseTrack[];
+  /** Track ID per frame, or -1 if gap / too few visible joints to track. */
+  frameTrack: Int32Array;
+  /** Auto-selected active track per frame (stabilized against bystander flashes). */
+  activeTrackPerFrame: Int32Array;
+  /** Number of raw frame-to-frame person switches in the pose stream. */
+  rawSwitchCount: number;
+  /** Number of switches remaining after auto-stabilization. */
+  stabilizedSwitchCount: number;
+}
+
+export interface CameraViewport {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export const FULL_VIEWPORT: CameraViewport = { x: 0, y: 0, w: 1, h: 1 };
+
+export type NonGapSkeleton = Extract<Skeleton, { gap: false }>;
+
+export type TrackedSkeletonResult =
+  | { kind: "real"; skeleton: NonGapSkeleton; trackId: number }
+  | { kind: "bridged"; skeleton: NonGapSkeleton; trackId: number }
+  | { kind: "filtered-other"; trackId: number }
+  | { kind: "gap" };
+
+const TORSO_JOINTS = [5, 6, 11, 12] as const;
+const LIMB_TIP_JOINTS = [9, 10, 15, 16] as const;
+
+/** Computes torso-weighted center and bounding box of visible joints on one frame. */
+export function poseObservationAt(pose: Pose, frame: number, floor = CONFIDENCE_FLOOR): PoseObservation | null {
+  if (frame < 0 || frame >= pose.frameCount || pose.gaps[frame] !== false) return null;
+  const base = frame * TKP1_KEYPOINT_COUNT * 3;
+  const fFloor = Math.fround(floor);
+
+  let visCount = 0;
+  let allSumX = 0;
+  let allSumY = 0;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  for (let k = 0; k < TKP1_KEYPOINT_COUNT; k++) {
+    const c = pose.values[base + k * 3 + 2]!;
+    if (c <= fFloor) continue;
+    const x = pose.values[base + k * 3]!;
+    const y = pose.values[base + k * 3 + 1]!;
+    visCount++;
+    allSumX += x;
+    allSumY += y;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+
+  if (visCount < 4) return null;
+
+  let torsoCount = 0;
+  let torsoX = 0;
+  let torsoY = 0;
+  for (const k of TORSO_JOINTS) {
+    if (pose.values[base + k * 3 + 2]! > fFloor) {
+      torsoX += pose.values[base + k * 3]!;
+      torsoY += pose.values[base + k * 3 + 1]!;
+      torsoCount++;
+    }
+  }
+
+  const cx = torsoCount >= 2 ? torsoX / torsoCount : allSumX / visCount;
+  const cy = torsoCount >= 2 ? torsoY / torsoCount : allSumY / visCount;
+  return { cx, cy, w: maxX - minX, h: maxY - minY };
+}
+
+function limbStepBetween(pose: Pose, prevFrame: number, frame: number, floor: number): number {
+  const fFloor = Math.fround(floor);
+  const b0 = prevFrame * TKP1_KEYPOINT_COUNT * 3;
+  const b1 = frame * TKP1_KEYPOINT_COUNT * 3;
+  let sum = 0;
+  let n = 0;
+  for (const k of LIMB_TIP_JOINTS) {
+    if (pose.values[b0 + k * 3 + 2]! > fFloor && pose.values[b1 + k * 3 + 2]! > fFloor) {
+      const dx = pose.values[b1 + k * 3]! - pose.values[b0 + k * 3]!;
+      const dy = pose.values[b1 + k * 3 + 1]! - pose.values[b0 + k * 3 + 1]!;
+      sum += Math.hypot(dx, dy);
+      n++;
+    }
+  }
+  return n > 0 ? sum / n : 0;
+}
+
+/**
+ * Segments a single-skeleton-per-frame pose stream into spatially consistent
+ * person tracklets and computes a stabilized active track per frame to suppress
+ * rapid bystander flashing.
+ */
+export function segmentPoseTracks(pose: Pose, floor = CONFIDENCE_FLOOR, maxGapFrames = 40): TrackAnalysis {
+  const n = pose.frameCount;
+  const frameTrack = new Int32Array(n).fill(-1);
+  const activeTrackPerFrame = new Int32Array(n).fill(-1);
+  const frameCx = new Float32Array(n);
+  const frameCy = new Float32Array(n);
+  const frameInv = new Uint8Array(n);
+
+  interface MutableTrack {
+    id: number;
+    firstFrame: number;
+    lastFrame: number;
+    frameCount: number;
+    motion: number;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    h: number;
+    sumX: number;
+    sumY: number;
+    sumH: number;
+  }
+
+  const tracks: MutableTrack[] = [];
+
+  for (let f = 0; f < n; f++) {
+    const obs = poseObservationAt(pose, f, floor);
+    if (!obs) continue;
+
+    frameCx[f] = obs.cx;
+    frameCy[f] = obs.cy;
+    frameInv[f] = isInvertedPose(pose, f, floor) ? 1 : 0;
+
+    let best: MutableTrack | null = null;
+    let bestDist = Infinity;
+
+    for (const tr of tracks) {
+      const dt = f - tr.lastFrame;
+      if (dt <= 0 || dt > maxGapFrames) continue;
+      const predSteps = Math.min(dt, 5);
+      const px = tr.x + tr.vx * predSteps;
+      const py = tr.y + tr.vy * predSteps;
+      const dPred = Math.hypot(obs.cx - px, obs.cy - py);
+      const dRaw = Math.hypot(obs.cx - tr.x, obs.cy - tr.y);
+      const d = Math.min(dPred, dRaw);
+      const scale = Math.max(obs.h, tr.h, 0.08);
+      const thresh = Math.min(0.30, Math.max(0.10, scale * 1.1) + 0.015 * (dt - 1));
+      if (d <= thresh && d < bestDist) {
+        bestDist = d;
+        best = tr;
+      }
+    }
+
+    if (!best) {
+      const tr: MutableTrack = {
+        id: tracks.length,
+        firstFrame: f,
+        lastFrame: f,
+        frameCount: 1,
+        motion: 0,
+        x: obs.cx,
+        y: obs.cy,
+        vx: 0,
+        vy: 0,
+        h: obs.h,
+        sumX: obs.cx,
+        sumY: obs.cy,
+        sumH: obs.h,
+      };
+      tracks.push(tr);
+      frameTrack[f] = tr.id;
+    } else {
+      const dt = f - best.lastFrame;
+      const torsoStep = Math.hypot(obs.cx - best.x, obs.cy - best.y);
+      const limbStep = dt <= 3 ? limbStepBetween(pose, best.lastFrame, f, floor) : 0;
+      if (dt <= 5) {
+        best.vx = 0.5 * best.vx + 0.5 * ((obs.cx - best.x) / dt);
+        best.vy = 0.5 * best.vy + 0.5 * ((obs.cy - best.y) / dt);
+      } else {
+        best.vx *= 0.2;
+        best.vy *= 0.2;
+      }
+      best.x = obs.cx;
+      best.y = obs.cy;
+      best.h = 0.7 * best.h + 0.3 * obs.h;
+      best.lastFrame = f;
+      best.frameCount++;
+      best.motion += torsoStep + limbStep * 0.5;
+      best.sumX += obs.cx;
+      best.sumY += obs.cy;
+      best.sumH += obs.h;
+      frameTrack[f] = best.id;
+    }
+  }
+
+  // Stabilized active track selection per frame using a +/- 35f sliding window.
+  // Scoring uses true spatial displacement span (max-min torso travel) +
+  // inversion frames so moving/tricking athletes beat jittery stationary bystanders.
+  const WINDOW = 35;
+  const HYST_RADIUS = 10;
+  let curr = -1;
+  interface WindowStat {
+    count: number;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    inv: number;
+  }
+  const stats = new Map<number, WindowStat>();
+
+  for (let f = 0; f < n; f++) {
+    stats.clear();
+    const lo = Math.max(0, f - WINDOW);
+    const hi = Math.min(n - 1, f + WINDOW);
+    for (let j = lo; j <= hi; j++) {
+      const tid = frameTrack[j]!;
+      if (tid < 0) continue;
+      const cx = frameCx[j]!;
+      const cy = frameCy[j]!;
+      const inv = frameInv[j]!;
+      let st = stats.get(tid);
+      if (!st) {
+        st = { count: 1, minX: cx, maxX: cx, minY: cy, maxY: cy, inv };
+        stats.set(tid, st);
+      } else {
+        st.count++;
+        if (cx < st.minX) st.minX = cx;
+        if (cx > st.maxX) st.maxX = cx;
+        if (cy < st.minY) st.minY = cy;
+        if (cy > st.maxY) st.maxY = cy;
+        st.inv += inv;
+      }
+    }
+    if (stats.size === 0) {
+      curr = -1;
+      activeTrackPerFrame[f] = -1;
+      continue;
+    }
+
+    let currSeenNear = false;
+    if (curr >= 0 && stats.has(curr)) {
+      const nLo = Math.max(0, f - HYST_RADIUS);
+      const nHi = Math.min(n - 1, f + HYST_RADIUS);
+      for (let j = nLo; j <= nHi; j++) {
+        if (frameTrack[j] === curr) {
+          currSeenNear = true;
+          break;
+        }
+      }
+    }
+
+    let bestTid = -1;
+    let bestScore = -1;
+    for (const [tid, st] of stats) {
+      const netSpan = Math.hypot(st.maxX - st.minX, st.maxY - st.minY);
+      let score = netSpan * 4.0 + st.inv * 0.15 + Math.sqrt(st.count) * 0.04;
+      if (tid === curr && currSeenNear) score *= 1.2;
+      if (score > bestScore) {
+        bestScore = score;
+        bestTid = tid;
+      }
+    }
+    curr = bestTid;
+    activeTrackPerFrame[f] = bestTid;
+  }
+
+  let rawSwitchCount = 0;
+  let prevRaw = -1;
+  let stabilizedSwitchCount = 0;
+  let prevStab = -1;
+  for (let f = 0; f < n; f++) {
+    const r = frameTrack[f]!;
+    if (r >= 0) {
+      if (prevRaw >= 0 && r !== prevRaw) rawSwitchCount++;
+      prevRaw = r;
+    }
+    const s = activeTrackPerFrame[f]!;
+    if (s >= 0) {
+      if (prevStab >= 0 && s !== prevStab) stabilizedSwitchCount++;
+      prevStab = s;
+    }
+  }
+
+  const outTracks: PoseTrack[] = tracks.map((t) => ({
+    id: t.id,
+    firstFrame: t.firstFrame,
+    lastFrame: t.lastFrame,
+    frameCount: t.frameCount,
+    motion: t.motion,
+    avgCenter: { x: t.sumX / t.frameCount, y: t.sumY / t.frameCount },
+    avgHeight: t.sumH / t.frameCount,
+  }));
+
+  return {
+    tracks: outTracks,
+    frameTrack,
+    activeTrackPerFrame,
+    rawSwitchCount,
+    stabilizedSwitchCount,
+  };
+}
+
+/** Tracks present near `frame`, sorted by local activity descending. */
+export function nearbyTracksAt(analysis: TrackAnalysis, frame: number, radius = 40): PoseTrack[] {
+  const n = analysis.frameTrack.length;
+  if (n === 0) return [];
+  const lo = Math.max(0, frame - radius);
+  const hi = Math.min(n - 1, frame + radius);
+  const counts = new Map<number, number>();
+  for (let j = lo; j <= hi; j++) {
+    const tid = analysis.frameTrack[j]!;
+    if (tid >= 0) counts.set(tid, (counts.get(tid) ?? 0) + 1);
+  }
+  const result: PoseTrack[] = [];
+  for (const [tid, cnt] of counts) {
+    if (cnt < 2 && counts.size > 1) continue;
+    const tr = analysis.tracks[tid];
+    if (tr) result.push(tr);
+  }
+  result.sort((a, b) => (counts.get(b.id) ?? 0) * (1 + b.motion) - (counts.get(a.id) ?? 0) * (1 + a.motion));
+  return result;
+}
+
+function interpolateSkeletons(a: NonGapSkeleton, b: NonGapSkeleton, t: number): NonGapSkeleton {
+  const points: ({ x: number; y: number } | null)[] = [];
+  for (let k = 0; k < TKP1_KEYPOINT_COUNT; k++) {
+    const pa = a.points[k];
+    const pb = b.points[k];
+    if (pa && pb) {
+      points.push({ x: pa.x + (pb.x - pa.x) * t, y: pa.y + (pb.y - pa.y) * t });
+    } else if (pa && t <= 0.5) {
+      points.push(pa);
+    } else if (pb && t > 0.5) {
+      points.push(pb);
+    } else {
+      points.push(null);
+    }
+  }
+  const edges = SKELETON_EDGES.filter(([u, v]) => points[u] !== null && points[v] !== null);
+  return { gap: false, points, edges };
+}
+
+/**
+ * Resolves the skeleton to display for `targetTrackId` at `frame`.
+ * Genuine gaps and unusable frames are preserved honestly; only flashes to a
+ * DIFFERENT person track are suppressed or smoothly bridged.
+ */
+export function resolveTrackedSkeleton(
+  pose: Pose,
+  analysis: TrackAnalysis,
+  frame: number,
+  targetTrackId: number,
+  floor = CONFIDENCE_FLOOR,
+  maxBridgeGap = 12,
+): TrackedSkeletonResult {
+  const raw = skeletonAt(pose, frame, floor);
+  if (raw.gap) return { kind: "gap" };
+  const curTrack = analysis.frameTrack[frame] ?? -1;
+  if (targetTrackId < 0 || curTrack < 0 || curTrack === targetTrackId) {
+    return { kind: "real", skeleton: raw, trackId: curTrack };
+  }
+
+  // Frame belongs to a different person (bystander flash): search nearby frames
+  // on targetTrackId to smoothly bridge across the flash.
+  let prevF = -1;
+  for (let j = frame - 1; j >= Math.max(0, frame - maxBridgeGap); j--) {
+    if (analysis.frameTrack[j] === targetTrackId) {
+      prevF = j;
+      break;
+    }
+  }
+  let nextF = -1;
+  for (let j = frame + 1; j <= Math.min(pose.frameCount - 1, frame + maxBridgeGap); j++) {
+    if (analysis.frameTrack[j] === targetTrackId) {
+      nextF = j;
+      break;
+    }
+  }
+
+  if (prevF >= 0 && nextF >= 0 && nextF - prevF <= maxBridgeGap) {
+    const sa = skeletonAt(pose, prevF, floor);
+    const sb = skeletonAt(pose, nextF, floor);
+    if (!sa.gap && !sb.gap) {
+      const t = (frame - prevF) / (nextF - prevF);
+      return { kind: "bridged", skeleton: interpolateSkeletons(sa, sb, t), trackId: targetTrackId };
+    }
+  }
+  if (prevF >= 0 && frame - prevF <= 5) {
+    const sa = skeletonAt(pose, prevF, floor);
+    if (!sa.gap) return { kind: "bridged", skeleton: sa, trackId: targetTrackId };
+  }
+  if (nextF >= 0 && nextF - frame <= 3) {
+    const sb = skeletonAt(pose, nextF, floor);
+    if (!sb.gap) return { kind: "bridged", skeleton: sb, trackId: targetTrackId };
+  }
+  return { kind: "filtered-other", trackId: curTrack };
+}
+
+/**
+ * Matches a secondary engine's pose at `frame` against the focused person's
+ * spatial anchor so side-by-side / overlay comparisons stay on the same athlete
+ * without hiding genuine dropouts.
+ */
+export function resolveMatchedSkeleton(
+  pose: Pose,
+  analysis: TrackAnalysis,
+  frame: number,
+  anchor: PoseObservation | null,
+  floor = CONFIDENCE_FLOOR,
+): TrackedSkeletonResult {
+  const raw = skeletonAt(pose, frame, floor);
+  if (raw.gap) return { kind: "gap" };
+  const curTrack = analysis.frameTrack[frame] ?? -1;
+  if (!anchor) return { kind: "real", skeleton: raw, trackId: curTrack };
+  const obs = poseObservationAt(pose, frame, floor);
+  if (!obs) return { kind: "real", skeleton: raw, trackId: curTrack };
+  const dist = Math.hypot(obs.cx - anchor.cx, obs.cy - anchor.cy);
+  const maxDist = Math.max(0.22, Math.max(anchor.h, obs.h) * 1.8);
+  if (dist <= maxDist) {
+    return { kind: "real", skeleton: raw, trackId: curTrack };
+  }
+  return { kind: "filtered-other", trackId: curTrack };
+}
+
+/**
+ * Computes a smooth, aspect-preserving normalized crop viewport centered on
+ * `targetTrackId` around `frame`, ignoring bystander frames.
+ */
+export function computeFollowCamera(
+  pose: Pose,
+  analysis: TrackAnalysis,
+  frame: number,
+  targetTrackId: number,
+  floor = CONFIDENCE_FLOOR,
+): CameraViewport {
+  const n = pose.frameCount;
+  if (n === 0) return FULL_VIEWPORT;
+
+  const RADIUS = 8;
+  let wSum = 0;
+  let cxSum = 0;
+  let cySum = 0;
+  let spanMax = 0;
+
+  const accumulate = (j: number, weight: number) => {
+    const obs = poseObservationAt(pose, j, floor);
+    if (!obs) return;
+    wSum += weight;
+    cxSum += obs.cx * weight;
+    cySum += obs.cy * weight;
+    const span = Math.max(obs.w, obs.h);
+    if (span > spanMax) spanMax = span;
+  };
+
+  const lo = Math.max(0, frame - RADIUS);
+  const hi = Math.min(n - 1, frame + RADIUS);
+  for (let j = lo; j <= hi; j++) {
+    if (targetTrackId >= 0 && analysis.frameTrack[j] !== targetTrackId) continue;
+    const weight = 1 / (1 + Math.abs(j - frame) * 0.35);
+    accumulate(j, weight);
+  }
+
+  // If the target track had no frames inside +/- RADIUS, fall back to its nearest frame or average.
+  if (wSum === 0 && targetTrackId >= 0) {
+    const tr = analysis.tracks[targetTrackId];
+    if (tr) {
+      cxSum = tr.avgCenter.x;
+      cySum = tr.avgCenter.y;
+      spanMax = tr.avgHeight;
+      wSum = 1;
+    }
+  }
+  if (wSum === 0) return FULL_VIEWPORT;
+
+  const cx = cxSum / wSum;
+  const cy = cySum / wSum;
+  const crop = Math.min(1, Math.max(0.26, spanMax * 2.8));
+  if (crop >= 0.96) return FULL_VIEWPORT;
+
+  const x = Math.max(0, Math.min(1 - crop, cx - crop / 2));
+  const y = Math.max(0, Math.min(1 - crop, cy - crop / 2));
+  return { x, y, w: crop, h: crop };
+}
+

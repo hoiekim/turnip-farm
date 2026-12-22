@@ -9,16 +9,29 @@ import {
 import {
   CANONICAL_HZ,
   CONFIDENCE_FLOOR,
+  type CameraViewport,
   type ComparisonSummary,
+  FULL_VIEWPORT,
   type FailureKind,
+  type NonGapSkeleton,
   type Pose,
+  type PoseObservation,
+  type PoseTrack,
+  type TrackAnalysis,
+  type TrackedSkeletonResult,
   advance,
   analyzeComparison,
+  computeFollowCamera,
   decodePose,
   formatSeconds,
   gapRuns,
   isInvertedPose,
   isUsablePose,
+  nearbyTracksAt,
+  poseObservationAt,
+  resolveMatchedSkeleton,
+  resolveTrackedSkeleton,
+  segmentPoseTracks,
   skeletonAt,
   visibleJointCount,
 } from "./pose";
@@ -32,6 +45,7 @@ const ASPECTS = {
 } as const;
 type Aspect = keyof typeof ASPECTS;
 type ViewMode = "side-by-side" | "overlay" | "single";
+type TrackMode = "stabilize" | "lock" | "raw";
 
 const INSET = 0.08;
 
@@ -50,19 +64,24 @@ type EngineLoad =
   | { kind: "error"; message: string }
   | { kind: "ready"; pose: Pose };
 
-function drawSkeletonLayer(
+function trackZoneLabel(x: number): string {
+  if (x < 0.35) return "left";
+  if (x > 0.65) return "right";
+  return "center";
+}
+
+function drawSkeleton(
   ctx: CanvasRenderingContext2D,
-  pose: Pose,
-  frame: number,
+  skeleton: NonGapSkeleton,
+  cam: CameraViewport,
   ox: number,
   oy: number,
   w: number,
   h: number,
-  opts: { boneColor: string; jointColor: string; dashed?: boolean; alpha?: number; lineWidth?: number },
+  opts: { boneColor: string; jointColor: string; dashed?: boolean; alpha?: number; lineWidth?: number; jointRadius?: number },
 ) {
-  const skeleton = skeletonAt(pose, frame);
-  if (skeleton.gap) return false;
-  const at = (p: { x: number; y: number }) => [ox + p.x * w, oy + p.y * h] as const;
+  const at = (p: { x: number; y: number }) =>
+    [ox + ((p.x - cam.x) / cam.w) * w, oy + ((p.y - cam.y) / cam.h) * h] as const;
   ctx.save();
   ctx.globalAlpha = opts.alpha ?? 1;
   ctx.strokeStyle = opts.boneColor;
@@ -78,26 +97,160 @@ function drawSkeletonLayer(
     ctx.stroke();
   }
   ctx.setLineDash([]);
-  ctx.fillStyle = opts.jointColor;
-  for (const point of skeleton.points) {
-    if (!point) continue;
-    const [x, y] = at(point);
-    ctx.beginPath();
-    ctx.arc(x, y, 3.8, 0, Math.PI * 2);
-    ctx.fill();
+  const r = opts.jointRadius ?? 3.8;
+  if (r > 0) {
+    ctx.fillStyle = opts.jointColor;
+    for (const point of skeleton.points) {
+      if (!point) continue;
+      const [x, y] = at(point);
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   ctx.restore();
-  return true;
+}
+
+function drawMotionTrail(
+  ctx: CanvasRenderingContext2D,
+  trailFrames: NonGapSkeleton[],
+  cam: CameraViewport,
+  ox: number,
+  oy: number,
+  w: number,
+  h: number,
+  boneColor: string,
+  jointColor: string,
+) {
+  if (trailFrames.length === 0) return;
+  const at = (p: { x: number; y: number }) =>
+    [ox + ((p.x - cam.x) / cam.w) * w, oy + ((p.y - cam.y) / cam.h) * h] as const;
+
+  // Draw up to 3 faint ghost skeletons immediately preceding the current frame.
+  const ghostCount = Math.min(3, trailFrames.length);
+  const startGhost = trailFrames.length - ghostCount;
+  for (let i = startGhost; i < trailFrames.length; i++) {
+    const step = i - startGhost + 1; // 1..ghostCount
+    const alpha = (step / (ghostCount + 1)) * 0.24;
+    drawSkeleton(ctx, trailFrames[i]!, cam, ox, oy, w, h, {
+      boneColor,
+      jointColor,
+      alpha,
+      lineWidth: 1.8,
+      jointRadius: 0,
+    });
+  }
+
+  // Draw smooth fading trajectory curves for ankles (15, 16) and wrists (9, 10).
+  const tracedJoints = [15, 16, 9, 10] as const;
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (const k of tracedJoints) {
+    let prev: readonly [number, number] | null = null;
+    for (let i = 0; i < trailFrames.length; i++) {
+      const pt = trailFrames[i]!.points[k];
+      if (!pt) {
+        prev = null;
+        continue;
+      }
+      const cur = at(pt);
+      if (prev) {
+        ctx.strokeStyle = k >= 15 ? jointColor : boneColor;
+        ctx.globalAlpha = ((i + 1) / (trailFrames.length + 1)) * 0.45;
+        ctx.lineWidth = k >= 15 ? 2.2 : 1.5;
+        ctx.beginPath();
+        ctx.moveTo(prev[0], prev[1]);
+        ctx.lineTo(cur[0], cur[1]);
+        ctx.stroke();
+      }
+      prev = cur;
+    }
+  }
+  ctx.restore();
+}
+
+function drawMinimap(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  cam: CameraViewport,
+  anchor: PoseObservation | null,
+  accentColor: string,
+) {
+  const mw = Math.round(Math.min(54, width * 0.16));
+  const mh = Math.round((mw * height) / width);
+  const mx = width - mw - 10;
+  const my = height - mh - 10;
+
+  ctx.save();
+  ctx.fillStyle = "rgba(11, 11, 16, 0.82)";
+  ctx.strokeStyle = "#353542";
+  ctx.lineWidth = 1;
+  ctx.fillRect(mx, my, mw, mh);
+  ctx.strokeRect(mx, my, mw, mh);
+
+  // Zoomed viewport rectangle inside full frame
+  ctx.strokeStyle = accentColor;
+  ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+  ctx.lineWidth = 1.25;
+  ctx.fillRect(mx + cam.x * mw, my + cam.y * mh, cam.w * mw, cam.h * mh);
+  ctx.strokeRect(mx + cam.x * mw, my + cam.y * mh, cam.w * mw, cam.h * mh);
+
+  if (anchor) {
+    ctx.fillStyle = accentColor;
+    ctx.beginPath();
+    ctx.arc(mx + anchor.cx * mw, my + anchor.cy * mh, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Subtle zoom factor tag on bottom-left
+  const zoom = 1 / cam.w;
+  ctx.fillStyle = "rgba(154, 154, 162, 0.85)";
+  ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.textAlign = "left";
+  ctx.fillText(`${zoom.toFixed(1)}×`, 10, height - 10);
+  ctx.restore();
+}
+
+function collectSameTrackTrail(
+  pose: Pose,
+  analysis: TrackAnalysis,
+  frame: number,
+  targetTrackId: number,
+  trackMode: TrackMode,
+  lookback = 6,
+): NonGapSkeleton[] {
+  const out: NonGapSkeleton[] = [];
+  const lo = Math.max(0, frame - lookback);
+  const curFrameTrack = analysis.frameTrack[frame] ?? -1;
+  for (let j = lo; j < frame; j++) {
+    if (trackMode !== "raw") {
+      if (targetTrackId < 0 || analysis.frameTrack[j] !== targetTrackId) continue;
+    } else if (curFrameTrack >= 0 && analysis.frameTrack[j] !== curFrameTrack) {
+      continue;
+    }
+    const sk = skeletonAt(pose, j);
+    if (!sk.gap) out.push(sk);
+  }
+  return out;
 }
 
 function drawFrameCanvas(
   canvas: HTMLCanvasElement,
-  primary: Pose,
-  frame: number,
+  primary: TrackedSkeletonResult,
   opts: {
     boneColor: string;
     jointColor: string;
-    overlay?: { pose: Pose; boneColor: string; jointColor: string };
+    cam: CameraViewport;
+    anchor?: PoseObservation | null;
+    trail?: NonGapSkeleton[];
+    overlay?: {
+      result: TrackedSkeletonResult;
+      boneColor: string;
+      jointColor: string;
+      trail?: NonGapSkeleton[];
+    };
     failure?: FailureKind | null;
   },
 ) {
@@ -119,28 +272,64 @@ function drawFrameCanvas(
   ctx.strokeRect(ox, oy, w, h);
   ctx.setLineDash([]);
 
-  const drewPrimary = drawSkeletonLayer(ctx, primary, frame, ox, oy, w, h, {
-    boneColor: opts.boneColor,
-    jointColor: opts.jointColor,
-    dashed: Boolean(opts.overlay),
-    alpha: opts.overlay ? 0.8 : 1,
-    lineWidth: opts.overlay ? 3 : 3.8,
-  });
+  // Clip drawing to the inner frame box so zoomed trails stay clean
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(2, 2, width - 4, height - 4);
+  ctx.clip();
+
+  if (opts.trail && opts.trail.length > 0 && (primary.kind === "real" || primary.kind === "bridged")) {
+    drawMotionTrail(ctx, opts.trail, opts.cam, ox, oy, w, h, opts.boneColor, opts.jointColor);
+  }
+  if (
+    opts.overlay?.trail &&
+    opts.overlay.trail.length > 0 &&
+    (opts.overlay.result.kind === "real" || opts.overlay.result.kind === "bridged")
+  ) {
+    drawMotionTrail(ctx, opts.overlay.trail, opts.cam, ox, oy, w, h, opts.overlay.boneColor, opts.overlay.jointColor);
+  }
+
+  let drewPrimary = false;
+  if (primary.kind === "real" || primary.kind === "bridged") {
+    const isBridged = primary.kind === "bridged";
+    drawSkeleton(ctx, primary.skeleton, opts.cam, ox, oy, w, h, {
+      boneColor: opts.boneColor,
+      jointColor: opts.jointColor,
+      dashed: Boolean(opts.overlay) || isBridged,
+      alpha: isBridged ? 0.72 : opts.overlay ? 0.8 : 1,
+      lineWidth: opts.overlay ? 3 : 3.8,
+    });
+    drewPrimary = true;
+  }
 
   let drewOverlay = false;
-  if (opts.overlay) {
-    drewOverlay = drawSkeletonLayer(ctx, opts.overlay.pose, frame, ox, oy, w, h, {
+  if (opts.overlay && (opts.overlay.result.kind === "real" || opts.overlay.result.kind === "bridged")) {
+    const isBridged = opts.overlay.result.kind === "bridged";
+    drawSkeleton(ctx, opts.overlay.result.skeleton, opts.cam, ox, oy, w, h, {
       boneColor: opts.overlay.boneColor,
       jointColor: opts.overlay.jointColor,
+      dashed: isBridged,
+      alpha: isBridged ? 0.72 : 1,
       lineWidth: 3.8,
     });
+    drewOverlay = true;
   }
+
+  ctx.restore();
 
   if (!drewPrimary && !drewOverlay) {
     ctx.fillStyle = "#8a8a96";
     ctx.font = "13px -apple-system, BlinkMacSystemFont, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("Gap: no pose detected", width / 2, height / 2);
+    const msg =
+      primary.kind === "filtered-other"
+        ? "Other person (filtered out)"
+        : "Gap: no pose detected";
+    ctx.fillText(msg, width / 2, height / 2);
+  }
+
+  if (opts.cam.w < 0.98) {
+    drawMinimap(ctx, width, height, opts.cam, opts.anchor ?? null, opts.overlay ? opts.overlay.boneColor : opts.boneColor);
   }
 }
 
@@ -178,6 +367,10 @@ export function PosePlayer({
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<number>(1);
   const [aspect, setAspect] = useState<Aspect>("portrait");
+  const [trackMode, setTrackMode] = useState<TrackMode>("stabilize");
+  const [lockedTrackId, setLockedTrackId] = useState<number | null>(null);
+  const [followZoom, setFollowZoom] = useState<boolean>(true);
+  const [showTrail, setShowTrail] = useState<boolean>(true);
 
   // Range labeling state
   const [evalClips, setEvalClips] = useState<AdminEvalClip[]>(source.eval_clips);
@@ -212,6 +405,8 @@ export function PosePlayer({
     setPoseCache({});
     setPlaying(false);
     seek(0);
+    setTrackMode("stabilize");
+    setLockedTrackId(null);
     setEvalClips(s.eval_clips);
     setSelectedClipId(s.eval_clips[0]?.id ?? null);
     setMarkIn(null);
@@ -266,6 +461,108 @@ export function PosePlayer({
     return analyzeComparison(poseA, poseB);
   }, [poseA, poseB, viewMode]);
 
+  const tracksA: TrackAnalysis | null = useMemo(() => (poseA ? segmentPoseTracks(poseA) : null), [poseA]);
+  const tracksB: TrackAnalysis | null = useMemo(() => (poseB ? segmentPoseTracks(poseB) : null), [poseB]);
+
+  // Prefer Engine B as the spatial focus driver when comparing (fewer dropouts),
+  // falling back to Engine A in single mode or while B is loading.
+  const driverIsB = viewMode !== "single" && Boolean(poseB && tracksB);
+  const driverPose = driverIsB ? poseB : poseA;
+  const driverTracks = driverIsB ? tracksB : tracksA;
+
+  const autoTrackId = driverTracks ? (driverTracks.activeTrackPerFrame[frame] ?? -1) : -1;
+  const activeTrackId =
+    trackMode === "raw"
+      ? -1
+      : trackMode === "lock" && lockedTrackId !== null && driverTracks?.tracks[lockedTrackId]
+        ? lockedTrackId
+        : autoTrackId;
+
+  const nearbyTracks: PoseTrack[] = useMemo(
+    () => (driverTracks ? nearbyTracksAt(driverTracks, frame) : []),
+    [driverTracks, frame],
+  );
+
+  // Resolve primary/secondary skeletons under the active tracking mode.
+  const resolvedDriver: TrackedSkeletonResult | null = useMemo(() => {
+    if (!driverPose || !driverTracks) return null;
+    if (trackMode === "raw") {
+      const sk = skeletonAt(driverPose, frame);
+      return sk.gap ? { kind: "gap" } : { kind: "real", skeleton: sk, trackId: driverTracks.frameTrack[frame] ?? -1 };
+    }
+    return resolveTrackedSkeleton(driverPose, driverTracks, frame, activeTrackId);
+  }, [driverPose, driverTracks, frame, trackMode, activeTrackId]);
+
+  const focusAnchor: PoseObservation | null = useMemo(() => {
+    if (!driverPose || !driverTracks || trackMode === "raw") return null;
+    if (activeTrackId >= 0 && driverTracks.frameTrack[frame] === activeTrackId) {
+      return poseObservationAt(driverPose, frame);
+    }
+    if (resolvedDriver && (resolvedDriver.kind === "real" || resolvedDriver.kind === "bridged")) {
+      // Compute center directly from the resolved (possibly bridged) skeleton
+      const pts = resolvedDriver.skeleton.points.filter((p): p is { x: number; y: number } => p !== null);
+      if (pts.length >= 4) {
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
+        let sx = 0;
+        let sy = 0;
+        for (const p of pts) {
+          sx += p.x;
+          sy += p.y;
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.y > maxY) maxY = p.y;
+        }
+        return { cx: sx / pts.length, cy: sy / pts.length, w: maxX - minX, h: maxY - minY };
+      }
+    }
+    return activeTrackId >= 0 && driverTracks.tracks[activeTrackId]
+      ? {
+          cx: driverTracks.tracks[activeTrackId]!.avgCenter.x,
+          cy: driverTracks.tracks[activeTrackId]!.avgCenter.y,
+          w: driverTracks.tracks[activeTrackId]!.avgHeight * 0.6,
+          h: driverTracks.tracks[activeTrackId]!.avgHeight,
+        }
+      : null;
+  }, [driverPose, driverTracks, frame, trackMode, activeTrackId, resolvedDriver]);
+
+  const resolvedB: TrackedSkeletonResult | null = useMemo(() => {
+    if (!poseB || !tracksB) return null;
+    if (driverIsB) return resolvedDriver;
+    if (trackMode === "raw") {
+      const sk = skeletonAt(poseB, frame);
+      return sk.gap ? { kind: "gap" } : { kind: "real", skeleton: sk, trackId: tracksB.frameTrack[frame] ?? -1 };
+    }
+    return resolveMatchedSkeleton(poseB, tracksB, frame, focusAnchor);
+  }, [poseB, tracksB, driverIsB, resolvedDriver, trackMode, frame, focusAnchor]);
+
+  const resolvedA: TrackedSkeletonResult | null = useMemo(() => {
+    if (!poseA || !tracksA) return null;
+    if (!driverIsB) return resolvedDriver;
+    if (trackMode === "raw") {
+      const sk = skeletonAt(poseA, frame);
+      return sk.gap ? { kind: "gap" } : { kind: "real", skeleton: sk, trackId: tracksA.frameTrack[frame] ?? -1 };
+    }
+    return resolveMatchedSkeleton(poseA, tracksA, frame, focusAnchor);
+  }, [poseA, tracksA, driverIsB, resolvedDriver, trackMode, frame, focusAnchor]);
+
+  const camera: CameraViewport = useMemo(() => {
+    if (!followZoom || !driverPose || !driverTracks) return FULL_VIEWPORT;
+    const camTrack = trackMode === "raw" ? (driverTracks.frameTrack[frame] ?? -1) : activeTrackId;
+    return computeFollowCamera(driverPose, driverTracks, frame, camTrack);
+  }, [followZoom, driverPose, driverTracks, frame, trackMode, activeTrackId]);
+
+  const cycleNearbyPerson = useCallback(() => {
+    if (nearbyTracks.length < 2) return;
+    const idx = nearbyTracks.findIndex((t) => t.id === activeTrackId);
+    const next = nearbyTracks[(idx + 1) % nearbyTracks.length]!;
+    setTrackMode("lock");
+    setLockedTrackId(next.id);
+  }, [nearbyTracks, activeTrackId]);
+
   // Playback loop.
   useEffect(() => {
     if (!playing || frameCount <= 1) return;
@@ -286,34 +583,72 @@ export function PosePlayer({
     return () => cancelAnimationFrame(raf);
   }, [playing, speed, frameCount]);
 
-  // Draw canvases whenever frame, mode, aspect, or poses change.
+  // Draw canvases whenever frame, mode, aspect, camera, or poses change.
   const currentFailure = comparison?.failures[frame] ?? null;
 
   useEffect(() => {
-    if (!poseA || !canvasARef.current) return;
-    if (viewMode === "overlay" && poseB) {
-      drawFrameCanvas(canvasARef.current, poseA, frame, {
+    if (!poseA || !tracksA || !resolvedA || !canvasARef.current) return;
+    const trackForTrailA = driverIsB
+      ? (resolvedA.kind === "real" ? resolvedA.trackId : -1)
+      : activeTrackId;
+    const trailA = showTrail ? collectSameTrackTrail(poseA, tracksA, frame, trackForTrailA, trackMode) : undefined;
+
+    if (viewMode === "overlay" && poseB && tracksB && resolvedB) {
+      const trailB = showTrail ? collectSameTrackTrail(poseB, tracksB, frame, activeTrackId, trackMode) : undefined;
+      drawFrameCanvas(canvasARef.current, resolvedA, {
         boneColor: "#f97316",
         jointColor: "#fdba74",
-        overlay: { pose: poseB, boneColor: "#38bdf8", jointColor: "#e0f2fe" },
+        cam: camera,
+        anchor: focusAnchor,
+        trail: trailA,
+        overlay: {
+          result: resolvedB,
+          boneColor: "#38bdf8",
+          jointColor: "#e0f2fe",
+          trail: trailB,
+        },
         failure: currentFailure,
       });
     } else {
-      drawFrameCanvas(canvasARef.current, poseA, frame, {
+      drawFrameCanvas(canvasARef.current, resolvedA, {
         boneColor: currentFailure ? "#ef4444" : "#f97316",
         jointColor: "#fdba74",
+        cam: camera,
+        anchor: focusAnchor,
+        trail: trailA,
         failure: currentFailure,
       });
     }
-  }, [poseA, poseB, frame, aspect, viewMode, currentFailure]);
+  }, [
+    poseA,
+    tracksA,
+    resolvedA,
+    poseB,
+    tracksB,
+    resolvedB,
+    driverIsB,
+    activeTrackId,
+    trackMode,
+    showTrail,
+    camera,
+    focusAnchor,
+    frame,
+    aspect,
+    viewMode,
+    currentFailure,
+  ]);
 
   useEffect(() => {
-    if (viewMode !== "side-by-side" || !poseB || !canvasBRef.current) return;
-    drawFrameCanvas(canvasBRef.current, poseB, frame, {
+    if (viewMode !== "side-by-side" || !poseB || !tracksB || !resolvedB || !canvasBRef.current) return;
+    const trailB = showTrail ? collectSameTrackTrail(poseB, tracksB, frame, activeTrackId, trackMode) : undefined;
+    drawFrameCanvas(canvasBRef.current, resolvedB, {
       boneColor: "#38bdf8",
       jointColor: "#e0f2fe",
+      cam: camera,
+      anchor: focusAnchor,
+      trail: trailB,
     });
-  }, [poseB, frame, aspect, viewMode]);
+  }, [poseB, tracksB, resolvedB, activeTrackId, trackMode, showTrail, camera, focusAnchor, frame, aspect, viewMode]);
 
   const togglePlay = useCallback(() => {
     if (frameCount <= 1) return;
@@ -364,11 +699,20 @@ export function PosePlayer({
       } else if (e.key === "o" || e.key === "O") {
         e.preventDefault();
         setMarkOut(frame);
+      } else if (e.key === "z" || e.key === "Z") {
+        e.preventDefault();
+        setFollowZoom((z) => !z);
+      } else if (e.key === "t" || e.key === "T") {
+        e.preventDefault();
+        setShowTrail((t) => !t);
+      } else if (e.key === "p" || e.key === "P") {
+        e.preventDefault();
+        cycleNearbyPerson();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [togglePlay, frame, frameCount, seek, jumpToFailure]);
+  }, [togglePlay, frame, frameCount, seek, jumpToFailure, cycleNearbyPerson]);
 
   const persistClips = async (
     nextClips: AdminEvalClip[],
@@ -543,6 +887,100 @@ export function PosePlayer({
         </label>
       </div>
 
+      {/* Person isolation, follow-zoom & motion-trail toolbar */}
+      <div className="studio-focus-bar">
+        <div className="focus-group">
+          <div className="studio-seg" role="group" aria-label="Person tracking mode">
+            <button
+              type="button"
+              className={`seg-btn${trackMode === "stabilize" ? " is-active" : ""}`}
+              onClick={() => {
+                setTrackMode("stabilize");
+                setLockedTrackId(null);
+              }}
+              title="Auto-follow active person and smooth out bystander flashes"
+            >
+              Stabilize
+            </button>
+            <button
+              type="button"
+              className={`seg-btn${trackMode === "lock" ? " is-active" : ""}`}
+              disabled={activeTrackId < 0 && nearbyTracks.length === 0}
+              onClick={() => {
+                const target = activeTrackId >= 0 ? activeTrackId : (nearbyTracks[0]?.id ?? null);
+                setLockedTrackId(target);
+                setTrackMode("lock");
+              }}
+              title="Lock onto one person and ignore everyone else"
+            >
+              Lock{trackMode === "lock" && lockedTrackId !== null ? ` #${lockedTrackId + 1}` : ""}
+            </button>
+            <button
+              type="button"
+              className={`seg-btn${trackMode === "raw" ? " is-active" : ""}`}
+              onClick={() => setTrackMode("raw")}
+              title="Show raw unfiltered pose stream"
+            >
+              Raw
+            </button>
+          </div>
+
+          {trackMode !== "raw" && nearbyTracks.length > 1 && (
+            <div className="focus-person-picker">
+              <label className="studio-select">
+                Person
+                <select
+                  value={activeTrackId >= 0 ? String(activeTrackId) : ""}
+                  onChange={(e) => {
+                    const tid = Number(e.target.value);
+                    if (!Number.isNaN(tid)) {
+                      setLockedTrackId(tid);
+                      setTrackMode("lock");
+                    }
+                  }}
+                >
+                  {nearbyTracks.map((tr) => (
+                    <option key={tr.id} value={String(tr.id)}>
+                      #{tr.id + 1} · {trackZoneLabel(tr.avgCenter.x)}
+                      {tr.id === autoTrackId ? " (active)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="btn-sm"
+                onClick={cycleNearbyPerson}
+                title="Switch to another person in frame (P)"
+              >
+                ⇄ Switch ({nearbyTracks.length})
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="focus-toggles">
+          <button
+            type="button"
+            className={`btn-sm${followZoom ? " btn-sm-active" : ""}`}
+            aria-pressed={followZoom}
+            onClick={() => setFollowZoom((z) => !z)}
+            title="Auto-zoom and center on the focused person (Z)"
+          >
+            Zoom {followZoom ? "On" : "Off"}
+          </button>
+          <button
+            type="button"
+            className={`btn-sm${showTrail ? " btn-sm-active" : ""}`}
+            aria-pressed={showTrail}
+            onClick={() => setShowTrail((t) => !t)}
+            title="Show fading motion trail for the focused person (T)"
+          >
+            Trail {showTrail ? "On" : "Off"}
+          </button>
+        </div>
+      </div>
+
       {/* Comparison summary & failure-jump strip */}
       {comparison && (
         <div className="failure-bar">
@@ -559,6 +997,13 @@ export function PosePlayer({
             {comparison.invertedDropCount > 0 && (
               <span className="stat-pill stat-pill-warn">
                 {comparison.invertedDropCount} inverted drops
+              </span>
+            )}
+            {driverTracks && driverTracks.rawSwitchCount > 0 && (
+              <span className="stat-pill stat-pill-track">
+                {trackMode === "raw"
+                  ? `${driverTracks.rawSwitchCount} person switches`
+                  : `${driverTracks.rawSwitchCount} switches stabilized`}
               </span>
             )}
           </div>
@@ -594,8 +1039,16 @@ export function PosePlayer({
               {engineA}
               {viewMode === "overlay" && engineB ? ` vs ${engineB}` : ""}
             </span>
-            <span className={`pane-badge${!usableA ? " is-bad" : ""}`}>
-              {poseA ? `${jointsA}/17 ${usableA ? "usable" : "unusable"}` : loadA.kind === "error" ? "error" : "loading…"}
+            <span className={`pane-badge${resolvedA?.kind === "bridged" ? " is-warn" : resolvedA?.kind === "filtered-other" ? "" : !usableA ? " is-bad" : ""}`}>
+              {poseA
+                ? resolvedA?.kind === "bridged"
+                  ? "bridged · bystander skipped"
+                  : resolvedA?.kind === "filtered-other"
+                    ? "other person filtered"
+                    : `${jointsA}/17 ${usableA ? "usable" : "unusable"}`
+                : loadA.kind === "error"
+                  ? "error"
+                  : "loading…"}
             </span>
           </div>
           <div className="pane-canvas-wrap">
@@ -621,9 +1074,13 @@ export function PosePlayer({
                 <span className="dot dot-b" />
                 {engineB}
               </span>
-              <span className={`pane-badge${usableB ? " is-good" : " is-bad"}`}>
+              <span className={`pane-badge${resolvedB?.kind === "bridged" ? " is-warn" : resolvedB?.kind === "filtered-other" ? "" : usableB ? " is-good" : " is-bad"}`}>
                 {poseB
-                  ? `${jointsB}/17 ${usableB ? "usable" : "unusable"}${invertedB ? " · inverted" : ""}`
+                  ? resolvedB?.kind === "bridged"
+                    ? `bridged · #${resolvedB.trackId + 1}`
+                    : resolvedB?.kind === "filtered-other"
+                      ? "other person filtered"
+                      : `${jointsB}/17 ${usableB ? "usable" : "unusable"}${invertedB ? " · inverted" : ""}`
                   : loadB.kind === "error"
                     ? "error"
                     : "loading…"}
