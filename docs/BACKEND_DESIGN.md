@@ -2636,19 +2636,26 @@ source already has changes nothing. Same origin only (§7.1 "Admin").
 `404` for an unknown source.
 Response `200`: `{"source_id": "<id>", "holdout": true, "changed": true}`.
 
-#### `GET /api/admin/sources/:id/pose?engine=` — a source's pose blob (admin session)
+#### `GET /api/admin/sources/:id/pose?engine=&format=tkp1|people` — a source's pose blob (admin session)
 
 The canonical `poses/<id>.tkp1.gz` bytes as stored (or, when `engine` is
 set, the `source_poses` blob `poses/<id>/<engine>.tkp1.gz` for that pose
 engine), `Content-Type: application/gzip`, for the page's player to
-decode (POSE_FORMAT.md).
+decode (POSE_FORMAT.md). When `format=people` is passed (default `tkp1`),
+the farm derives the optional multi-person sidecar key by replacing the
+`.tkp1.gz` suffix of the database-verified `r2_key` with
+`.people.jsonl.gz` (e.g. `poses/<id>/<engine>.people.jsonl.gz`,
+POSE_FORMAT.md §13) and streams it with the same `Content-Type`,
+`nosniff`, `no-store`, and `MAX_CANONICAL_BLOB_BYTES` cap.
 The farm streams the blob from R2 through to the browser rather than
 presigning a URL: a browser fetch of a presigned R2 URL needs a CORS rule
 on the bucket, which the app's downloads don't, and the farm already reads
-canonical blobs under the `MAX_CANONICAL_BLOB_BYTES` cap. `404` for an
-unknown source or unknown engine; `422 BLOB_MISSING` when the source
-isn't ingested yet or its blob is gone from R2; `422 BLOB_TOO_LARGE` when
-its declared size is over the cap. A blob that passes the cap without
+canonical blobs under the `MAX_CANONICAL_BLOB_BYTES` cap. `422 VALIDATION_ERROR`
+when `engine` exceeds 64 chars or `format` is neither `tkp1` nor `people`;
+`404 NOT_FOUND` for an unknown source, an unknown engine, or a missing
+`format=people` sidecar; `422 BLOB_MISSING` when the source isn't ingested
+yet or its `.tkp1.gz` blob is gone from R2; `422 BLOB_TOO_LARGE` when its
+declared size is over the cap. A blob that passes the cap without
 declaring its size is cut off mid-response.
 
 #### `PUT /api/admin/sources/:id/eval-clips` — replace a source's evaluation trick windows (admin session)

@@ -516,6 +516,39 @@ describe("admin sources", () => {
 
       const tooLong = await admin.get(`//api/admin/sources/${sourceId}/pose?engine=${"a".repeat(65)}`);
       expect(tooLong.status).toBe(422);
+
+      // Invalid format is rejected with 422 VALIDATION_ERROR.
+      const badFormat = await admin.get(`//api/admin/sources/${sourceId}/pose?engine=rtmpose-s%2Bcal&format=bogus`);
+      expect(badFormat.status).toBe(422);
+      expect(badFormat.json).toEqual({
+        error: { code: "VALIDATION_ERROR", message: "format must be 'tkp1' or 'people'", details: { field: "format" } },
+      });
+
+      // Explicit format=tkp1 streams the .tkp1.gz bytes.
+      const tkp1Res = await fetch(
+        `${stack.anonymous().origin}/api/admin/sources/${sourceId}/pose?engine=rtmpose-s%2Bcal&format=tkp1`,
+        { headers: { Cookie: `${ADMIN_COOKIE}=${adminToken}` } },
+      );
+      expect(tkp1Res.status).toBe(200);
+      expect(new Uint8Array(await tkp1Res.arrayBuffer())).toEqual(engineBlob);
+
+      // Missing multi-person sidecar returns 404 NOT_FOUND (not 422 BLOB_MISSING).
+      const missingPeople = await admin.get(`//api/admin/sources/${sourceId}/pose?engine=rtmpose-s%2Bcal&format=people`);
+      expect(missingPeople.status).toBe(404);
+
+      // Present multi-person sidecar streams exact bytes with application/gzip, nosniff, and no-store.
+      const peopleBlob = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0x09, 0x08, 0x07]);
+      const peopleKey = `poses/${sourceId}/rtmpose-s+cal.people.jsonl.gz`;
+      stack.upstream.r2.put(peopleKey, Buffer.from(peopleBlob));
+      const peopleRes = await fetch(
+        `${stack.anonymous().origin}/api/admin/sources/${sourceId}/pose?engine=rtmpose-s%2Bcal&format=people`,
+        { headers: { Cookie: `${ADMIN_COOKIE}=${adminToken}` } },
+      );
+      expect(peopleRes.status).toBe(200);
+      expect(peopleRes.headers.get("content-type")).toBe("application/gzip");
+      expect(peopleRes.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(peopleRes.headers.get("cache-control")).toBe("no-store");
+      expect(new Uint8Array(await peopleRes.arrayBuffer())).toEqual(peopleBlob);
     });
 
     test("PUT /api/admin/sources/:id/eval-clips validates, saves, surfaces in GET /api/admin/sources, and exports via GET /api/admin/labels-export", async () => {

@@ -305,3 +305,26 @@ the model enough "no trick" windows. The training export serves the
 canonical `TKP1` blob of each recording again (`BACKEND_DESIGN.md`
 §1.2.24, §7.3). The farm no longer writes `TKS1`, and no decoder needs
 it. The section number stays reserved so references to it don't move.
+
+## 13. Multi-person evaluation sidecar (`.people.jsonl.gz`)
+
+For admin Pose Studio evaluation (`BACKEND_DESIGN.md` §7.3,
+`GET /api/admin/sources/:id/pose?engine=<e>&format=people`), an evaluation
+engine may store an optional gzip-compressed NDJSON sidecar beside its
+canonical `.tkp1.gz` blob under the derived R2 key
+`<stem>.people.jsonl.gz` (for example
+`poses/<id>/<engine>.people.jsonl.gz`). Contributor uploads do not write
+this sidecar and training exports never read it.
+
+- **Line 0 (header):** `{"width": <int>, "height": <int>}` — source frame
+  dimensions in pixels.
+- **Lines 1..N (frames, 10 Hz):**
+  `{"frameIndex": <int>, "timestamp": <float>, "people": [...]}` where
+  each entry in `people` holds `keypoints` (17 COCO keypoints as
+  `[x, y, confidence]` normalized to `[0, 1]` in the same coordinate space
+  as `TKP1` §4) and optional `box` (`[x1, y1, x2, y2]` normalized) and
+  `detectorScore`.
+- **Size and transport:** served with `Content-Type: application/gzip`,
+  `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and the
+  same `MAX_CANONICAL_BLOB_BYTES` (64 MiB) cap as `TKP1`. Missing sidecars
+  answer `404 NOT_FOUND`, and the admin player falls back to `.tkp1.gz`.

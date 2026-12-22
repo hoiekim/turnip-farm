@@ -822,6 +822,7 @@ export function PosePlayer({
 
   const selectSoloTrack = useCallback(
     (trackId: number, seekIfAbsent = true) => {
+      if (!allSwimlaneTracks.some((t) => t.id === trackId)) return;
       if (displayMode === "solo" && activeSoloId === trackId) {
         setDisplayMode("all");
         setSoloTrackId(null);
@@ -935,6 +936,7 @@ export function PosePlayer({
       let bestId: number | null = null;
       let bestDist = Infinity;
       for (const item of items) {
+        if (!allSwimlaneTracks.some((t) => t.id === item.displayTrackId)) continue;
         const d = Math.hypot(fx - item.obs.cx, fy - item.obs.cy);
         const hitRadius = Math.max(0.09, Math.max(item.obs.w, item.obs.h) * 0.85);
         if (d <= hitRadius && d < bestDist) {
@@ -949,7 +951,7 @@ export function PosePlayer({
         setSoloTrackId(null);
       }
     },
-    [displayMode, camera, selectSoloTrack],
+    [displayMode, camera, allSwimlaneTracks, selectSoloTrack],
   );
 
   // Playback loop.
