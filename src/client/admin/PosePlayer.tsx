@@ -3,6 +3,7 @@ import {
   AdminError,
   type AdminEvalClip,
   type AdminSource,
+  fetchPeopleBlob,
   fetchPoseBlob,
   saveEvalClips,
 } from "./api";
@@ -13,21 +14,29 @@ import {
   type ComparisonSummary,
   FULL_VIEWPORT,
   type FailureKind,
+  type MultiPersonPose,
+  type MultiPersonTrack,
   type NonGapSkeleton,
   type Pose,
   type PoseObservation,
   type PoseTrack,
   type TrackAnalysis,
+  type TrackedPersonDetection,
   type TrackedSkeletonResult,
   advance,
+  alignSecondaryPeopleColors,
   analyzeComparison,
   computeFollowCamera,
+  computeMultiFollowCamera,
+  decodePeoplePose,
   decodePose,
   formatSeconds,
   gapRuns,
   isInvertedPose,
   isUsablePose,
+  nearbyMultiTracksAt,
   nearbyTracksAt,
+  personColor,
   poseObservationAt,
   resolveMatchedSkeleton,
   resolveTrackedSkeleton,
@@ -45,7 +54,7 @@ const ASPECTS = {
 } as const;
 type Aspect = keyof typeof ASPECTS;
 type ViewMode = "side-by-side" | "overlay" | "single";
-type TrackMode = "stabilize" | "lock" | "raw";
+type PersonDisplayMode = "all" | "solo" | "raw";
 
 const INSET = 0.08;
 
@@ -63,6 +72,12 @@ type EngineLoad =
   | { kind: "loading" }
   | { kind: "error"; message: string }
   | { kind: "ready"; pose: Pose };
+
+type PeopleLoad =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "absent" }
+  | { kind: "ready"; pose: MultiPersonPose };
 
 function trackZoneLabel(x: number): string {
   if (x < 0.35) return "left";
@@ -218,14 +233,14 @@ function collectSameTrackTrail(
   analysis: TrackAnalysis,
   frame: number,
   targetTrackId: number,
-  trackMode: TrackMode,
+  displayMode: PersonDisplayMode,
   lookback = 6,
 ): NonGapSkeleton[] {
   const out: NonGapSkeleton[] = [];
   const lo = Math.max(0, frame - lookback);
   const curFrameTrack = analysis.frameTrack[frame] ?? -1;
   for (let j = lo; j < frame; j++) {
-    if (trackMode !== "raw") {
+    if (displayMode !== "raw") {
       if (targetTrackId < 0 || analysis.frameTrack[j] !== targetTrackId) continue;
     } else if (curFrameTrack >= 0 && analysis.frameTrack[j] !== curFrameTrack) {
       continue;
@@ -234,6 +249,150 @@ function collectSameTrackTrail(
     if (!sk.gap) out.push(sk);
   }
   return out;
+}
+
+function collectMultiTrackTrail(mp: MultiPersonPose, frame: number, trackId: number, lookback = 6): NonGapSkeleton[] {
+  const out: NonGapSkeleton[] = [];
+  const lo = Math.max(0, frame - lookback);
+  for (let j = lo; j < frame; j++) {
+    const det = (mp.frames[j] ?? []).find((d) => d.trackId === trackId);
+    if (det) out.push(det.skeleton);
+  }
+  return out;
+}
+
+interface ColoredPersonDrawItem {
+  displayTrackId: number;
+  skeleton: NonGapSkeleton;
+  obs: PoseObservation;
+  dashed?: boolean;
+  alpha?: number;
+  trail?: NonGapSkeleton[];
+}
+
+function drawPersonTag(
+  ctx: CanvasRenderingContext2D,
+  label: string,
+  x: number,
+  y: number,
+  bg: string,
+  fg: string,
+) {
+  ctx.save();
+  ctx.font = "600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+  const tw = ctx.measureText(label).width;
+  const pw = tw + 8;
+  const ph = 15;
+  const rx = Math.max(4, Math.min(ctx.canvas.width - pw - 4, x - pw / 2));
+  const ry = Math.max(4, Math.min(ctx.canvas.height - ph - 4, y - ph - 6));
+  ctx.fillStyle = "rgba(11, 11, 16, 0.85)";
+  ctx.fillRect(rx, ry, pw, ph);
+  ctx.fillStyle = bg;
+  ctx.fillRect(rx, ry, pw, ph);
+  ctx.strokeStyle = fg;
+  ctx.lineWidth = 0.75;
+  ctx.strokeRect(rx, ry, pw, ph);
+  ctx.fillStyle = fg;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, rx + pw / 2, ry + ph / 2 + 0.5);
+  ctx.restore();
+}
+
+function drawMultiPersonCanvas(
+  canvas: HTMLCanvasElement,
+  items: ColoredPersonDrawItem[],
+  opts: {
+    cam: CameraViewport;
+    anchor?: PoseObservation | null;
+    failure?: FailureKind | null;
+    showTags?: boolean;
+    emptyMessage?: string;
+    overlayItems?: ColoredPersonDrawItem[];
+  },
+) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const { width, height } = canvas;
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = "#0b0b0e";
+  ctx.fillRect(0, 0, width, height);
+
+  const ox = width * INSET;
+  const oy = height * INSET;
+  const w = width * (1 - 2 * INSET);
+  const h = height * (1 - 2 * INSET);
+
+  ctx.strokeStyle = opts.failure ? "rgba(239, 68, 68, 0.55)" : "#23232a";
+  ctx.setLineDash([5, 5]);
+  ctx.lineWidth = opts.failure ? 1.5 : 1;
+  ctx.strokeRect(ox, oy, w, h);
+  ctx.setLineDash([]);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(2, 2, width - 4, height - 4);
+  ctx.clip();
+
+  const drawList = (list: ColoredPersonDrawItem[], forceDashed: boolean, baseAlpha: number) => {
+    for (const item of list) {
+      const col = personColor(item.displayTrackId);
+      if (item.trail && item.trail.length > 0) {
+        drawMotionTrail(ctx, item.trail, opts.cam, ox, oy, w, h, col.bone, col.joint);
+      }
+      drawSkeleton(ctx, item.skeleton, opts.cam, ox, oy, w, h, {
+        boneColor: col.bone,
+        jointColor: col.joint,
+        dashed: forceDashed || Boolean(item.dashed),
+        alpha: (item.alpha ?? 1) * baseAlpha,
+        lineWidth: forceDashed ? 2.6 : 3.4,
+        jointRadius: forceDashed ? 2.8 : 3.4,
+      });
+    }
+  };
+
+  if (opts.overlayItems) {
+    drawList(items, true, 0.72);
+    drawList(opts.overlayItems, false, 1);
+  } else {
+    drawList(items, false, 1);
+  }
+
+  const tagSource = opts.overlayItems ?? items;
+  if (opts.showTags && tagSource.length > 0) {
+    for (const item of tagSource) {
+      const col = personColor(item.displayTrackId);
+      let topY = Infinity;
+      let sumX = 0;
+      let count = 0;
+      for (const pt of item.skeleton.points) {
+        if (!pt) continue;
+        if (pt.y < topY) topY = pt.y;
+        sumX += pt.x;
+        count++;
+      }
+      const headX = count > 0 ? sumX / count : item.obs.cx;
+      const headY = topY < Infinity ? topY : item.obs.cy - item.obs.h / 2;
+      const px = ox + ((headX - opts.cam.x) / opts.cam.w) * w;
+      const py = oy + ((headY - opts.cam.y) / opts.cam.h) * h;
+      drawPersonTag(ctx, `#${item.displayTrackId + 1}`, px, py, col.chipBg, col.chipText);
+    }
+  }
+
+  ctx.restore();
+
+  const totalDrawn = items.length + (opts.overlayItems?.length ?? 0);
+  if (totalDrawn === 0) {
+    ctx.fillStyle = "#8a8a96";
+    ctx.font = "13px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(opts.emptyMessage ?? "Gap: no pose detected", width / 2, height / 2);
+  }
+
+  if (opts.cam.w < 0.98) {
+    const accent = tagSource[0] ? personColor(tagSource[0].displayTrackId).bone : "#38bdf8";
+    drawMinimap(ctx, width, height, opts.cam, opts.anchor ?? null, accent);
+  }
 }
 
 function drawFrameCanvas(
@@ -363,12 +522,14 @@ export function PosePlayer({
   const [viewMode, setViewMode] = useState<ViewMode>(defaultB ? "side-by-side" : "single");
 
   const [poseCache, setPoseCache] = useState<Record<string, EngineLoad>>({});
+  const [peopleCache, setPeopleCache] = useState<Record<string, PeopleLoad>>({});
   const [position, setPosition] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<number>(1);
   const [aspect, setAspect] = useState<Aspect>("portrait");
-  const [trackMode, setTrackMode] = useState<TrackMode>("stabilize");
-  const [lockedTrackId, setLockedTrackId] = useState<number | null>(null);
+  const [displayMode, setDisplayMode] = useState<PersonDisplayMode>("all");
+  const [soloTrackId, setSoloTrackId] = useState<number | null>(null);
+  const [showAllTrackLanes, setShowAllTrackLanes] = useState<boolean>(false);
   const [followZoom, setFollowZoom] = useState<boolean>(true);
   const [showTrail, setShowTrail] = useState<boolean>(true);
 
@@ -403,10 +564,12 @@ export function PosePlayer({
     setEngineB(b);
     setViewMode(b ? "side-by-side" : "single");
     setPoseCache({});
+    setPeopleCache({});
     setPlaying(false);
     seek(0);
-    setTrackMode("stabilize");
-    setLockedTrackId(null);
+    setDisplayMode("all");
+    setSoloTrackId(null);
+    setShowAllTrackLanes(false);
     setEvalClips(s.eval_clips);
     setSelectedClipId(s.eval_clips[0]?.id ?? null);
     setMarkIn(null);
@@ -436,6 +599,23 @@ export function PosePlayer({
             [engine]: { kind: "error", message: err instanceof Error ? err.message : "Failed to load pose." },
           }));
         });
+
+      setPeopleCache((prev) => {
+        if (prev[engine] && prev[engine].kind !== "idle") return prev;
+        return { ...prev, [engine]: { kind: "loading" } };
+      });
+      fetchPeopleBlob(source.id, queryEngine)
+        .then((bytes) => (bytes ? decodePeoplePose(bytes) : null))
+        .then((mp) => {
+          setPeopleCache((prev) => ({
+            ...prev,
+            [engine]: mp ? { kind: "ready", pose: mp } : { kind: "absent" },
+          }));
+        })
+        .catch((err: unknown) => {
+          if (err instanceof AdminError && err.status === 401) onSignedOut();
+          setPeopleCache((prev) => ({ ...prev, [engine]: { kind: "absent" } }));
+        });
     },
     [source.id, onSignedOut],
   );
@@ -453,7 +633,12 @@ export function PosePlayer({
   const poseA = loadA.kind === "ready" ? loadA.pose : null;
   const poseB = loadB.kind === "ready" ? loadB.pose : null;
 
-  const frameCount = poseA?.frameCount ?? poseB?.frameCount ?? source.frame_count;
+  const peopleLoadA = peopleCache[engineA] ?? { kind: "idle" as const };
+  const peopleLoadB = engineB ? (peopleCache[engineB] ?? { kind: "idle" as const }) : { kind: "idle" as const };
+  const multiA = peopleLoadA.kind === "ready" ? peopleLoadA.pose : null;
+  const multiB = peopleLoadB.kind === "ready" ? peopleLoadB.pose : null;
+
+  const frameCount = poseA?.frameCount ?? poseB?.frameCount ?? multiA?.frameCount ?? multiB?.frameCount ?? source.frame_count;
   const frame = Math.min(Math.floor(position), Math.max(0, frameCount - 1));
 
   const comparison: ComparisonSummary | null = useMemo(() => {
@@ -466,40 +651,114 @@ export function PosePlayer({
 
   // Prefer Engine B as the spatial focus driver when comparing (fewer dropouts),
   // falling back to Engine A in single mode or while B is loading.
-  const driverIsB = viewMode !== "single" && Boolean(poseB && tracksB);
+  const driverIsB = viewMode !== "single" && Boolean((multiB || poseB) && (multiB || tracksB));
   const driverPose = driverIsB ? poseB : poseA;
   const driverTracks = driverIsB ? tracksB : tracksA;
+  const driverMulti = driverIsB ? multiB : multiA;
+  const hasTrueMulti = Boolean(driverMulti);
+
+  // Unified track list for the swimlanes UI (true multi-person tracks when available,
+  // falling back to reconstructed single-stream tracklets for contributor sources).
+  const allSwimlaneTracks: MultiPersonTrack[] = useMemo(() => {
+    if (driverMulti) return driverMulti.tracks;
+    if (!driverTracks) return [];
+    const byId = new Map<number, number[]>();
+    for (let f = 0; f < driverTracks.frameTrack.length; f++) {
+      const tid = driverTracks.frameTrack[f]!;
+      if (tid < 0) continue;
+      const arr = byId.get(tid);
+      if (arr) arr.push(f);
+      else byId.set(tid, [f]);
+    }
+    return driverTracks.tracks.map((tr) => {
+      const framesSeen = byId.get(tr.id) ?? [];
+      const runs: [number, number][] = [];
+      if (framesSeen.length > 0) {
+        let s = framesSeen[0]!;
+        let prev = s;
+        for (let i = 1; i < framesSeen.length; i++) {
+          const cur = framesSeen[i]!;
+          if (cur - prev > 4) {
+            runs.push([s, prev + 1]);
+            s = cur;
+          }
+          prev = cur;
+        }
+        runs.push([s, prev + 1]);
+      }
+      return {
+        id: tr.id,
+        firstFrame: tr.firstFrame,
+        lastFrame: tr.lastFrame,
+        frameCount: tr.frameCount,
+        avgCenter: tr.avgCenter,
+        avgHeight: tr.avgHeight,
+        motion: tr.motion,
+        invertedCount: 0,
+        runs,
+      };
+    });
+  }, [driverMulti, driverTracks]);
+
+  const nearbyMultiTracks: MultiPersonTrack[] = useMemo(() => {
+    if (driverMulti) return nearbyMultiTracksAt(driverMulti, frame, 55);
+    if (!driverTracks) return [];
+    const nearbyIds = new Set(nearbyTracksAt(driverTracks, frame, 55).map((t) => t.id));
+    return allSwimlaneTracks.filter((t) => nearbyIds.has(t.id));
+  }, [driverMulti, driverTracks, allSwimlaneTracks, frame]);
+
+  const visibleSwimlanes: MultiPersonTrack[] = useMemo(() => {
+    if (showAllTrackLanes) {
+      return [...allSwimlaneTracks]
+        .filter((t) => t.frameCount >= 3 || allSwimlaneTracks.length <= 6)
+        .sort((a, b) => b.motion - a.motion || b.frameCount - a.frameCount);
+    }
+    const base = [...nearbyMultiTracks];
+    if (soloTrackId !== null && !base.some((t) => t.id === soloTrackId)) {
+      const soloTr = allSwimlaneTracks.find((t) => t.id === soloTrackId);
+      if (soloTr) base.unshift(soloTr);
+    }
+    return base;
+  }, [showAllTrackLanes, allSwimlaneTracks, nearbyMultiTracks, soloTrackId]);
+
+  const activeSoloId =
+    displayMode === "solo"
+      ? (soloTrackId !== null && allSwimlaneTracks.some((t) => t.id === soloTrackId)
+          ? soloTrackId
+          : (nearbyMultiTracks[0]?.id ?? allSwimlaneTracks[0]?.id ?? null))
+      : null;
 
   const autoTrackId = driverTracks ? (driverTracks.activeTrackPerFrame[frame] ?? -1) : -1;
-  const activeTrackId =
-    trackMode === "raw"
+  const fallbackTargetTrackId =
+    displayMode === "raw"
       ? -1
-      : trackMode === "lock" && lockedTrackId !== null && driverTracks?.tracks[lockedTrackId]
-        ? lockedTrackId
+      : activeSoloId !== null
+        ? activeSoloId
         : autoTrackId;
 
-  const nearbyTracks: PoseTrack[] = useMemo(
-    () => (driverTracks ? nearbyTracksAt(driverTracks, frame) : []),
-    [driverTracks, frame],
-  );
-
-  // Resolve primary/secondary skeletons under the active tracking mode.
+  // Resolve primary/secondary single-stream skeletons (used in Raw mode and fallback when people blobs are absent).
   const resolvedDriver: TrackedSkeletonResult | null = useMemo(() => {
     if (!driverPose || !driverTracks) return null;
-    if (trackMode === "raw") {
+    if (displayMode === "raw") {
       const sk = skeletonAt(driverPose, frame);
       return sk.gap ? { kind: "gap" } : { kind: "real", skeleton: sk, trackId: driverTracks.frameTrack[frame] ?? -1 };
     }
-    return resolveTrackedSkeleton(driverPose, driverTracks, frame, activeTrackId);
-  }, [driverPose, driverTracks, frame, trackMode, activeTrackId]);
+    return resolveTrackedSkeleton(driverPose, driverTracks, frame, fallbackTargetTrackId);
+  }, [driverPose, driverTracks, frame, displayMode, fallbackTargetTrackId]);
 
   const focusAnchor: PoseObservation | null = useMemo(() => {
-    if (!driverPose || !driverTracks || trackMode === "raw") return null;
-    if (activeTrackId >= 0 && driverTracks.frameTrack[frame] === activeTrackId) {
+    if (displayMode === "raw") return null;
+    if (driverMulti && activeSoloId !== null) {
+      const det = (driverMulti.frames[frame] ?? []).find((d) => d.trackId === activeSoloId);
+      if (det) return det.obs;
+      const tr = driverMulti.tracks[activeSoloId];
+      return tr ? { cx: tr.avgCenter.x, cy: tr.avgCenter.y, w: tr.avgHeight * 0.6, h: tr.avgHeight } : null;
+    }
+    if (!driverPose || !driverTracks) return null;
+    if (fallbackTargetTrackId >= 0 && driverTracks.frameTrack[frame] === fallbackTargetTrackId) {
       return poseObservationAt(driverPose, frame);
     }
     if (resolvedDriver && (resolvedDriver.kind === "real" || resolvedDriver.kind === "bridged")) {
-      // Compute center directly from the resolved (possibly bridged) skeleton
       const pts = resolvedDriver.skeleton.points.filter((p): p is { x: number; y: number } => p !== null);
       if (pts.length >= 4) {
         let minX = Infinity;
@@ -519,49 +778,179 @@ export function PosePlayer({
         return { cx: sx / pts.length, cy: sy / pts.length, w: maxX - minX, h: maxY - minY };
       }
     }
-    return activeTrackId >= 0 && driverTracks.tracks[activeTrackId]
+    return fallbackTargetTrackId >= 0 && driverTracks.tracks[fallbackTargetTrackId]
       ? {
-          cx: driverTracks.tracks[activeTrackId]!.avgCenter.x,
-          cy: driverTracks.tracks[activeTrackId]!.avgCenter.y,
-          w: driverTracks.tracks[activeTrackId]!.avgHeight * 0.6,
-          h: driverTracks.tracks[activeTrackId]!.avgHeight,
+          cx: driverTracks.tracks[fallbackTargetTrackId]!.avgCenter.x,
+          cy: driverTracks.tracks[fallbackTargetTrackId]!.avgCenter.y,
+          w: driverTracks.tracks[fallbackTargetTrackId]!.avgHeight * 0.6,
+          h: driverTracks.tracks[fallbackTargetTrackId]!.avgHeight,
         }
       : null;
-  }, [driverPose, driverTracks, frame, trackMode, activeTrackId, resolvedDriver]);
+  }, [displayMode, driverMulti, activeSoloId, driverPose, driverTracks, frame, fallbackTargetTrackId, resolvedDriver]);
 
   const resolvedB: TrackedSkeletonResult | null = useMemo(() => {
     if (!poseB || !tracksB) return null;
     if (driverIsB) return resolvedDriver;
-    if (trackMode === "raw") {
+    if (displayMode === "raw") {
       const sk = skeletonAt(poseB, frame);
       return sk.gap ? { kind: "gap" } : { kind: "real", skeleton: sk, trackId: tracksB.frameTrack[frame] ?? -1 };
     }
     return resolveMatchedSkeleton(poseB, tracksB, frame, focusAnchor);
-  }, [poseB, tracksB, driverIsB, resolvedDriver, trackMode, frame, focusAnchor]);
+  }, [poseB, tracksB, driverIsB, resolvedDriver, displayMode, frame, focusAnchor]);
 
   const resolvedA: TrackedSkeletonResult | null = useMemo(() => {
     if (!poseA || !tracksA) return null;
     if (!driverIsB) return resolvedDriver;
-    if (trackMode === "raw") {
+    if (displayMode === "raw") {
       const sk = skeletonAt(poseA, frame);
       return sk.gap ? { kind: "gap" } : { kind: "real", skeleton: sk, trackId: tracksA.frameTrack[frame] ?? -1 };
     }
     return resolveMatchedSkeleton(poseA, tracksA, frame, focusAnchor);
-  }, [poseA, tracksA, driverIsB, resolvedDriver, trackMode, frame, focusAnchor]);
+  }, [poseA, tracksA, driverIsB, resolvedDriver, displayMode, frame, focusAnchor]);
 
+  // Camera: zooms onto the soloed person when followZoom is ON; full frame when viewing All people!
   const camera: CameraViewport = useMemo(() => {
-    if (!followZoom || !driverPose || !driverTracks) return FULL_VIEWPORT;
-    const camTrack = trackMode === "raw" ? (driverTracks.frameTrack[frame] ?? -1) : activeTrackId;
+    if (!followZoom) return FULL_VIEWPORT;
+    if (displayMode === "all") return FULL_VIEWPORT;
+    if (driverMulti && activeSoloId !== null) {
+      return computeMultiFollowCamera(driverMulti, frame, activeSoloId);
+    }
+    if (!driverPose || !driverTracks) return FULL_VIEWPORT;
+    const camTrack = displayMode === "raw" ? (driverTracks.frameTrack[frame] ?? -1) : fallbackTargetTrackId;
     return computeFollowCamera(driverPose, driverTracks, frame, camTrack);
-  }, [followZoom, driverPose, driverTracks, frame, trackMode, activeTrackId]);
+  }, [followZoom, displayMode, driverMulti, activeSoloId, driverPose, driverTracks, frame, fallbackTargetTrackId]);
+
+  const selectSoloTrack = useCallback(
+    (trackId: number, seekIfAbsent = true) => {
+      if (displayMode === "solo" && activeSoloId === trackId) {
+        setDisplayMode("all");
+        setSoloTrackId(null);
+        return;
+      }
+      setSoloTrackId(trackId);
+      setDisplayMode("solo");
+      if (seekIfAbsent) {
+        const tr = allSwimlaneTracks.find((t) => t.id === trackId);
+        if (tr && (frame < tr.firstFrame || frame > tr.lastFrame)) {
+          setPlaying(false);
+          seek(tr.firstFrame);
+        }
+      }
+    },
+    [displayMode, activeSoloId, allSwimlaneTracks, frame, seek],
+  );
 
   const cycleNearbyPerson = useCallback(() => {
-    if (nearbyTracks.length < 2) return;
-    const idx = nearbyTracks.findIndex((t) => t.id === activeTrackId);
-    const next = nearbyTracks[(idx + 1) % nearbyTracks.length]!;
-    setTrackMode("lock");
-    setLockedTrackId(next.id);
-  }, [nearbyTracks, activeTrackId]);
+    if (nearbyMultiTracks.length === 0) return;
+    if (displayMode !== "solo") {
+      setSoloTrackId(nearbyMultiTracks[0]!.id);
+      setDisplayMode("solo");
+      return;
+    }
+    const idx = nearbyMultiTracks.findIndex((t) => t.id === activeSoloId);
+    if (idx === nearbyMultiTracks.length - 1) {
+      setDisplayMode("all");
+      setSoloTrackId(null);
+    } else {
+      const next = nearbyMultiTracks[(idx + 1) % nearbyMultiTracks.length]!;
+      setSoloTrackId(next.id);
+    }
+  }, [nearbyMultiTracks, displayMode, activeSoloId]);
+
+  // Build colored multi-person render items for panes A and B when not in Raw mode.
+  const driverDetsAtFrame: TrackedPersonDetection[] = useMemo(
+    () => (driverMulti ? (driverMulti.frames[frame] ?? []) : []),
+    [driverMulti, frame],
+  );
+
+  const buildMultiItems = useCallback(
+    (
+      mp: MultiPersonPose | null,
+      fallbackPose: Pose | null,
+      fallbackTracks: TrackAnalysis | null,
+      isDriver: boolean,
+    ): ColoredPersonDrawItem[] => {
+      if (mp) {
+        const rawDets = mp.frames[frame] ?? [];
+        const aligned = isDriver
+          ? rawDets.map((det) => ({ det, displayTrackId: det.trackId }))
+          : alignSecondaryPeopleColors(rawDets, driverDetsAtFrame);
+        const filtered =
+          displayMode === "solo" && activeSoloId !== null
+            ? aligned.filter((x) => x.displayTrackId === activeSoloId)
+            : aligned;
+        return filtered.map(({ det, displayTrackId }) => ({
+          displayTrackId,
+          skeleton: det.skeleton,
+          obs: det.obs,
+          trail: showTrail ? collectMultiTrackTrail(mp, frame, det.trackId) : undefined,
+        }));
+      }
+      // Graceful fallback when `.people.jsonl.gz` is absent: draw overlapping single-stream tracks in color!
+      if (!fallbackPose || !fallbackTracks) return [];
+      const nearby = nearbyTracksAt(fallbackTracks, frame, 40);
+      const targetList =
+        displayMode === "solo" && activeSoloId !== null
+          ? nearby.filter((t) => t.id === activeSoloId)
+          : nearby;
+      const items: ColoredPersonDrawItem[] = [];
+      for (const tr of targetList) {
+        const res = resolveTrackedSkeleton(fallbackPose, fallbackTracks, frame, tr.id);
+        if (res.kind !== "real" && res.kind !== "bridged") continue;
+        items.push({
+          displayTrackId: tr.id,
+          skeleton: res.skeleton,
+          obs: { cx: tr.avgCenter.x, cy: tr.avgCenter.y, w: tr.avgHeight * 0.6, h: tr.avgHeight },
+          dashed: res.kind === "bridged",
+          alpha: res.kind === "bridged" ? 0.72 : 1,
+          trail: showTrail ? collectSameTrackTrail(fallbackPose, fallbackTracks, frame, tr.id, displayMode) : undefined,
+        });
+      }
+      return items;
+    },
+    [frame, driverDetsAtFrame, displayMode, activeSoloId, showTrail],
+  );
+
+  const multiItemsA = useMemo(
+    () => (displayMode === "raw" ? [] : buildMultiItems(multiA, poseA, tracksA, !driverIsB)),
+    [displayMode, buildMultiItems, multiA, poseA, tracksA, driverIsB],
+  );
+
+  const multiItemsB = useMemo(
+    () => (displayMode === "raw" ? [] : buildMultiItems(multiB, poseB, tracksB, driverIsB)),
+    [displayMode, buildMultiItems, multiB, poseB, tracksB, driverIsB],
+  );
+
+  const handleCanvasClick = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>, items: ColoredPersonDrawItem[]) => {
+      if (displayMode === "raw") return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const nx = (e.clientX - rect.left) / rect.width;
+      const ny = (e.clientY - rect.top) / rect.height;
+      // Convert from inset canvas space back to normalized 0..1 frame coordinates
+      const fx = camera.x + ((nx - INSET) / (1 - 2 * INSET)) * camera.w;
+      const fy = camera.y + ((ny - INSET) / (1 - 2 * INSET)) * camera.h;
+
+      let bestId: number | null = null;
+      let bestDist = Infinity;
+      for (const item of items) {
+        const d = Math.hypot(fx - item.obs.cx, fy - item.obs.cy);
+        const hitRadius = Math.max(0.09, Math.max(item.obs.w, item.obs.h) * 0.85);
+        if (d <= hitRadius && d < bestDist) {
+          bestDist = d;
+          bestId = item.displayTrackId;
+        }
+      }
+      if (bestId !== null) {
+        selectSoloTrack(bestId, false);
+      } else if (displayMode === "solo") {
+        setDisplayMode("all");
+        setSoloTrackId(null);
+      }
+    },
+    [displayMode, camera, selectSoloTrack],
+  );
 
   // Playback loop.
   useEffect(() => {
@@ -587,14 +976,34 @@ export function PosePlayer({
   const currentFailure = comparison?.failures[frame] ?? null;
 
   useEffect(() => {
-    if (!poseA || !tracksA || !resolvedA || !canvasARef.current) return;
-    const trackForTrailA = driverIsB
-      ? (resolvedA.kind === "real" ? resolvedA.trackId : -1)
-      : activeTrackId;
-    const trailA = showTrail ? collectSameTrackTrail(poseA, tracksA, frame, trackForTrailA, trackMode) : undefined;
+    if (!canvasARef.current) return;
+    if (displayMode !== "raw" && (multiA || poseA)) {
+      const showTags = displayMode === "all" && (multiItemsA.length > 1 || multiItemsB.length > 1);
+      if (viewMode === "overlay" && (multiB || poseB)) {
+        drawMultiPersonCanvas(canvasARef.current, multiItemsA, {
+          cam: camera,
+          anchor: focusAnchor,
+          failure: currentFailure,
+          showTags,
+          overlayItems: multiItemsB,
+          emptyMessage: displayMode === "solo" ? "Selected person not in frame" : "Gap: no pose detected",
+        });
+      } else {
+        drawMultiPersonCanvas(canvasARef.current, multiItemsA, {
+          cam: camera,
+          anchor: focusAnchor,
+          failure: currentFailure,
+          showTags,
+          emptyMessage: displayMode === "solo" ? "Selected person not in frame" : "Gap: no pose detected",
+        });
+      }
+      return;
+    }
 
+    if (!poseA || !tracksA || !resolvedA) return;
+    const trailA = showTrail ? collectSameTrackTrail(poseA, tracksA, frame, fallbackTargetTrackId, displayMode) : undefined;
     if (viewMode === "overlay" && poseB && tracksB && resolvedB) {
-      const trailB = showTrail ? collectSameTrackTrail(poseB, tracksB, frame, activeTrackId, trackMode) : undefined;
+      const trailB = showTrail ? collectSameTrackTrail(poseB, tracksB, frame, fallbackTargetTrackId, displayMode) : undefined;
       drawFrameCanvas(canvasARef.current, resolvedA, {
         boneColor: "#f97316",
         jointColor: "#fdba74",
@@ -620,15 +1029,18 @@ export function PosePlayer({
       });
     }
   }, [
+    displayMode,
+    multiA,
+    multiB,
+    multiItemsA,
+    multiItemsB,
     poseA,
     tracksA,
     resolvedA,
     poseB,
     tracksB,
     resolvedB,
-    driverIsB,
-    activeTrackId,
-    trackMode,
+    fallbackTargetTrackId,
     showTrail,
     camera,
     focusAnchor,
@@ -639,8 +1051,19 @@ export function PosePlayer({
   ]);
 
   useEffect(() => {
-    if (viewMode !== "side-by-side" || !poseB || !tracksB || !resolvedB || !canvasBRef.current) return;
-    const trailB = showTrail ? collectSameTrackTrail(poseB, tracksB, frame, activeTrackId, trackMode) : undefined;
+    if (viewMode !== "side-by-side" || !canvasBRef.current) return;
+    if (displayMode !== "raw" && (multiB || poseB)) {
+      const showTags = displayMode === "all" && (multiItemsB.length > 1 || multiItemsA.length > 1);
+      drawMultiPersonCanvas(canvasBRef.current, multiItemsB, {
+        cam: camera,
+        anchor: focusAnchor,
+        showTags,
+        emptyMessage: displayMode === "solo" ? "Selected person not in frame" : "Gap: no pose detected",
+      });
+      return;
+    }
+    if (!poseB || !tracksB || !resolvedB) return;
+    const trailB = showTrail ? collectSameTrackTrail(poseB, tracksB, frame, fallbackTargetTrackId, displayMode) : undefined;
     drawFrameCanvas(canvasBRef.current, resolvedB, {
       boneColor: "#38bdf8",
       jointColor: "#e0f2fe",
@@ -648,7 +1071,22 @@ export function PosePlayer({
       anchor: focusAnchor,
       trail: trailB,
     });
-  }, [poseB, tracksB, resolvedB, activeTrackId, trackMode, showTrail, camera, focusAnchor, frame, aspect, viewMode]);
+  }, [
+    displayMode,
+    multiB,
+    multiItemsA,
+    multiItemsB,
+    poseB,
+    tracksB,
+    resolvedB,
+    fallbackTargetTrackId,
+    showTrail,
+    camera,
+    focusAnchor,
+    frame,
+    aspect,
+    viewMode,
+  ]);
 
   const togglePlay = useCallback(() => {
     if (frameCount <= 1) return;
@@ -887,94 +1325,73 @@ export function PosePlayer({
         </label>
       </div>
 
-      {/* Person isolation, follow-zoom & motion-trail toolbar */}
+      {/* Multi-person display, solo lock, follow-zoom & motion-trail toolbar */}
       <div className="studio-focus-bar">
         <div className="focus-group">
-          <div className="studio-seg" role="group" aria-label="Person tracking mode">
+          <div className="studio-seg" role="group" aria-label="Person display mode">
             <button
               type="button"
-              className={`seg-btn${trackMode === "stabilize" ? " is-active" : ""}`}
+              className={`seg-btn${displayMode === "all" ? " is-active" : ""}`}
               onClick={() => {
-                setTrackMode("stabilize");
-                setLockedTrackId(null);
+                setDisplayMode("all");
+                setSoloTrackId(null);
               }}
-              title="Auto-follow active person and smooth out bystander flashes"
+              title="Show all detected people in one frame, color-coded by track"
             >
-              Stabilize
+              All people
             </button>
             <button
               type="button"
-              className={`seg-btn${trackMode === "lock" ? " is-active" : ""}`}
-              disabled={activeTrackId < 0 && nearbyTracks.length === 0}
+              className={`seg-btn${displayMode === "solo" ? " is-active" : ""}`}
+              disabled={allSwimlaneTracks.length === 0}
               onClick={() => {
-                const target = activeTrackId >= 0 ? activeTrackId : (nearbyTracks[0]?.id ?? null);
-                setLockedTrackId(target);
-                setTrackMode("lock");
+                const target = activeSoloId ?? nearbyMultiTracks[0]?.id ?? allSwimlaneTracks[0]?.id ?? null;
+                setSoloTrackId(target);
+                setDisplayMode("solo");
               }}
-              title="Lock onto one person and ignore everyone else"
+              title="Display only the selected person track"
             >
-              Lock{trackMode === "lock" && lockedTrackId !== null ? ` #${lockedTrackId + 1}` : ""}
+              Solo{activeSoloId !== null ? ` #${activeSoloId + 1}` : ""}
             </button>
             <button
               type="button"
-              className={`seg-btn${trackMode === "raw" ? " is-active" : ""}`}
-              onClick={() => setTrackMode("raw")}
-              title="Show raw unfiltered pose stream"
+              className={`seg-btn${displayMode === "raw" ? " is-active" : ""}`}
+              onClick={() => setDisplayMode("raw")}
+              title="Show raw single-person primary() stream from .tkp1.gz"
             >
-              Raw
+              Raw primary
             </button>
           </div>
 
-          {trackMode !== "raw" && nearbyTracks.length > 1 && (
-            <div className="focus-person-picker">
-              <label className="studio-select">
-                Person
-                <select
-                  value={activeTrackId >= 0 ? String(activeTrackId) : ""}
-                  onChange={(e) => {
-                    const tid = Number(e.target.value);
-                    if (!Number.isNaN(tid)) {
-                      setLockedTrackId(tid);
-                      setTrackMode("lock");
-                    }
-                  }}
-                >
-                  {nearbyTracks.map((tr) => (
-                    <option key={tr.id} value={String(tr.id)}>
-                      #{tr.id + 1} · {trackZoneLabel(tr.avgCenter.x)}
-                      {tr.id === autoTrackId ? " (active)" : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="button"
-                className="btn-sm"
-                onClick={cycleNearbyPerson}
-                title="Switch to another person in frame (P)"
-              >
-                ⇄ Switch ({nearbyTracks.length})
-              </button>
-            </div>
+          {displayMode !== "raw" && nearbyMultiTracks.length > 1 && (
+            <button
+              type="button"
+              className="btn-sm"
+              onClick={cycleNearbyPerson}
+              title="Cycle solo person or back to all (P)"
+            >
+              ⇄ {displayMode === "solo" ? "Next person" : `Solo (${nearbyMultiTracks.length})`}
+            </button>
           )}
         </div>
 
         <div className="focus-toggles">
           <button
             type="button"
-            className={`btn-sm${followZoom ? " btn-sm-active" : ""}`}
+            className={`btn-sm${followZoom && displayMode !== "all" ? " btn-sm-active" : ""}`}
             aria-pressed={followZoom}
+            disabled={displayMode === "all"}
             onClick={() => setFollowZoom((z) => !z)}
-            title="Auto-zoom and center on the focused person (Z)"
+            title={displayMode === "all" ? "Select a person (Solo) to zoom in on them" : "Auto-zoom on the soloed person (Z)"}
           >
-            Zoom {followZoom ? "On" : "Off"}
+            Zoom {displayMode === "all" ? "Full" : followZoom ? "On" : "Off"}
           </button>
           <button
             type="button"
             className={`btn-sm${showTrail ? " btn-sm-active" : ""}`}
             aria-pressed={showTrail}
             onClick={() => setShowTrail((t) => !t)}
-            title="Show fading motion trail for the focused person (T)"
+            title="Show fading motion trail (T)"
           >
             Trail {showTrail ? "On" : "Off"}
           </button>
@@ -999,12 +1416,17 @@ export function PosePlayer({
                 {comparison.invertedDropCount} inverted drops
               </span>
             )}
-            {driverTracks && driverTracks.rawSwitchCount > 0 && (
+            {hasTrueMulti ? (
               <span className="stat-pill stat-pill-track">
-                {trackMode === "raw"
-                  ? `${driverTracks.rawSwitchCount} person switches`
-                  : `${driverTracks.rawSwitchCount} switches stabilized`}
+                {driverDetsAtFrame.length} {driverDetsAtFrame.length === 1 ? "person" : "people"} in frame · {allSwimlaneTracks.length} tracks
               </span>
+            ) : (
+              driverTracks &&
+              driverTracks.rawSwitchCount > 0 && (
+                <span className="stat-pill stat-pill-track">
+                  {driverTracks.rawSwitchCount} primary switches
+                </span>
+              )
             )}
           </div>
           <div className="failure-nav">
@@ -1039,13 +1461,15 @@ export function PosePlayer({
               {engineA}
               {viewMode === "overlay" && engineB ? ` vs ${engineB}` : ""}
             </span>
-            <span className={`pane-badge${resolvedA?.kind === "bridged" ? " is-warn" : resolvedA?.kind === "filtered-other" ? "" : !usableA ? " is-bad" : ""}`}>
-              {poseA
-                ? resolvedA?.kind === "bridged"
-                  ? "bridged · bystander skipped"
-                  : resolvedA?.kind === "filtered-other"
-                    ? "other person filtered"
-                    : `${jointsA}/17 ${usableA ? "usable" : "unusable"}`
+            <span className={`pane-badge${displayMode !== "raw" && multiA ? (multiItemsA.length > 0 ? " is-good" : " is-bad") : !usableA ? " is-bad" : ""}`}>
+              {poseA || multiA
+                ? displayMode !== "raw" && multiA
+                  ? displayMode === "all"
+                    ? `${multiItemsA.length} ${multiItemsA.length === 1 ? "person" : "people"}`
+                    : multiItemsA[0]
+                      ? `Solo #${multiItemsA[0].displayTrackId + 1}`
+                      : "not detected"
+                  : `${jointsA}/17 ${usableA ? "usable" : "unusable"}`
                 : loadA.kind === "error"
                   ? "error"
                   : "loading…"}
@@ -1059,9 +1483,11 @@ export function PosePlayer({
             )}
             <canvas
               ref={canvasARef}
-              className="player-canvas"
+              className={`player-canvas${displayMode !== "raw" ? " is-pickable" : ""}`}
               width={size.width}
               height={size.height}
+              onClick={(e) => handleCanvasClick(e, viewMode === "overlay" ? multiItemsB : multiItemsA)}
+              title={displayMode === "all" ? "Click any person to solo & zoom" : displayMode === "solo" ? "Click background to show all people" : undefined}
               aria-label={`${engineA} pose skeleton, frame ${frame + 1} of ${frameCount}`}
             />
           </div>
@@ -1074,13 +1500,15 @@ export function PosePlayer({
                 <span className="dot dot-b" />
                 {engineB}
               </span>
-              <span className={`pane-badge${resolvedB?.kind === "bridged" ? " is-warn" : resolvedB?.kind === "filtered-other" ? "" : usableB ? " is-good" : " is-bad"}`}>
-                {poseB
-                  ? resolvedB?.kind === "bridged"
-                    ? `bridged · #${resolvedB.trackId + 1}`
-                    : resolvedB?.kind === "filtered-other"
-                      ? "other person filtered"
-                      : `${jointsB}/17 ${usableB ? "usable" : "unusable"}${invertedB ? " · inverted" : ""}`
+              <span className={`pane-badge${displayMode !== "raw" && multiB ? (multiItemsB.length > 0 ? " is-good" : " is-bad") : usableB ? " is-good" : " is-bad"}`}>
+                {poseB || multiB
+                  ? displayMode !== "raw" && multiB
+                    ? displayMode === "all"
+                      ? `${multiItemsB.length} ${multiItemsB.length === 1 ? "person" : "people"}`
+                      : multiItemsB[0]
+                        ? `Solo #${multiItemsB[0].displayTrackId + 1}`
+                        : "not detected"
+                    : `${jointsB}/17 ${usableB ? "usable" : "unusable"}${invertedB ? " · inverted" : ""}`
                   : loadB.kind === "error"
                     ? "error"
                     : "loading…"}
@@ -1089,9 +1517,11 @@ export function PosePlayer({
             <div className="pane-canvas-wrap">
               <canvas
                 ref={canvasBRef}
-                className="player-canvas"
+                className={`player-canvas${displayMode !== "raw" ? " is-pickable" : ""}`}
                 width={size.width}
                 height={size.height}
+                onClick={(e) => handleCanvasClick(e, multiItemsB)}
+                title={displayMode === "all" ? "Click any person to solo & zoom" : displayMode === "solo" ? "Click background to show all people" : undefined}
                 aria-label={`${engineB} pose skeleton, frame ${frame + 1} of ${frameCount}`}
               />
             </div>
@@ -1246,6 +1676,94 @@ export function PosePlayer({
             seek(Number(e.target.value));
           }}
         />
+
+        {/* Interactive multi-person track swimlanes */}
+        {displayMode !== "raw" && allSwimlaneTracks.length > 1 && (
+          <div className="people-tracks-panel">
+            <div className="people-tracks-head">
+              <span className="people-tracks-title">
+                People tracks ({nearbyMultiTracks.length} near playhead · {allSwimlaneTracks.length} total) — click any track or skeleton to solo
+              </span>
+              <div className="people-tracks-actions">
+                {displayMode === "solo" && (
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    onClick={() => {
+                      setDisplayMode("all");
+                      setSoloTrackId(null);
+                    }}
+                  >
+                    Show all people
+                  </button>
+                )}
+                {allSwimlaneTracks.length > visibleSwimlanes.length || showAllTrackLanes ? (
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    onClick={() => setShowAllTrackLanes((v) => !v)}
+                  >
+                    {showAllTrackLanes ? "Nearby only" : `All ${allSwimlaneTracks.length} tracks`}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            <div className="people-tracks-list">
+              {visibleSwimlanes.map((tr) => {
+                const col = personColor(tr.id);
+                const isSolo = displayMode === "solo" && activeSoloId === tr.id;
+                const isDimmed = displayMode === "solo" && activeSoloId !== tr.id;
+                return (
+                  <div key={tr.id} className={`track-lane${isSolo ? " is-solo" : ""}${isDimmed ? " is-dim" : ""}`}>
+                    <button
+                      type="button"
+                      className="track-lane-btn"
+                      style={isSolo ? { borderColor: col.bone, background: col.chipBg } : undefined}
+                      onClick={() => selectSoloTrack(tr.id, true)}
+                      title={`Person #${tr.id + 1} (${trackZoneLabel(tr.avgCenter.x)}, ${tr.frameCount}f) — click to ${isSolo ? "show all" : "solo"}`}
+                    >
+                      <span className="track-swatch" style={{ background: col.bone }} />
+                      <span className="track-lane-name">
+                        #{tr.id + 1} · {trackZoneLabel(tr.avgCenter.x)}
+                      </span>
+                      {isSolo && <span className="track-solo-pill" style={{ color: col.chipText }}>solo</span>}
+                    </button>
+                    <div
+                      className="track-lane-strip"
+                      onClick={(e) => {
+                        if (frameCount <= 1) return;
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        if (rect.width <= 0) return;
+                        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                        setPlaying(false);
+                        seek(Math.round(ratio * (frameCount - 1)));
+                        setSoloTrackId(tr.id);
+                        setDisplayMode("solo");
+                      }}
+                    >
+                      {tr.runs.map(([start, end]) => (
+                        <span
+                          key={`${tr.id}-${start}`}
+                          className="track-lane-seg"
+                          style={{
+                            left: pct(start),
+                            width: `max(3px, ${pct(end - start)})`,
+                            background: col.bone,
+                          }}
+                        />
+                      ))}
+                      <span
+                        className="tl-playhead"
+                        style={{ left: `${(frame / Math.max(1, frameCount - 1)) * 100}%` }}
+                        aria-hidden="true"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Failure segments quick-jump list */}

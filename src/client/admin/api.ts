@@ -110,6 +110,25 @@ export async function fetchPoseBlob(sourceId: string, engine?: string): Promise<
   return new Uint8Array(await res.arrayBuffer());
 }
 
+/**
+ * Fetches the optional multi-person `.people.jsonl.gz` sidecar for an engine.
+ * Returns null if the source has no multi-person data (HTTP 404).
+ */
+export async function fetchPeopleBlob(
+  sourceId: string,
+  engine?: string,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  const params = new URLSearchParams({ format: "people" });
+  if (engine) params.set("engine", engine);
+  try {
+    const res = await call("GET", `/api/admin/sources/${sourceId}/pose?${params}`);
+    return new Uint8Array(await res.arrayBuffer());
+  } catch (err) {
+    if (err instanceof AdminError && err.status === 404) return null;
+    throw err;
+  }
+}
+
 export async function saveEvalClips(
   sourceId: string,
   evalClips: Omit<AdminEvalClip, "id">[],

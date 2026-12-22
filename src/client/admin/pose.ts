@@ -786,3 +786,486 @@ export function computeFollowCamera(
   return { x, y, w: crop, h: crop };
 }
 
+// ============================================================================
+// True multi-person (.people.jsonl.gz) decoding, 1-to-1 tracking & colors
+// ============================================================================
+
+export interface PersonColor {
+  bone: string;
+  joint: string;
+  chipBg: string;
+  chipText: string;
+}
+
+export const PERSON_PALETTE: readonly PersonColor[] = [
+  { bone: "#38bdf8", joint: "#e0f2fe", chipBg: "rgba(56, 189, 248, 0.22)", chipText: "#bae6fd" }, // cyan
+  { bone: "#f97316", joint: "#ffedd5", chipBg: "rgba(249, 115, 22, 0.22)", chipText: "#fed7aa" }, // orange
+  { bone: "#22c55e", joint: "#dcfce7", chipBg: "rgba(34, 197, 94, 0.22)", chipText: "#bbf7d0" }, // green
+  { bone: "#a855f7", joint: "#f3e8ff", chipBg: "rgba(168, 85, 247, 0.24)", chipText: "#e9d5ff" }, // purple
+  { bone: "#f43f5e", joint: "#ffe4e6", chipBg: "rgba(244, 63, 94, 0.22)", chipText: "#fecdd3" }, // rose
+  { bone: "#eab308", joint: "#fef9c3", chipBg: "rgba(234, 179, 8, 0.22)", chipText: "#fef08a" }, // gold
+  { bone: "#14b8a6", joint: "#ccfbf1", chipBg: "rgba(20, 184, 166, 0.22)", chipText: "#99f6e4" }, // teal
+  { bone: "#ec4899", joint: "#fce7f3", chipBg: "rgba(236, 72, 153, 0.22)", chipText: "#fbcfe8" }, // pink
+];
+
+export function personColor(trackId: number): PersonColor {
+  const idx = ((trackId % PERSON_PALETTE.length) + PERSON_PALETTE.length) % PERSON_PALETTE.length;
+  return PERSON_PALETTE[idx]!;
+}
+
+export interface MultiPersonTrack {
+  id: number;
+  firstFrame: number;
+  lastFrame: number;
+  frameCount: number;
+  avgCenter: { x: number; y: number };
+  avgHeight: number;
+  motion: number;
+  invertedCount: number;
+  /** Merged contiguous [start, end) frame spans for timeline swimlanes. */
+  runs: [number, number][];
+}
+
+export interface TrackedPersonDetection {
+  trackId: number;
+  skeleton: NonGapSkeleton;
+  obs: PoseObservation;
+  box: [number, number, number, number] | null;
+  visibleJoints: number;
+  usable: boolean;
+  inverted: boolean;
+}
+
+export interface MultiPersonPose {
+  width: number;
+  height: number;
+  frameCount: number;
+  frames: TrackedPersonDetection[][];
+  tracks: MultiPersonTrack[];
+}
+
+interface RawPeoplePerson {
+  box?: number[];
+  detectorScore?: number;
+  keypoints?: number[][];
+}
+
+interface RawPeopleLine {
+  width?: number;
+  height?: number;
+  frameIndex?: number;
+  timestamp?: number;
+  people?: RawPeoplePerson[];
+}
+
+function boxIoU(a: [number, number, number, number] | null, b: [number, number, number, number] | null): number {
+  if (!a || !b) return 0;
+  const ix1 = Math.max(a[0], b[0]);
+  const iy1 = Math.max(a[1], b[1]);
+  const ix2 = Math.min(a[2], b[2]);
+  const iy2 = Math.min(a[3], b[3]);
+  const iw = Math.max(0, ix2 - ix1);
+  const ih = Math.max(0, iy2 - iy1);
+  const inter = iw * ih;
+  if (inter <= 0) return 0;
+  const areaA = Math.max(0, a[2] - a[0]) * Math.max(0, a[3] - a[1]);
+  const areaB = Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
+  const union = areaA + areaB - inter;
+  return union > 0 ? inter / union : 0;
+}
+
+function parseDetection(raw: RawPeoplePerson, fFloor: number): Omit<TrackedPersonDetection, "trackId"> | null {
+  const kps = raw.keypoints;
+  if (!Array.isArray(kps) || kps.length < TKP1_KEYPOINT_COUNT) return null;
+
+  const points: ({ x: number; y: number } | null)[] = [];
+  let visCount = 0;
+  let allSumX = 0;
+  let allSumY = 0;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  for (let k = 0; k < TKP1_KEYPOINT_COUNT; k++) {
+    const entry = kps[k];
+    const x = entry?.[0] ?? 0;
+    const y = entry?.[1] ?? 0;
+    const c = Math.fround(entry?.[2] ?? 0);
+    if (c > fFloor) {
+      points.push({ x, y });
+      visCount++;
+      allSumX += x;
+      allSumY += y;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    } else {
+      points.push(null);
+    }
+  }
+
+  if (visCount === 0) return null;
+
+  const edges = SKELETON_EDGES.filter(([a, b]) => points[a] !== null && points[b] !== null);
+  let torsoCount = 0;
+  let torsoX = 0;
+  let torsoY = 0;
+  for (const k of TORSO_JOINTS) {
+    const pt = points[k];
+    if (pt) {
+      torsoX += pt.x;
+      torsoY += pt.y;
+      torsoCount++;
+    }
+  }
+
+  const box: [number, number, number, number] | null =
+    Array.isArray(raw.box) && raw.box.length === 4
+      ? [raw.box[0]!, raw.box[1]!, raw.box[2]!, raw.box[3]!]
+      : null;
+
+  const cx = torsoCount >= 2 ? torsoX / torsoCount : allSumX / visCount;
+  const cy = torsoCount >= 2 ? torsoY / torsoCount : allSumY / visCount;
+  const w = box ? Math.max(0.01, box[2] - box[0]) : Math.max(0.01, maxX - minX);
+  const h = box ? Math.max(0.02, box[3] - box[1]) : Math.max(0.02, maxY - minY);
+
+  let inverted = false;
+  if (points[5] && points[6] && points[11] && points[12]) {
+    const shY = 0.5 * (points[5]!.y + points[6]!.y);
+    const hipY = 0.5 * (points[11]!.y + points[12]!.y);
+    inverted = hipY < shY + 0.01;
+  }
+
+  return {
+    skeleton: { gap: false, points, edges },
+    obs: { cx, cy, w, h },
+    box,
+    visibleJoints: visCount,
+    usable: visCount >= USABLE_MIN_JOINTS,
+    inverted,
+  };
+}
+
+function buildTrackRuns(frameIndices: number[], bridgeGap = 3): [number, number][] {
+  if (frameIndices.length === 0) return [];
+  const runs: [number, number][] = [];
+  let start = frameIndices[0]!;
+  let prev = start;
+  for (let i = 1; i < frameIndices.length; i++) {
+    const f = frameIndices[i]!;
+    if (f - prev > bridgeGap) {
+      runs.push([start, prev + 1]);
+      start = f;
+    }
+    prev = f;
+  }
+  runs.push([start, prev + 1]);
+  return runs;
+}
+
+/**
+ * Decodes a gzipped `.people.jsonl.gz` multi-person sidecar and assigns stable
+ * persistent track IDs across frames via 1-to-1 greedy IoU + torso tracking.
+ */
+export async function decodePeoplePose(
+  gzipped: Uint8Array<ArrayBuffer>,
+  floor = CONFIDENCE_FLOOR,
+  maxGapFrames = 25,
+): Promise<MultiPersonPose> {
+  const bytes = await gunzipCapped(gzipped);
+  const text = new TextDecoder().decode(bytes);
+  const rawLines = text.split("\n");
+
+  let width = 0;
+  let height = 0;
+  const fFloor = Math.fround(floor);
+  const perFrameRaw: Omit<TrackedPersonDetection, "trackId">[][] = [];
+
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i]!.trim();
+    if (!line) continue;
+    let parsed: RawPeopleLine;
+    try {
+      parsed = JSON.parse(line) as RawPeopleLine;
+    } catch {
+      throw new PoseError("invalid JSON in multi-person pose file");
+    }
+    if (perFrameRaw.length === 0 && parsed.people === undefined && typeof parsed.width === "number") {
+      width = parsed.width;
+      height = parsed.height ?? 0;
+      continue;
+    }
+    const dets: Omit<TrackedPersonDetection, "trackId">[] = [];
+    for (const p of parsed.people ?? []) {
+      const det = parseDetection(p, fFloor);
+      if (det) dets.push(det);
+    }
+    perFrameRaw.push(dets);
+  }
+
+  interface MutableMPTrack {
+    id: number;
+    firstFrame: number;
+    lastFrame: number;
+    frameCount: number;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    h: number;
+    box: [number, number, number, number] | null;
+    sumX: number;
+    sumY: number;
+    sumH: number;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    invertedCount: number;
+    framesSeen: number[];
+  }
+
+  const tracks: MutableMPTrack[] = [];
+  const frames: TrackedPersonDetection[][] = new Array(perFrameRaw.length);
+
+  for (let f = 0; f < perFrameRaw.length; f++) {
+    const dets = perFrameRaw[f]!;
+    if (dets.length === 0) {
+      frames[f] = [];
+      continue;
+    }
+
+    // Build all valid (detIdx, trackIdx, cost) edges and match greedily 1-to-1.
+    const candidates: { di: number; ti: number; cost: number }[] = [];
+    for (let ti = 0; ti < tracks.length; ti++) {
+      const tr = tracks[ti]!;
+      const dt = f - tr.lastFrame;
+      if (dt <= 0 || dt > maxGapFrames) continue;
+      const predSteps = Math.min(dt, 4);
+      const px = tr.x + tr.vx * predSteps;
+      const py = tr.y + tr.vy * predSteps;
+
+      for (let di = 0; di < dets.length; di++) {
+        const det = dets[di]!;
+        const dPred = Math.hypot(det.obs.cx - px, det.obs.cy - py);
+        const dRaw = Math.hypot(det.obs.cx - tr.x, det.obs.cy - tr.y);
+        const dist = Math.min(dPred, dRaw);
+        const iou = dt <= 3 ? boxIoU(det.box, tr.box) : 0;
+        const scale = Math.max(det.obs.h, tr.h, 0.08);
+        const thresh = Math.min(0.28, Math.max(0.09, scale * 1.05) + 0.012 * (dt - 1));
+        if (dist <= thresh || iou >= 0.25) {
+          const cost = dist - iou * 0.12;
+          candidates.push({ di, ti, cost });
+        }
+      }
+    }
+
+    candidates.sort((a, b) => a.cost - b.cost);
+    const matchedDet = new Int32Array(dets.length).fill(-1);
+    const matchedTrack = new Set<number>();
+
+    for (const c of candidates) {
+      if (matchedDet[c.di] !== -1 || matchedTrack.has(c.ti)) continue;
+      matchedDet[c.di] = c.ti;
+      matchedTrack.add(c.ti);
+    }
+
+    const frameDets: TrackedPersonDetection[] = [];
+    for (let di = 0; di < dets.length; di++) {
+      const det = dets[di]!;
+      let ti = matchedDet[di]!;
+      if (ti === -1) {
+        ti = tracks.length;
+        tracks.push({
+          id: ti,
+          firstFrame: f,
+          lastFrame: f,
+          frameCount: 1,
+          x: det.obs.cx,
+          y: det.obs.cy,
+          vx: 0,
+          vy: 0,
+          h: det.obs.h,
+          box: det.box,
+          sumX: det.obs.cx,
+          sumY: det.obs.cy,
+          sumH: det.obs.h,
+          minX: det.obs.cx,
+          maxX: det.obs.cx,
+          minY: det.obs.cy,
+          maxY: det.obs.cy,
+          invertedCount: det.inverted ? 1 : 0,
+          framesSeen: [f],
+        });
+      } else {
+        const tr = tracks[ti]!;
+        const dt = f - tr.lastFrame;
+        if (dt <= 5) {
+          tr.vx = 0.5 * tr.vx + 0.5 * ((det.obs.cx - tr.x) / dt);
+          tr.vy = 0.5 * tr.vy + 0.5 * ((det.obs.cy - tr.y) / dt);
+        } else {
+          tr.vx *= 0.2;
+          tr.vy *= 0.2;
+        }
+        tr.x = det.obs.cx;
+        tr.y = det.obs.cy;
+        tr.h = 0.7 * tr.h + 0.3 * det.obs.h;
+        tr.box = det.box;
+        tr.lastFrame = f;
+        tr.frameCount++;
+        tr.sumX += det.obs.cx;
+        tr.sumY += det.obs.cy;
+        tr.sumH += det.obs.h;
+        if (det.obs.cx < tr.minX) tr.minX = det.obs.cx;
+        if (det.obs.cx > tr.maxX) tr.maxX = det.obs.cx;
+        if (det.obs.cy < tr.minY) tr.minY = det.obs.cy;
+        if (det.obs.cy > tr.maxY) tr.maxY = det.obs.cy;
+        if (det.inverted) tr.invertedCount++;
+        tr.framesSeen.push(f);
+      }
+      frameDets.push({ ...det, trackId: ti });
+    }
+    frames[f] = frameDets;
+  }
+
+  const outTracks: MultiPersonTrack[] = tracks.map((t) => ({
+    id: t.id,
+    firstFrame: t.firstFrame,
+    lastFrame: t.lastFrame,
+    frameCount: t.frameCount,
+    avgCenter: { x: t.sumX / t.frameCount, y: t.sumY / t.frameCount },
+    avgHeight: t.sumH / t.frameCount,
+    motion: Math.hypot(t.maxX - t.minX, t.maxY - t.minY) + t.invertedCount * 0.08,
+    invertedCount: t.invertedCount,
+    runs: buildTrackRuns(t.framesSeen),
+  }));
+
+  return { width, height, frameCount: frames.length, frames, tracks: outTracks };
+}
+
+/** Tracks present near `frame` in a MultiPersonPose, sorted by activity descending. */
+export function nearbyMultiTracksAt(mp: MultiPersonPose, frame: number, radius = 45): MultiPersonTrack[] {
+  const n = mp.frameCount;
+  if (n === 0) return [];
+  const lo = Math.max(0, frame - radius);
+  const hi = Math.min(n - 1, frame + radius);
+  const localSpan = new Map<number, { count: number; minX: number; maxX: number; minY: number; maxY: number; inv: number }>();
+
+  for (let j = lo; j <= hi; j++) {
+    for (const det of mp.frames[j] ?? []) {
+      const st = localSpan.get(det.trackId);
+      if (!st) {
+        localSpan.set(det.trackId, {
+          count: 1,
+          minX: det.obs.cx,
+          maxX: det.obs.cx,
+          minY: det.obs.cy,
+          maxY: det.obs.cy,
+          inv: det.inverted ? 1 : 0,
+        });
+      } else {
+        st.count++;
+        if (det.obs.cx < st.minX) st.minX = det.obs.cx;
+        if (det.obs.cx > st.maxX) st.maxX = det.obs.cx;
+        if (det.obs.cy < st.minY) st.minY = det.obs.cy;
+        if (det.obs.cy > st.maxY) st.maxY = det.obs.cy;
+        if (det.inverted) st.inv++;
+      }
+    }
+  }
+
+  const tracks: { track: MultiPersonTrack; score: number }[] = [];
+  for (const [tid, st] of localSpan) {
+    if (st.count < 2 && localSpan.size > 1) continue;
+    const track = mp.tracks[tid];
+    if (!track) continue;
+    const score = Math.hypot(st.maxX - st.minX, st.maxY - st.minY) * 4 + st.inv * 0.15 + Math.sqrt(st.count) * 0.04;
+    tracks.push({ track, score });
+  }
+  tracks.sort((a, b) => b.score - a.score);
+  return tracks.map((x) => x.track);
+}
+
+/** Smooth aspect-preserving follow camera for one selected multi-person track. */
+export function computeMultiFollowCamera(
+  mp: MultiPersonPose,
+  frame: number,
+  trackId: number,
+): CameraViewport {
+  const RADIUS = 8;
+  const lo = Math.max(0, frame - RADIUS);
+  const hi = Math.min(mp.frameCount - 1, frame + RADIUS);
+  let wSum = 0;
+  let cxSum = 0;
+  let cySum = 0;
+  let spanMax = 0;
+
+  for (let j = lo; j <= hi; j++) {
+    const det = (mp.frames[j] ?? []).find((d) => d.trackId === trackId);
+    if (!det) continue;
+    const weight = 1 / (1 + Math.abs(j - frame) * 0.35);
+    wSum += weight;
+    cxSum += det.obs.cx * weight;
+    cySum += det.obs.cy * weight;
+    const span = Math.max(det.obs.w, det.obs.h);
+    if (span > spanMax) spanMax = span;
+  }
+
+  if (wSum === 0) {
+    const tr = mp.tracks[trackId];
+    if (!tr) return FULL_VIEWPORT;
+    cxSum = tr.avgCenter.x;
+    cySum = tr.avgCenter.y;
+    spanMax = tr.avgHeight;
+    wSum = 1;
+  }
+
+  const cx = cxSum / wSum;
+  const cy = cySum / wSum;
+  const crop = Math.min(1, Math.max(0.26, spanMax * 2.8));
+  if (crop >= 0.96) return FULL_VIEWPORT;
+
+  const x = Math.max(0, Math.min(1 - crop, cx - crop / 2));
+  const y = Math.max(0, Math.min(1 - crop, cy - crop / 2));
+  return { x, y, w: crop, h: crop };
+}
+
+/**
+ * Matches detections in a secondary engine at `frame` to reference detections
+ * so the same physical person gets the same color on both side-by-side panes.
+ */
+export function alignSecondaryPeopleColors(
+  secondaryDets: TrackedPersonDetection[],
+  refDets: TrackedPersonDetection[],
+): { det: TrackedPersonDetection; displayTrackId: number }[] {
+  if (refDets.length === 0) {
+    return secondaryDets.map((det) => ({ det, displayTrackId: det.trackId }));
+  }
+  const pairs: { si: number; ri: number; dist: number }[] = [];
+  for (let si = 0; si < secondaryDets.length; si++) {
+    const s = secondaryDets[si]!;
+    for (let ri = 0; ri < refDets.length; ri++) {
+      const r = refDets[ri]!;
+      const dist = Math.hypot(s.obs.cx - r.obs.cx, s.obs.cy - r.obs.cy);
+      const maxDist = Math.max(0.18, Math.max(s.obs.h, r.obs.h) * 1.5);
+      if (dist <= maxDist) pairs.push({ si, ri, dist });
+    }
+  }
+  pairs.sort((a, b) => a.dist - b.dist);
+  const usedS = new Set<number>();
+  const usedR = new Set<number>();
+  const assigned = new Map<number, number>();
+  for (const p of pairs) {
+    if (usedS.has(p.si) || usedR.has(p.ri)) continue;
+    usedS.add(p.si);
+    usedR.add(p.ri);
+    assigned.set(p.si, refDets[p.ri]!.trackId);
+  }
+  return secondaryDets.map((det, si) => ({
+    det,
+    displayTrackId: assigned.get(si) ?? det.trackId + 100,
+  }));
+}
+

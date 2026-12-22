@@ -717,8 +717,22 @@ async fn get_admin_source_pose(
     let engine = crate::pipeline::query_param(&request, "engine")
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    let format = crate::pipeline::query_param(&request, "format")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let wants_people = match format.as_deref() {
+        None | Some("tkp1") => false,
+        Some("people") => true,
+        Some(_) => {
+            return Err(ApiError::with_details(
+                ErrorCode::ValidationError,
+                "format must be 'tkp1' or 'people'",
+                serde_json::json!({ "field": "format" }),
+            ));
+        }
+    };
 
-    let r2_key: String = if let Some(engine_name) = engine {
+    let base_r2_key: String = if let Some(engine_name) = engine {
         if engine_name.len() > 64 {
             return Err(ApiError::with_details(
                 ErrorCode::ValidationError,
@@ -761,6 +775,14 @@ async fn get_admin_source_pose(
         }
         source.get("r2_key").map_err(db_error)?
     };
+    let r2_key = if wants_people {
+        let Some(stem) = base_r2_key.strip_suffix(".tkp1.gz") else {
+            return Err(ApiError::new(ErrorCode::NotFound, "Multi-person pose not available"));
+        };
+        format!("{stem}.people.jsonl.gz")
+    } else {
+        base_r2_key
+    };
     let stream = match r2_client(&state)
         .get_stream(&r2_key, Some(MAX_CANONICAL_BLOB_BYTES))
         .await
@@ -775,6 +797,12 @@ async fn get_admin_source_pose(
         Err(error) => return Err(internal(error)),
     };
     let Some(mut stream) = stream else {
+        if wants_people {
+            return Err(ApiError::new(
+                ErrorCode::NotFound,
+                "Multi-person pose not available",
+            ));
+        }
         return Err(ApiError::new(
             ErrorCode::BlobMissing,
             "The pose blob is not in storage",

@@ -176,6 +176,7 @@ function parseArgs(argv: string[]) {
   let skipMigrate = false;
   let overwriteDrafts = false;
   let holdout = true;
+  let peopleOnly = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -186,9 +187,10 @@ function parseArgs(argv: string[]) {
     else if (arg === "--skip-migrate") skipMigrate = true;
     else if (arg === "--overwrite-drafts") overwriteDrafts = true;
     else if (arg === "--no-holdout") holdout = false;
+    else if (arg === "--people-only") peopleOnly = true;
     else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: bun run pose:import-spike --dir <spike-out-dir> [--draft-labels <path>] [--baseline movenet] [--dry-run] [--skip-migrate] [--overwrite-drafts] [--no-holdout]",
+        "Usage: bun run pose:import-spike --dir <spike-out-dir> [--draft-labels <path>] [--baseline movenet] [--dry-run] [--skip-migrate] [--overwrite-drafts] [--no-holdout] [--people-only]",
       );
       process.exit(0);
     } else {
@@ -196,7 +198,7 @@ function parseArgs(argv: string[]) {
     }
   }
   if (!dir) throw new Error("--dir <spike-out-dir> is required");
-  return { dir, draftLabels, baseline, dryRun, skipMigrate, overwriteDrafts, holdout };
+  return { dir, draftLabels, baseline, dryRun, skipMigrate, overwriteDrafts, holdout, peopleOnly };
 }
 
 function discoverEngines(spikeDir: string): string[] {
@@ -269,10 +271,46 @@ async function main() {
     secretAccessKey: process.env.R2_SECRET_ACCESS_KEY ?? "",
     bucket: process.env.R2_BUCKET ?? "",
   };
-  if (!databaseUrl) throw new Error("DATABASE_URL is required");
   if (!r2Cfg.accountId || !r2Cfg.accessKeyId || !r2Cfg.secretAccessKey || !r2Cfg.bucket) {
     throw new Error("R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET are required");
   }
+
+  if (args.peopleOnly) {
+    const tasks: { key: string; path: string }[] = [];
+    for (const video of videos) {
+      const sourceId = evalSourceId(video);
+      for (const engine of engines) {
+        const peoplePath = join(args.dir, engine, "people", `${video}.jsonl.gz`);
+        try {
+          if (statSync(peoplePath).isFile()) {
+            tasks.push({ key: `poses/${sourceId}/${engine}.people.jsonl.gz`, path: peoplePath });
+          }
+        } catch {
+          // Optional multi-person file missing for this engine/video.
+        }
+      }
+    }
+    let idx = 0;
+    let uploaded = 0;
+    const worker = async () => {
+      while (true) {
+        const i = idx++;
+        if (i >= tasks.length) return;
+        const t = tasks[i]!;
+        const bytes = new Uint8Array(readFileSync(t.path));
+        await r2Put(r2Cfg, t.key, bytes);
+        uploaded++;
+        if (uploaded % 25 === 0 || uploaded === tasks.length) {
+          console.log(`Uploaded ${uploaded}/${tasks.length} multi-person blobs to R2`);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: 12 }, () => worker()));
+    console.log(`Done: ${uploaded} multi-person people.jsonl.gz blobs uploaded to R2.`);
+    return;
+  }
+
+  if (!databaseUrl) throw new Error("DATABASE_URL is required");
 
   if (!args.skipMigrate) {
     console.log("Running idempotent schema migration (turnip-farm-server migrate)...");
@@ -357,6 +395,17 @@ async function main() {
         const r2Key = `poses/${sourceId}/${engine}.tkp1.gz`;
         await r2Put(r2Cfg, r2Key, gz);
         uploadedBlobs++;
+
+        const peoplePath = join(args.dir, engine, "people", `${video}.jsonl.gz`);
+        try {
+          if (statSync(peoplePath).isFile()) {
+            const peopleBytes = new Uint8Array(readFileSync(peoplePath));
+            await r2Put(r2Cfg, `poses/${sourceId}/${engine}.people.jsonl.gz`, peopleBytes);
+            uploadedBlobs++;
+          }
+        } catch {
+          // Optional multi-person file absent.
+        }
 
         await db.exclusive(async (tx) => {
           await tx.delete(Delete.from("source_poses").key([sourceId, engine]));

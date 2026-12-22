@@ -8,13 +8,18 @@ import {
   type Pose,
   PoseError,
   advance,
+  alignSecondaryPeopleColors,
   analyzeComparison,
   computeFollowCamera,
+  computeMultiFollowCamera,
+  decodePeoplePose,
   decodePose,
   formatSeconds,
   gapRuns,
   gunzipCapped,
+  nearbyMultiTracksAt,
   nearbyTracksAt,
+  personColor,
   poseObservationAt,
   resolveMatchedSkeleton,
   resolveTrackedSkeleton,
@@ -273,6 +278,60 @@ describe("multi-person track stabilization & follow camera", () => {
     expect(resolveMatchedSkeleton(poseA, analysisA, 1, anchor).kind).toBe("filtered-other");
     expect(resolveMatchedSkeleton(poseA, analysisA, 2, anchor).kind).toBe("gap");
     expect(computeFollowCamera(makePose([gap()]), segmentPoseTracks(makePose([gap()])), 0, -1)).toEqual(FULL_VIEWPORT);
+  });
+
+  test("decodePeoplePose tracks simultaneous people 1-to-1 with persistent IDs, runs, and colors", async () => {
+    const lines = [
+      JSON.stringify({ width: 1080, height: 1920 }),
+      JSON.stringify({
+        frameIndex: 0,
+        timestamp: 0,
+        people: [
+          { box: [0.08, 0.5, 0.16, 0.62], keypoints: personAt(0.12, 0.56, 0.12) },
+          { box: [0.66, 0.44, 0.74, 0.56], keypoints: personAt(0.70, 0.50, 0.12) },
+        ],
+      }),
+      JSON.stringify({
+        frameIndex: 3,
+        timestamp: 0.1,
+        people: [
+          // Reversed order in detector output — 1-to-1 tracker must preserve IDs!
+          { box: [0.70, 0.44, 0.78, 0.56], keypoints: personAt(0.74, 0.50, 0.12) },
+          { box: [0.08, 0.5, 0.16, 0.62], keypoints: personAt(0.12, 0.56, 0.12) },
+        ],
+      }),
+      JSON.stringify({
+        frameIndex: 6,
+        timestamp: 0.2,
+        people: [
+          { box: [0.74, 0.44, 0.82, 0.56], keypoints: personAt(0.78, 0.50, 0.12) },
+        ],
+      }),
+    ];
+    const gz = Bun.gzipSync(new TextEncoder().encode(lines.join("\n") + "\n"));
+    const mp = await decodePeoplePose(gz);
+
+    expect(mp.frameCount).toBe(3);
+    expect(mp.tracks.length).toBe(2);
+    const idLeft = mp.frames[0]![0]!.trackId;
+    const idRight = mp.frames[0]![1]!.trackId;
+    expect(idLeft).not.toBe(idRight);
+    // Frame 1 had reversed detector ordering, yet IDs stay consistent!
+    expect(mp.frames[1]![0]!.trackId).toBe(idRight);
+    expect(mp.frames[1]![1]!.trackId).toBe(idLeft);
+    // Moving right athlete has higher local score in nearbyMultiTracksAt
+    const nearby = nearbyMultiTracksAt(mp, 1);
+    expect(nearby[0]!.id).toBe(idRight);
+    expect(mp.tracks[idRight]!.runs).toEqual([[0, 3]]);
+    expect(mp.tracks[idLeft]!.runs).toEqual([[0, 2]]);
+    // Distinct colors & follow camera zooms onto selected athlete
+    expect(personColor(idLeft).bone).not.toBe(personColor(idRight).bone);
+    const cam = computeMultiFollowCamera(mp, 1, idRight);
+    expect(cam.w).toBeLessThan(0.5);
+    expect(cam.x).toBeGreaterThan(0.45);
+    // Secondary color alignment matches same spatial person
+    const aligned = alignSecondaryPeopleColors([mp.frames[1]![0]!], mp.frames[0]!);
+    expect(aligned[0]!.displayTrackId).toBe(idRight);
   });
 });
 
