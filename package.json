@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test src db scripts",
     "db:migrate": "cargo run --quiet --bin turnip-farm-server -- migrate",
+    "seed": "bun scripts/seed.ts",
     "moderation:source-account": "bun scripts/source-account.ts",
     "moderation:block": "bun scripts/block-account.ts",
     "labels:candidates": "bun scripts/label-candidates.ts",
