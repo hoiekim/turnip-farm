@@ -300,8 +300,8 @@ export function PosePlayer({
       });
     } else {
       drawFrameCanvas(canvasARef.current, poseA, frame, {
-        boneColor: currentFailure ? "#ef4444" : "#e0509c",
-        jointColor: "#f2f2f4",
+        boneColor: currentFailure ? "#ef4444" : "#f97316",
+        jointColor: "#fdba74",
         failure: currentFailure,
       });
     }
@@ -453,6 +453,15 @@ export function PosePlayer({
     setNewNameInput("");
   };
 
+  const seekFromTrackEvent = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget || frameCount <= 1) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    setPlaying(false);
+    seek(Math.round(ratio * (frameCount - 1)));
+  };
+
   const size = ASPECTS[aspect];
   const pct = (f: number) => `${(f / Math.max(1, frameCount)) * 100}%`;
   const trickSuggestions = useMemo(
@@ -589,18 +598,20 @@ export function PosePlayer({
               {poseA ? `${jointsA}/17 ${usableA ? "usable" : "unusable"}` : loadA.kind === "error" ? "error" : "loading…"}
             </span>
           </div>
-          {currentFailure && (
-            <div className="pane-alert">
-              {FAILURE_LABELS[currentFailure]}
-            </div>
-          )}
-          <canvas
-            ref={canvasARef}
-            className="player-canvas"
-            width={size.width}
-            height={size.height}
-            aria-label={`${engineA} pose skeleton, frame ${frame + 1} of ${frameCount}`}
-          />
+          <div className="pane-canvas-wrap">
+            {currentFailure && (
+              <div className="pane-alert">
+                {FAILURE_LABELS[currentFailure]}
+              </div>
+            )}
+            <canvas
+              ref={canvasARef}
+              className="player-canvas"
+              width={size.width}
+              height={size.height}
+              aria-label={`${engineA} pose skeleton, frame ${frame + 1} of ${frameCount}`}
+            />
+          </div>
         </div>
 
         {viewMode === "side-by-side" && engineB && (
@@ -618,13 +629,15 @@ export function PosePlayer({
                     : "loading…"}
               </span>
             </div>
-            <canvas
-              ref={canvasBRef}
-              className="player-canvas"
-              width={size.width}
-              height={size.height}
-              aria-label={`${engineB} pose skeleton, frame ${frame + 1} of ${frameCount}`}
-            />
+            <div className="pane-canvas-wrap">
+              <canvas
+                ref={canvasBRef}
+                className="player-canvas"
+                width={size.width}
+                height={size.height}
+                aria-label={`${engineB} pose skeleton, frame ${frame + 1} of ${frameCount}`}
+              />
+            </div>
           </div>
         )}
       </div>
@@ -701,54 +714,66 @@ export function PosePlayer({
 
       {/* Multi-track timeline scrubber */}
       <div className="studio-timeline">
-        {/* Failure & gap strip */}
-        <div className="timeline-strip timeline-failures" title="Red = Engine A failure vs Engine B; gray = gap">
-          {poseA &&
-            gapRuns(poseA.gaps).map(([start, end]) => (
-              <span key={`gap-${start}`} className="tl-gap" style={{ left: pct(start), width: pct(end - start) }} />
-            ))}
-          {comparison?.runs.map((run) => (
-            <button
-              key={`fail-${run.start}`}
-              type="button"
-              className={`tl-fail tl-fail-${run.kind}`}
-              style={{ left: pct(run.start), width: `max(3px, ${pct(run.end - run.start)})` }}
-              title={`${FAILURE_LABELS[run.kind]} (${formatSeconds(run.start / CANONICAL_HZ)}–${formatSeconds(run.end / CANONICAL_HZ)})`}
-              onClick={() => {
-                setPlaying(false);
-                seek(run.start);
-              }}
-            />
-          ))}
-        </div>
-
-        {/* Eval trick windows track */}
-        <div className="timeline-strip timeline-clips">
-          {markIn !== null && markOut !== null && markOut > markIn && (
-            <span
-              className="tl-selection"
-              style={{ left: pct(markIn), width: pct(markOut - markIn) }}
-            />
-          )}
-          {evalClips.map((clip) => {
-            const label = clip.names.join(", ") || "unlabeled";
-            return (
+        <div className="timeline-tracks">
+          {/* Failure & gap strip */}
+          <div
+            className="timeline-strip timeline-failures"
+            title="Red = Engine A failure vs Engine B; gray = gap"
+            onClick={seekFromTrackEvent}
+          >
+            {poseA &&
+              gapRuns(poseA.gaps).map(([start, end]) => (
+                <span key={`gap-${start}`} className="tl-gap" style={{ left: pct(start), width: pct(end - start) }} />
+              ))}
+            {comparison?.runs.map((run) => (
               <button
-                key={clip.id}
+                key={`fail-${run.start}`}
                 type="button"
-                className={`tl-clip is-${clip.status}${clip.id === selectedClipId ? " is-selected" : ""}`}
-                style={{ left: pct(clip.start_frame), width: `max(8px, ${pct(clip.end_frame - clip.start_frame)})` }}
-                title={`${clip.status}: ${label} (${formatSeconds(clip.start_frame / CANONICAL_HZ)}–${formatSeconds(clip.end_frame / CANONICAL_HZ)})`}
+                className={`tl-fail tl-fail-${run.kind}`}
+                style={{ left: pct(run.start), width: `max(3px, ${pct(run.end - run.start)})` }}
+                title={`${FAILURE_LABELS[run.kind]} (${formatSeconds(run.start / CANONICAL_HZ)}–${formatSeconds(run.end / CANONICAL_HZ)})`}
                 onClick={() => {
-                  setSelectedClipId(clip.id);
                   setPlaying(false);
-                  seek(clip.start_frame);
+                  seek(run.start);
                 }}
-              >
-                {label}
-              </button>
-            );
-          })}
+              />
+            ))}
+          </div>
+
+          {/* Eval trick windows track */}
+          <div className="timeline-strip timeline-clips" onClick={seekFromTrackEvent}>
+            {markIn !== null && markOut !== null && markOut > markIn && (
+              <span
+                className="tl-selection"
+                style={{ left: pct(markIn), width: pct(markOut - markIn) }}
+              />
+            )}
+            {evalClips.map((clip) => {
+              const label = clip.names.join(", ") || "unlabeled";
+              return (
+                <button
+                  key={clip.id}
+                  type="button"
+                  className={`tl-clip is-${clip.status}${clip.id === selectedClipId ? " is-selected" : ""}`}
+                  style={{ left: pct(clip.start_frame), width: `max(8px, ${pct(clip.end_frame - clip.start_frame)})` }}
+                  title={`${clip.status}: ${label} (${formatSeconds(clip.start_frame / CANONICAL_HZ)}–${formatSeconds(clip.end_frame / CANONICAL_HZ)})`}
+                  onClick={() => {
+                    setSelectedClipId(clip.id);
+                    setPlaying(false);
+                    seek(clip.start_frame);
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+
+          <span
+            className="tl-playhead"
+            style={{ left: `${(frame / Math.max(1, frameCount - 1)) * 100}%` }}
+            aria-hidden="true"
+          />
         </div>
 
         <input
@@ -835,50 +860,54 @@ export function PosePlayer({
           {selectedClip && (
             <div className="labeler-editor">
               <div className="editor-row">
-                <label>
-                  Start (f)
-                  <input
-                    type="number"
-                    min={0}
-                    max={selectedClip.end_frame - 1}
-                    value={selectedClip.start_frame}
-                    onChange={(e) => {
-                      const v = Math.max(0, Math.min(selectedClip.end_frame - 1, Number(e.target.value) || 0));
-                      updateSelectedClip({ start_frame: v });
-                    }}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="btn-sm"
-                  onClick={() =>
-                    updateSelectedClip({ start_frame: Math.min(frame, selectedClip.end_frame - 1) })
-                  }
-                >
-                  Set = Now
-                </button>
-                <label>
-                  End (f)
-                  <input
-                    type="number"
-                    min={selectedClip.start_frame + 1}
-                    max={frameCount}
-                    value={selectedClip.end_frame}
-                    onChange={(e) => {
-                      const v = Math.max(selectedClip.start_frame + 1, Math.min(frameCount, Number(e.target.value) || 1));
-                      updateSelectedClip({ end_frame: v });
-                    }}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="btn-sm"
-                  onClick={() =>
-                    updateSelectedClip({ end_frame: Math.max(frame + 1, selectedClip.start_frame + 1) })
-                  }
-                >
-                  Set = Now
-                </button>
+                <div className="editor-bound">
+                  <label>
+                    Start (f)
+                    <input
+                      type="number"
+                      min={0}
+                      max={selectedClip.end_frame - 1}
+                      value={selectedClip.start_frame}
+                      onChange={(e) => {
+                        const v = Math.max(0, Math.min(selectedClip.end_frame - 1, Number(e.target.value) || 0));
+                        updateSelectedClip({ start_frame: v });
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    onClick={() =>
+                      updateSelectedClip({ start_frame: Math.min(frame, selectedClip.end_frame - 1) })
+                    }
+                  >
+                    Set = Now
+                  </button>
+                </div>
+                <div className="editor-bound">
+                  <label>
+                    End (f)
+                    <input
+                      type="number"
+                      min={selectedClip.start_frame + 1}
+                      max={frameCount}
+                      value={selectedClip.end_frame}
+                      onChange={(e) => {
+                        const v = Math.max(selectedClip.start_frame + 1, Math.min(frameCount, Number(e.target.value) || 1));
+                        updateSelectedClip({ end_frame: v });
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    onClick={() =>
+                      updateSelectedClip({ end_frame: Math.max(frame + 1, selectedClip.start_frame + 1) })
+                    }
+                  >
+                    Set = Now
+                  </button>
+                </div>
               </div>
 
               <div className="editor-names">

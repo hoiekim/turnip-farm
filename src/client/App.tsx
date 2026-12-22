@@ -47,10 +47,11 @@ function NotFound() {
 
 export function App() {
   const route = currentRoute();
+  const wrapClass = route === "/admin" ? "wrap wrap-wide" : "wrap";
   return (
     <>
       <header className="site">
-        <div className="wrap">
+        <div className={wrapClass}>
           <a className="logo-link" href="/" aria-label="Turnip home">
             <img src="/assets/wordmark.png" alt="Turnip" />
           </a>
@@ -84,7 +85,7 @@ export function App() {
       )}
 
       <footer className="site">
-        <div className="wrap">
+        <div className={wrapClass}>
           <p>&copy; 2026 Hoie Kim</p>
           <nav className="links">
             <a href="/">Home</a>

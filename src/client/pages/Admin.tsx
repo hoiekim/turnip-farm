@@ -111,6 +111,7 @@ function Console({ session, onSignedOut }: { session: AdminSessionInfo; onSigned
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [vocabulary, setVocabulary] = useState<string[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyHoldout, setBusyHoldout] = useState(false);
@@ -212,7 +213,21 @@ function Console({ session, onSignedOut }: { session: AdminSessionInfo; onSigned
 
       <div className="studio-layout">
         {/* Left sidebar: fast searchable source browser */}
-        <aside className="studio-sidebar" aria-label="Sources">
+        <aside className={`studio-sidebar${sidebarOpen ? "" : " is-collapsed"}`} aria-label="Sources">
+          <div className="sidebar-mobile-bar">
+            <span className="sidebar-mobile-title">
+              Sources ({filteredSources.length})
+            </span>
+            <button
+              type="button"
+              className="btn-sm sidebar-toggle-btn"
+              aria-expanded={sidebarOpen}
+              onClick={() => setSidebarOpen((o) => !o)}
+            >
+              {sidebarOpen ? "Hide list" : "Show list"}
+            </button>
+          </div>
+          <div className="sidebar-body">
           <div className="sidebar-controls">
             <input
               type="search"
@@ -293,6 +308,7 @@ function Console({ session, onSignedOut }: { session: AdminSessionInfo; onSigned
               </button>
             </div>
           )}
+          </div>
         </aside>
 
         {/* Right main stage: Pose Studio */}
@@ -302,7 +318,7 @@ function Console({ session, onSignedOut }: { session: AdminSessionInfo; onSigned
           ) : (
             <>
               <div className="studio-source-header">
-                <div>
+                <div className="studio-source-info">
                   <h2 className="studio-source-title">
                     {selected.label_name ?? <code>{shortId(selected.id)}</code>}
                   </h2>
@@ -392,20 +408,22 @@ export function AdminPage({ view = "holdouts" }: { view?: AdminView }) {
     <main className={`page admin${view === "holdouts" ? " admin-studio" : ""}`}>
       <div className={view === "holdouts" ? "wrap wrap-wide" : "wrap"}>
         <div className="admin-header-row">
-          <div>
-            <nav className="admin-nav" aria-label="Admin pages">
-              {VIEWS.map((v) => (
-                <a
-                  key={v.view}
-                  href={v.path}
-                  className={`btn-sm ${v.view === view ? "btn-sm-primary" : ""}`}
-                  aria-current={v.view === view ? "page" : undefined}
-                >
-                  {v.label}
-                </a>
-              ))}
-            </nav>
-            <h1>{page.label}</h1>
+          <div className="admin-header-main">
+            <div className="admin-title-bar">
+              <h1>{page.label}</h1>
+              <nav className="admin-nav" aria-label="Admin pages">
+                {VIEWS.map((v) => (
+                  <a
+                    key={v.view}
+                    href={v.path}
+                    className={`btn-sm ${v.view === view ? "btn-sm-primary" : ""}`}
+                    aria-current={v.view === view ? "page" : undefined}
+                  >
+                    {v.label}
+                  </a>
+                ))}
+              </nav>
+            </div>
             <p className="lead">{page.lead}</p>
           </div>
         </div>
