@@ -473,6 +473,20 @@ pub fn routes() -> Vec<Route> {
             }),
         },
         Route {
+            method: Method::GET,
+            pattern: &["api", "admin", "label-candidates"],
+            handler: handler(|state, request| async move {
+                crate::pipeline::admin::handle_list_admin_label_candidates(state, request).await
+            }),
+        },
+        Route {
+            method: Method::POST,
+            pattern: &["api", "admin", "label-candidates", "promote"],
+            handler: handler(|state, request| async move {
+                crate::pipeline::admin::handle_post_admin_promote_label(state, request).await
+            }),
+        },
+        Route {
             method: Method::PUT,
             pattern: &["api", "admin", "sources", ":id", "eval-clips"],
             handler: handler(|state, request| async move {

@@ -78,6 +78,8 @@ export function App() {
         <ForgetMe />
       ) : route === "/admin" ? (
         <AdminPage view="holdouts" />
+      ) : route === "/admin/labels" ? (
+        <AdminPage view="labels" />
       ) : route === "/admin/synonyms" ? (
         <AdminPage view="synonyms" />
       ) : (

@@ -302,7 +302,11 @@ Two departures from the master plan's label draft follow from this:
     - the maintainer reviews candidates with `bun run labels:candidates`
       and promotes one with `bun run labels:promote <name> [<canonical>]`,
       which adds the name to `label_taxonomy` at a new version and drops
-      its candidates. There is no HTTP admin route.
+      its candidates. The web client's `/admin/labels` page does both over
+      two admin endpoints (§7.3 `GET /api/admin/label-candidates`,
+      `POST /api/admin/label-candidates/promote`), which run the scripts'
+      list, capped, and their promotion, and need an admin session (§7.1
+      "Admin").
     The 30-day expiry is a judgment call (`LABEL_CANDIDATE_TTL_DAYS` in
     `src/server/src/contrib/labels.rs`). Labels already stored keep their names.
 26. **Public counts are coarse.** *Added 2026-11 by the privacy plan*
@@ -2676,6 +2680,61 @@ Exports all sources with `source_eval_meta` in the `EvaluationManifest`
 `{"clips": [{"video": "<label_name>", "group": "<eval_group>", "tricks": [{"window": [start_s, end_s], "names": [...]}]}]}`.
 By default (`include_drafts=false`), only `confirmed` eval clips are
 included.
+
+#### `GET /api/admin/label-candidates?min=` — pending label candidates (admin session)
+
+The labels page's list (§1.2.25): what `bun run labels:candidates`
+prints, capped. One entry per name, case-insensitively, with the number
+of distinct accounts that sent it, most first; `min` (default 1) keeps
+names at least that many accounts sent. At most 100 names (a deployment
+constant, as in §1.2.23): those most accounts sent, ties in name order.
+`truncated` says more names meet `min`. A bad `min` is `422
+VALIDATION_ERROR` with `details.field = "min"`. Response `200`:
+
+```json
+{
+  "candidates": [
+    {
+      "name": "backflip",
+      "accounts": 3,
+      "first_submitted_at": "2026-11-19T10:00:00.000001Z"
+    }
+  ],
+  "truncated": false
+}
+```
+
+Counts only: no `account_hash` and no account id (§8).
+
+#### `POST /api/admin/label-candidates/promote` — promote a trick name (admin session)
+
+The same promotion as `bun run labels:promote` (§1.2.25), in one
+transaction. Same origin only (§7.1 "Admin"). Request:
+
+```json
+{"name": "backflip", "canonical": "backflip"}
+```
+
+`name` is a string of 1 to 64 characters after normalization (§1.2.25);
+`canonical` is optional (defaults to `name`; if supplied and non-null,
+must also be 1 to 64 characters after normalization). Otherwise `422
+VALIDATION_ERROR` with `details.field`. If `canonical` already resolves
+to a canonical in the vocabulary, that canonical spelling is kept.
+Response `200`:
+
+```json
+{
+  "promoted": true,
+  "name": "backflip",
+  "canonical": "backflip",
+  "taxonomy_version": 8,
+  "candidates_dropped": 2,
+  "synonyms_dropped": 0
+}
+```
+
+A `name` already in the vocabulary changes nothing and answers
+`{"promoted": false, "name": …, "canonical": …}`.
 
 #### `GET /api/admin/synonyms?min=` — synonym candidates (admin session)
 

@@ -54,6 +54,9 @@ pub const ADMIN_PAGE_LIMIT: i64 = 50;
 /// Most pairs `GET /api/admin/synonyms` returns, those most accounts sent (§7.3).
 pub const ADMIN_SYNONYM_LIMIT: i64 = 100;
 
+/// Most label candidates `GET /api/admin/label-candidates` returns, those most accounts sent (§7.3).
+pub const ADMIN_CANDIDATE_LIMIT: i64 = 100;
+
 /// The cookie holding an admin session's token; `__Host-` keeps sibling hosts from setting it.
 pub const ADMIN_COOKIE: &str = "__Host-turnip-admin";
 
@@ -1279,6 +1282,316 @@ async fn post_admin_merge(
 }
 
 // ---------------------------------------------------------------------------
+// GET /api/admin/label-candidates + POST /api/admin/label-candidates/promote
+// ---------------------------------------------------------------------------
+
+/// One open label candidate (§1.2.25).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LabelCandidate {
+    pub name: String,
+    pub accounts: i32,
+    pub first_submitted_at: String,
+}
+
+/// The open label candidates (§1.2.25): one per name, case-insensitively,
+/// that at least `min_accounts` distinct accounts sent, most accounts first,
+/// ties in name order. At most `limit` of them when given. Counts only,
+/// never an account hash.
+pub async fn list_label_candidates(
+    pool: &DbPool,
+    min_accounts: i64,
+    limit: Option<i64>,
+) -> Result<Vec<LabelCandidate>, ApiError> {
+    // `label_candidates_name_account_uniq` guarantees distinct `account_hash`
+    // per `lower(name)`, so `count()` is exact.
+    let rows = pool
+        .read(|tx| async move {
+            let mut query = Query::table("label_candidates")
+                .range(KeyRange::all())
+                .group_by([col("name").lower()])
+                .having(count().ge(min_accounts))
+                .select("name", min(col("name")))
+                .select("accounts", count())
+                .select("first_submitted_at", min(col("submitted_at")))
+                .order_by(col("accounts").desc())
+                .order_by(col("name").lower());
+            if let Some(limit) = limit {
+                query = query.limit(limit.max(0) as u64);
+            }
+            tx.query(query).await
+        })
+        .await
+        .map_err(db_error)?;
+    rows.into_iter()
+        .map(|row| -> DbResult<LabelCandidate> {
+            let first_submitted_at: Timestamp = row.get("first_submitted_at")?;
+            Ok(LabelCandidate {
+                name: row.get("name")?,
+                accounts: row.get("accounts")?,
+                first_submitted_at: format_timestamp_us(first_submitted_at),
+            })
+        })
+        .collect::<DbResult<Vec<_>>>()
+        .map_err(db_error)
+}
+
+/// `GET /api/admin/label-candidates?min=N` — what `bun run labels:candidates`
+/// lists, for the labels admin page (§1.2.25): at most ADMIN_CANDIDATE_LIMIT
+/// names, `truncated` when more meet `min`.
+pub async fn handle_list_admin_label_candidates(
+    state: Arc<AppState>,
+    request: Request,
+) -> Response<Body> {
+    if let Err(response) = require_admin(&state, &request).await {
+        return response;
+    }
+    run_handler(list_admin_label_candidates(state, request)).await
+}
+
+async fn list_admin_label_candidates(
+    state: Arc<AppState>,
+    request: Request,
+) -> Result<Response<Body>, ApiError> {
+    let raw = crate::pipeline::query_param(&request, "min");
+    if let Some(raw) = &raw {
+        let valid = !raw.is_empty()
+            && raw.len() <= 6
+            && raw.bytes().all(|b| b.is_ascii_digit())
+            && !raw.starts_with('0');
+        if !valid {
+            return Err(ApiError::with_details(
+                ErrorCode::ValidationError,
+                "min must be a whole number from 1",
+                serde_json::json!({ "field": "min" }),
+            ));
+        }
+    }
+    let min: i64 = raw
+        .as_deref()
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(1);
+    let limit = ADMIN_CANDIDATE_LIMIT;
+    let rows = list_label_candidates(&state.pool, min, Some(limit + 1)).await?;
+    let truncated = rows.len() as i64 > limit;
+    let candidates: Vec<LabelCandidate> = rows.into_iter().take(limit as usize).collect();
+    Ok(json_response_headers(
+        http::StatusCode::OK,
+        serde_json::json!({ "candidates": candidates, "truncated": truncated }),
+        &[crate::pipeline::NO_STORE],
+    ))
+}
+
+/// The name (and optional canonical) a promotion takes, normalized (§1.2.25),
+/// or the invalid field name.
+pub fn read_promote_names(
+    name: Option<&serde_json::Value>,
+    canonical: Option<&serde_json::Value>,
+) -> Result<(String, String), &'static str> {
+    let Some(raw_str) = name.and_then(|v| v.as_str()) else {
+        return Err("name");
+    };
+    let raw = normalize_name(raw_str);
+    if raw.is_empty() || raw.len() > MAX_CANDIDATE_LENGTH {
+        return Err("name");
+    }
+    let canonical_norm = match canonical {
+        None | Some(serde_json::Value::Null) => raw.clone(),
+        Some(serde_json::Value::String(s)) => {
+            let norm = normalize_name(s);
+            if norm.is_empty() || norm.len() > MAX_CANDIDATE_LENGTH {
+                return Err("canonical");
+            }
+            norm
+        }
+        Some(_) => return Err("canonical"),
+    };
+    Ok((raw, canonical_norm))
+}
+
+/// What a promotion did: nothing when the name was already in the vocabulary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromoteOutcome {
+    AlreadyKnown {
+        name: String,
+        canonical: String,
+    },
+    Promoted {
+        name: String,
+        canonical: String,
+        taxonomy_version: i32,
+        candidates_dropped: usize,
+        synonyms_dropped: usize,
+    },
+}
+
+/// Adds `raw` to `label_taxonomy` pointing at `canonical` (resolved to its
+/// existing canonical spelling when already known) at a new taxonomy version
+/// (§1.2.25), then drops matching `label_candidates` rows and any
+/// `synonym_candidates` pairs the promotion settles. One exclusive
+/// transaction, serialized with every other version bump.
+pub async fn promote_label(
+    pool: &DbPool,
+    raw: &str,
+    canonical: &str,
+) -> Result<PromoteOutcome, ApiError> {
+    pool.exclusive(|tx| async move {
+        let mappings = current_mappings(&tx).await?;
+        let resolve = resolver(&mappings);
+        if let Some(existing_key) = resolve.get(raw) {
+            let existing_canonical = mappings
+                .iter()
+                .find(|m| normalize_name(&m.canonical) == *existing_key)
+                .map(|m| m.canonical.clone())
+                .unwrap_or_else(|| existing_key.clone());
+            return Ok::<_, TxError>(PromoteOutcome::AlreadyKnown {
+                name: raw.to_string(),
+                canonical: existing_canonical,
+            });
+        }
+        let target_canonical = match resolve.get(canonical) {
+            None => canonical.to_string(),
+            Some(target_key) => mappings
+                .iter()
+                .find(|m| normalize_name(&m.canonical) == *target_key)
+                .map(|m| m.canonical.clone())
+                .unwrap_or_else(|| target_key.clone()),
+        };
+        let version_row = tx
+            .query_one(
+                Query::table("label_taxonomy")
+                    .whole()
+                    .select("version", max(col("taxonomy_version"))),
+            )
+            .await?;
+        let max_version: Option<i32> = version_row.get("version")?;
+        let Some(max_version) = max_version else {
+            return Err(TxError::Api(internal("label_taxonomy is empty")));
+        };
+        let version = max_version + 1;
+        tx.insert(
+            Insert::into("label_taxonomy")
+                .set("raw", raw)
+                .set("canonical", target_canonical.as_str())
+                .set("taxonomy_version", version),
+        )
+        .await?;
+
+        let mut candidates_dropped = 0usize;
+        let deleted_raw = tx
+            .delete(Delete::from("label_candidates").index(
+                "label_candidates_name_account_uniq",
+                KeyRange::eq([raw]),
+            ))
+            .await?;
+        candidates_dropped += deleted_raw.affected() as usize;
+        let target_norm = normalize_name(&target_canonical);
+        if target_norm != raw {
+            let deleted_target = tx
+                .delete(Delete::from("label_candidates").index(
+                    "label_candidates_name_account_uniq",
+                    KeyRange::eq([target_norm.as_str()]),
+                ))
+                .await?;
+            candidates_dropped += deleted_target.affected() as usize;
+        }
+
+        let after = resolver(&current_mappings(&tx).await?);
+        let pairs = tx
+            .query(
+                Query::table("synonym_candidates")
+                    .range(KeyRange::all())
+                    .select("name", col("name").lower())
+                    .select("same_as", col("same_as").lower())
+                    .distinct(),
+            )
+            .await?;
+        let mut synonyms_dropped = 0usize;
+        for pair in pairs {
+            let pair_name: String = pair.get("name")?;
+            let pair_same_as: String = pair.get("same_as")?;
+            let trick = after.get(&normalize_name(&pair_name));
+            if trick.is_none() || trick != after.get(&normalize_name(&pair_same_as)) {
+                continue;
+            }
+            let deleted = tx
+                .delete(Delete::from("synonym_candidates").index(
+                    "synonym_candidates_pair_account_uniq",
+                    KeyRange::eq([pair_name.as_str(), pair_same_as.as_str()]),
+                ))
+                .await?;
+            synonyms_dropped += deleted.affected() as usize;
+        }
+
+        Ok(PromoteOutcome::Promoted {
+            name: raw.to_string(),
+            canonical: target_canonical,
+            taxonomy_version: version,
+            candidates_dropped,
+            synonyms_dropped,
+        })
+    })
+    .await
+    .map_err(ApiError::from)
+}
+
+/// `POST /api/admin/label-candidates/promote {"name", "canonical"?}` — the
+/// `bun run labels:promote` write (§1.2.25). A name already in the
+/// vocabulary answers `promoted: false` and changes nothing.
+pub async fn handle_post_admin_promote_label(
+    state: Arc<AppState>,
+    request: Request,
+) -> Response<Body> {
+    if let Err(response) = require_admin(&state, &request).await {
+        return response;
+    }
+    run_handler(post_admin_promote_label(state, request)).await
+}
+
+async fn post_admin_promote_label(
+    state: Arc<AppState>,
+    mut request: Request,
+) -> Result<Response<Body>, BodyError> {
+    let cap = body_cap_for(&request.method, &request.path);
+    let body = read_json_body(&mut request, cap).await?;
+    let (raw, canonical) = match read_promote_names(body.get("name"), body.get("canonical")) {
+        Ok(pair) => pair,
+        Err(field) => {
+            return Err(ApiError::with_details(
+                ErrorCode::ValidationError,
+                "name (and optional canonical) must be 1 to 64 characters",
+                serde_json::json!({ "field": field }),
+            )
+            .into());
+        }
+    };
+    let outcome = promote_label(&state.pool, &raw, &canonical).await?;
+    let body = match &outcome {
+        PromoteOutcome::AlreadyKnown { name, canonical } => {
+            serde_json::json!({ "promoted": false, "name": name, "canonical": canonical })
+        }
+        PromoteOutcome::Promoted {
+            name,
+            canonical,
+            taxonomy_version,
+            candidates_dropped,
+            synonyms_dropped,
+        } => serde_json::json!({
+            "promoted": true,
+            "name": name,
+            "canonical": canonical,
+            "taxonomy_version": taxonomy_version,
+            "candidates_dropped": candidates_dropped,
+            "synonyms_dropped": synonyms_dropped,
+        }),
+    };
+    Ok(json_response_headers(
+        http::StatusCode::OK,
+        body,
+        &[crate::pipeline::NO_STORE],
+    ))
+}
+
+// ---------------------------------------------------------------------------
 // PUT /api/admin/sources/:id/eval-clips
 // ---------------------------------------------------------------------------
 
@@ -1828,5 +2141,45 @@ mod tests {
             "eval_clips": [{ "start_frame": 0, "end_frame": 5, "names": ["   "] }]
         }))
         .is_err());
+    }
+
+    #[test]
+    fn promote_names_validate_name_and_optional_canonical() {
+        assert_eq!(
+            read_promote_names(Some(&serde_json::json!("  Backflip  ")), None),
+            Ok(("backflip".to_string(), "backflip".to_string()))
+        );
+        assert_eq!(
+            read_promote_names(
+                Some(&serde_json::json!("b twist")),
+                Some(&serde_json::json!("B-Twist"))
+            ),
+            Ok(("b twist".to_string(), "b-twist".to_string()))
+        );
+        assert_eq!(
+            read_promote_names(Some(&serde_json::json!("raiz")), Some(&serde_json::Value::Null)),
+            Ok(("raiz".to_string(), "raiz".to_string()))
+        );
+        assert_eq!(read_promote_names(None, None), Err("name"));
+        assert_eq!(read_promote_names(Some(&serde_json::json!("   ")), None), Err("name"));
+        assert_eq!(
+            read_promote_names(Some(&serde_json::json!("x".repeat(65))), None),
+            Err("name")
+        );
+        assert_eq!(
+            read_promote_names(Some(&serde_json::json!("raiz")), Some(&serde_json::json!(""))),
+            Err("canonical")
+        );
+        assert_eq!(
+            read_promote_names(
+                Some(&serde_json::json!("raiz")),
+                Some(&serde_json::json!("x".repeat(65)))
+            ),
+            Err("canonical")
+        );
+        assert_eq!(
+            read_promote_names(Some(&serde_json::json!("raiz")), Some(&serde_json::json!(42))),
+            Err("canonical")
+        );
     }
 }

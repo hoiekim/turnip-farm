@@ -1756,7 +1756,8 @@ main.admin select.speed-select {
   height: 10px;
 }
 
-.timeline-clips {
+.timeline-clips,
+.timeline-contrib {
   height: 26px;
 }
 
@@ -1819,6 +1820,23 @@ main.admin select.speed-select {
   background: rgba(59, 178, 106, 0.32);
   border: 1px solid #3bb26a;
   color: #dcfce7;
+}
+
+.tl-clip.is-contrib {
+  background: rgba(224, 80, 156, 0.28);
+  border: 1px solid rgba(224, 80, 156, 0.72);
+  color: #fbcfe8;
+}
+
+.tl-clip.is-contrib.is-current {
+  background: rgba(224, 80, 156, 0.52);
+  box-shadow: 0 0 0 1px #fbcfe8;
+  z-index: 2;
+}
+
+.mini-tag.tag-contrib {
+  background: rgba(224, 80, 156, 0.18);
+  color: #f9a8d4;
 }
 
 .tl-clip.is-selected {
@@ -1986,6 +2004,57 @@ main.page details.failure-drawer {
   background: rgba(245, 158, 11, 0.16);
   border-color: rgba(245, 158, 11, 0.45);
   color: #fcd34d;
+}
+
+.contrib-panel {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.contrib-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.contrib-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #0d0d11;
+  border: 1px solid #24242d;
+  border-radius: 8px;
+  padding: 5px 10px;
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.contrib-row:hover {
+  border-color: #3a3a48;
+  background: #14141b;
+}
+
+.contrib-row.is-active {
+  border-color: var(--pink);
+  background: rgba(224, 80, 156, 0.14);
+}
+
+.contrib-names {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.trick-chip-contrib {
+  padding: 1px 8px;
+  font-size: 12px;
 }
 
 .labeler-panel {

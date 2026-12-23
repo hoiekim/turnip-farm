@@ -1208,6 +1208,27 @@ export function PosePlayer({
     void persistClips(next, { start_frame: s, end_frame: e });
   };
 
+  const uncopiedContribClips = useMemo(
+    () =>
+      source.clips.filter(
+        (c) => !evalClips.some((e) => e.start_frame === c.start_frame && e.end_frame === c.end_frame),
+      ),
+    [source.clips, evalClips],
+  );
+
+  const copyContribToEvalClips = () => {
+    if (uncopiedContribClips.length === 0) return;
+    const additions: AdminEvalClip[] = uncopiedContribClips.map((c, idx) => ({
+      id: `local-contrib-${Date.now()}-${idx}`,
+      start_frame: Math.max(0, Math.min(frameCount - 1, c.start_frame)),
+      end_frame: Math.max(1, Math.min(frameCount, c.end_frame)),
+      names: c.names.map((n) => n.trim().toLowerCase()).filter(Boolean),
+      status: "draft",
+    }));
+    const next = [...evalClips, ...additions].sort((a, b) => a.start_frame - b.start_frame);
+    void persistClips(next, additions[0] ? { start_frame: additions[0].start_frame, end_frame: additions[0].end_frame } : undefined);
+  };
+
   const selectedClip = evalClips.find((c) => c.id === selectedClipId) ?? null;
 
   const updateSelectedClip = (patch: Partial<AdminEvalClip>) => {
@@ -1629,6 +1650,35 @@ export function PosePlayer({
             ))}
           </div>
 
+          {/* Contributed clip labels track (from app users) */}
+          {source.clips.length > 0 && (
+            <div
+              className="timeline-strip timeline-contrib"
+              title="Contributed clips labeled in the app"
+              onClick={seekFromTrackEvent}
+            >
+              {source.clips.map((clip) => {
+                const label = clip.names.join(", ") || "unlabeled";
+                const active = frame >= clip.start_frame && frame < clip.end_frame;
+                return (
+                  <button
+                    key={clip.id}
+                    type="button"
+                    className={`tl-clip is-contrib${active ? " is-current" : ""}`}
+                    style={{ left: pct(clip.start_frame), width: `max(8px, ${pct(clip.end_frame - clip.start_frame)})` }}
+                    title={`Contributed: ${label} (${formatSeconds(clip.start_frame / CANONICAL_HZ)}–${formatSeconds(clip.end_frame / CANONICAL_HZ)})`}
+                    onClick={() => {
+                      setPlaying(false);
+                      seek(clip.start_frame);
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Eval trick windows track */}
           <div className="timeline-strip timeline-clips" onClick={seekFromTrackEvent}>
             {markIn !== null && markOut !== null && markOut > markIn && (
@@ -1792,11 +1842,64 @@ export function PosePlayer({
         </details>
       )}
 
+      {/* Contributed labels (read-only from app users) */}
+      {source.clips.length > 0 && (
+        <div className="contrib-panel">
+          <div className="labeler-head">
+            <h3>
+              Contributed labels ({source.clips.length} {source.clips.length === 1 ? "clip" : "clips"})
+            </h3>
+            <button
+              type="button"
+              className="btn-sm"
+              disabled={saveState === "saving" || uncopiedContribClips.length === 0}
+              onClick={copyContribToEvalClips}
+              title="Copy contributed clip windows into editable eval clips below"
+            >
+              {uncopiedContribClips.length === 0
+                ? "Copied to eval clips"
+                : `Copy ${uncopiedContribClips.length} to eval clips`}
+            </button>
+          </div>
+          <div className="contrib-list">
+            {source.clips.map((clip) => {
+              const active = frame >= clip.start_frame && frame < clip.end_frame;
+              return (
+                <button
+                  key={clip.id}
+                  type="button"
+                  className={`contrib-row${active ? " is-active" : ""}`}
+                  onClick={() => {
+                    setPlaying(false);
+                    seek(clip.start_frame);
+                  }}
+                >
+                  <span className="label-row-time">
+                    {formatSeconds(clip.start_frame / CANONICAL_HZ)}–{formatSeconds(clip.end_frame / CANONICAL_HZ)}
+                  </span>
+                  <span className="contrib-names">
+                    {clip.names.length > 0 ? (
+                      clip.names.map((name) => (
+                        <span key={name} className="trick-chip trick-chip-contrib">
+                          {name}
+                        </span>
+                      ))
+                    ) : (
+                      <em className="dim">unnamed</em>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Trick Range Labeler */}
       <div className="labeler-panel">
         <div className="labeler-head">
           <h3>
-            Trick labels ({evalClips.filter((c) => c.status === "confirmed").length} confirmed /{" "}
+            Eval trick windows ({evalClips.filter((c) => c.status === "confirmed").length} confirmed /{" "}
             {evalClips.filter((c) => c.status === "draft").length} draft)
           </h3>
           <span className="save-status">

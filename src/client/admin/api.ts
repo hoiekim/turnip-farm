@@ -209,3 +209,39 @@ export async function getVocabulary(): Promise<Vocabulary> {
   const res = await call("GET", "/api/taxonomy/current");
   return (await res.json()) as Vocabulary;
 }
+
+/** A trick name outside the vocabulary that app users sent (§1.2.25). */
+export interface LabelCandidate {
+  name: string;
+  accounts: number;
+  first_submitted_at: string;
+}
+
+export interface LabelCandidateList {
+  candidates: LabelCandidate[];
+  truncated: boolean;
+}
+
+/** What POST /api/admin/label-candidates/promote did. */
+export type PromoteOutcome =
+  | { promoted: false; name: string; canonical: string }
+  | {
+      promoted: true;
+      name: string;
+      canonical: string;
+      taxonomy_version: number;
+      candidates_dropped: number;
+      synonyms_dropped: number;
+    };
+
+export async function listLabelCandidates(min: number): Promise<LabelCandidateList> {
+  const res = await call("GET", `/api/admin/label-candidates?${new URLSearchParams({ min: String(min) })}`);
+  return (await res.json()) as LabelCandidateList;
+}
+
+/** Promotes `name` into the shared vocabulary (as its own canonical, or under `canonical`). */
+export async function promoteLabel(name: string, canonical?: string): Promise<PromoteOutcome> {
+  const body = canonical && canonical.trim() !== "" ? { name, canonical } : { name };
+  const res = await call("POST", "/api/admin/label-candidates/promote", body);
+  return (await res.json()) as PromoteOutcome;
+}

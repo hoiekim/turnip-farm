@@ -13,9 +13,10 @@ import {
   shortId,
 } from "../admin/api";
 import { CANONICAL_HZ, formatSeconds } from "../admin/pose";
+import { LabelsConsole } from "../admin/Labels";
 import { SynonymsConsole } from "../admin/Synonyms";
 
-export type AdminView = "holdouts" | "synonyms";
+export type AdminView = "holdouts" | "labels" | "synonyms";
 
 const VIEWS: { view: AdminView; path: string; label: string; title: string; lead: string }[] = [
   {
@@ -26,6 +27,13 @@ const VIEWS: { view: AdminView; path: string; label: string; title: string; lead
     lead: "Browse sources, compare pose engines, inspect detection failures, label trick windows, and manage holdouts.",
   },
   {
+    view: "labels",
+    path: "/admin/labels",
+    label: "Labels",
+    title: "Turnip — Label Candidates",
+    lead: "Review trick names outside the shared vocabulary and promote them as new tricks or aliases.",
+  },
+  {
     view: "synonyms",
     path: "/admin/synonyms",
     label: "Synonyms",
@@ -34,7 +42,7 @@ const VIEWS: { view: AdminView; path: string; label: string; title: string; lead
   },
 ];
 
-type QuickFilter = "all" | "holdout" | "multi-engine" | "has-drafts";
+type QuickFilter = "all" | "contributed" | "holdout" | "multi-engine" | "has-drafts";
 
 interface Listing {
   sources: AdminSource[];
@@ -129,6 +137,7 @@ function Console({ session, onSignedOut }: { session: AdminSessionInfo; onSigned
   const filteredSources = useMemo(() => {
     const q = search.trim().toLowerCase();
     return browse.listing.sources.filter((s) => {
+      if (quickFilter === "contributed" && s.clips.length === 0) return false;
       if (quickFilter === "multi-engine" && s.engines.length < 2) return false;
       if (quickFilter === "has-drafts" && !s.eval_clips.some((c) => c.status === "draft")) return false;
       if (!q) return true;
@@ -240,6 +249,7 @@ function Console({ session, onSignedOut }: { session: AdminSessionInfo; onSigned
               {(
                 [
                   ["all", "All"],
+                  ["contributed", "Contributed"],
                   ["holdout", "Holdout"],
                   ["multi-engine", "Compare"],
                   ["has-drafts", "Drafts"],
@@ -289,8 +299,10 @@ function Console({ session, onSignedOut }: { session: AdminSessionInfo; onSigned
                         <span className="mini-tag tag-confirmed">{confirmedCount} ✓</span>
                       )}
                       {draftCount > 0 && <span className="mini-tag tag-draft">{draftCount} draft</span>}
-                      {source.clips.length > 0 && confirmedCount === 0 && draftCount === 0 && (
-                        <span className="mini-tag">{source.clips.length} clips</span>
+                      {source.clips.length > 0 && (
+                        <span className="mini-tag tag-contrib">
+                          {source.clips.length} {source.clips.length === 1 ? "clip" : "clips"}
+                        </span>
                       )}
                       {!source.ingested && <span className="mini-tag">pending</span>}
                     </div>
@@ -304,7 +316,7 @@ function Console({ session, onSignedOut }: { session: AdminSessionInfo; onSigned
           {browse.listing.cursor !== null && browse.listing.state !== "loading" && (
             <div className="sidebar-more">
               <button className="btn-sm" type="button" onClick={() => void browse.more()}>
-                Load more sources
+                Load more sources ({browse.listing.sources.length} loaded)
               </button>
             </div>
           )}
@@ -442,6 +454,12 @@ export function AdminPage({ view = "holdouts" }: { view?: AdminView }) {
         )}
         {state.kind === "signed-in" && view === "holdouts" && (
           <Console session={state.session} onSignedOut={onSignedOut} />
+        )}
+        {state.kind === "signed-in" && view === "labels" && (
+          <>
+            <SessionBar session={state.session} />
+            <LabelsConsole onSignedOut={onSignedOut} />
+          </>
         )}
         {state.kind === "signed-in" && view === "synonyms" && (
           <>
