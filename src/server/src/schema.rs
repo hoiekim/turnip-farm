@@ -26,6 +26,18 @@ pub const SEED_TAXONOMY_V1: [(&str, &str, i64); 6] = [
     ("scoot", "scoot", 1),
 ];
 
+/// Default pose engine recorded for sources whose client omits `pose_engine`
+/// (pre-RTMPose clients and existing rows).
+pub const DEFAULT_POSE_ENGINE: &str = "movenet-mp-lightning-384";
+
+/// Allow-list of pose engine identifiers accepted on `POST /api/sources` and
+/// enforced by `sources_pose_engine_check`.
+pub const ALLOWED_POSE_ENGINES: &[&str] = &[
+    "movenet-mp-lightning-384",
+    "rtmpose-t-256x192",
+    "rtmpose-s-256x192",
+];
+
 /// Exact 64-character lowercase hexadecimal check (`^[0-9a-f]{64}$`):
 /// length 64 and stripping all 16 lowercase hex digits leaves the empty string.
 fn is_hex64(column: &str) -> Expr {
@@ -90,6 +102,7 @@ pub fn tables() -> Vec<TableDef> {
         .column(ColumnDef::new("frame_count", Type::Int))
         .column(ColumnDef::new("sample_rate", Type::Float))
         .column(ColumnDef::new("keypoint_format", Type::Text).default("tkp1"))
+        .column(ColumnDef::new("pose_engine", Type::Text).default(DEFAULT_POSE_ENGINE))
         .column(ColumnDef::new("r2_key", Type::Text))
         .column(ColumnDef::new("sha256", Type::Text).nullable())
         .column(ColumnDef::new("created_at", Type::Timestamp).default_now())
@@ -109,7 +122,11 @@ pub fn tables() -> Vec<TableDef> {
             "sources_sha_hex",
             col("sha256").is_null().or(is_hex64("sha256")),
         )
-        .check("sources_source_key_hash_hex", is_hex64("source_key_hash"));
+        .check("sources_source_key_hash_hex", is_hex64("source_key_hash"))
+        .check(
+            "sources_pose_engine_check",
+            col("pose_engine").in_list(text_list(ALLOWED_POSE_ENGINES)),
+        );
 
     let source_attribution = TableDef::new("source_attribution")
         .column(ColumnDef::new("source_id", Type::Text))

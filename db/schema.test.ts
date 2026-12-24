@@ -120,6 +120,7 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
         "frame_count",
         "sample_rate",
         "keypoint_format",
+        "pose_engine",
         "r2_key",
         "sha256",
         "created_at",
@@ -459,9 +460,34 @@ describe.skipIf(!TEST_DATABASE_URL)("schema (BACKEND_DESIGN.md §3)", () => {
       expect(await violation(tx, insert("c".repeat(64), DIGEST))).toBeUndefined();
 
       const source = await tx.queryOne(
-        Query.table("sources").key([SOURCE_ID]).columns(["sha256", "keypoint_format", "holdout", "ingested_at"]),
+        Query.table("sources")
+          .key([SOURCE_ID])
+          .columns(["sha256", "keypoint_format", "pose_engine", "holdout", "ingested_at"]),
       );
-      expect(source.toObject()).toEqual({ sha256: null, keypoint_format: "tkp1", holdout: false, ingested_at: null });
+      expect(source.toObject()).toEqual({
+        sha256: null,
+        keypoint_format: "tkp1",
+        pose_engine: "movenet-mp-lightning-384",
+        holdout: false,
+        ingested_at: null,
+      });
+
+      expect(
+        await violation(tx, () =>
+          tx.insert(
+            Insert.into("sources")
+              .set("id", "d".repeat(64))
+              .set("frame_count", 10)
+              .set("sample_rate", 10.0)
+              .set("r2_key", `poses/${"d".repeat(64)}.tkp1.gz`)
+              .set("source_key_hash", DIGEST)
+              .set("pose_engine", "unknown-engine"),
+          ),
+        ),
+      ).toEqual({
+        code: ErrorCode.CheckViolation,
+        constraint: "sources_pose_engine_check",
+      });
     });
   });
 

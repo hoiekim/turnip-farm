@@ -121,6 +121,7 @@ describe("export", () => {
       source_id: sourceId,
       r2_key: `poses/${sourceId}.tkp1.gz`,
       blob_sha256: sha,
+      pose_engine: "movenet-mp-lightning-384",
       holdout: false,
       clip_id: clipId,
       start_frame: 0,

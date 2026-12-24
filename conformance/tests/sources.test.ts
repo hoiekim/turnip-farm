@@ -112,6 +112,8 @@ describe("sources", () => {
       { name: "missing sample_rate", overrides: { sample_rate: undefined }, code: "VALIDATION_ERROR", message: "sample_rate must be a number in 1..30" },
       { name: "keypoint_format tkp2", overrides: { keypoint_format: "tkp2" }, code: "UNSUPPORTED_FORMAT", message: "keypoint_format must be tkp1" },
       { name: "missing keypoint_format", overrides: { keypoint_format: undefined }, code: "UNSUPPORTED_FORMAT", message: "keypoint_format must be tkp1" },
+      { name: "unknown pose_engine", overrides: { pose_engine: "blazepose" }, code: "VALIDATION_ERROR", message: "pose_engine must be one of movenet-mp-lightning-384, rtmpose-t-256x192, rtmpose-s-256x192" },
+      { name: "non-string pose_engine", overrides: { pose_engine: 123 }, code: "VALIDATION_ERROR", message: "pose_engine must be one of movenet-mp-lightning-384, rtmpose-t-256x192, rtmpose-s-256x192" },
     ];
     for (const { name, overrides, code, message } of cases) {
       const { result } = await register(client, overrides);
@@ -123,6 +125,14 @@ describe("sources", () => {
     for (const rate of [1, 30]) {
       const { result } = await register(client, { sample_rate: rate });
       expect(result.status).toBe(201);
+    }
+    // Valid pose_engine values pass validation and persist on GET /api/sources/:id.
+    for (const engine of ["movenet-mp-lightning-384", "rtmpose-t-256x192", "rtmpose-s-256x192"]) {
+      const { result, body } = await register(client, { pose_engine: engine });
+      expect(result.status).toBe(201);
+      const getRes = await client.get(`/sources/${body.video_id}`, { headers: { "Source-Key": body.source_key } });
+      expect(getRes.status).toBe(200);
+      expect((getRes.body.source as Record<string, unknown>).pose_engine).toBe(engine);
     }
   });
 
@@ -294,6 +304,7 @@ describe("sources", () => {
       expect(source.frame_count).toBe(100);
       expect(source.sample_rate).toBe(10);
       expect(source.keypoint_format).toBe("tkp1");
+      expect(source.pose_engine).toBe("movenet-mp-lightning-384");
       expect(source.sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(source.trained_in).toEqual(["trick-v1", "trick-v2"]);
       expect(typeof source.created_at).toBe("string");

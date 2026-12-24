@@ -652,6 +652,11 @@ TABLE sources
     -- As-sent analysis rate, provenance only. Stored pose data is canonical
     -- 10 Hz pose format (see POSE_FORMAT.md §6).
   keypoint_format Text       DEFAULT 'tkp1'
+  pose_engine     Text       DEFAULT 'movenet-mp-lightning-384'
+    -- Pose model that produced the TKP1 keypoints (validated against
+    -- ALLOWED_POSE_ENGINES: movenet-mp-lightning-384, rtmpose-t-256x192,
+    -- rtmpose-s-256x192). Defaults to movenet-mp-lightning-384 when omitted
+    -- by older clients.
   r2_key          Text
     -- Deterministic: poses/<id>.tkp1.gz. Holds the canonical 10 Hz blob;
     -- the as-sent upload lands on a staging key and is promoted at ingest
@@ -1939,12 +1944,14 @@ Request:
   "frame_count": 600,
   "sample_rate": 10.0,
   "keypoint_format": "tkp1",
+  "pose_engine": "movenet-mp-lightning-384",
   "storefront_country": "USA"
 }
 ```
 
 `storefront_country` is required: the App Store storefront's ISO
-3166-1 alpha-3 code (§7.2 "Country backstop").
+3166-1 alpha-3 code (§7.2 "Country backstop"). `pose_engine` is optional
+and defaults to `"movenet-mp-lightning-384"` when omitted or `null`.
 
 Refused first with `403 REGION_UNAVAILABLE` when `storefront_country`
 is absent or `null` (`details.reason = "storefront_missing"`) or names
@@ -1957,9 +1964,12 @@ Validation: `video_id` matches `^[0-9a-f]{64}$`; `source_key` is 43
 base64url characters (§7.2); `frame_count > 0`; `sample_rate` in
 `1..30` Hz (the normative client analysis range, POSE_FORMAT.md §6);
 `keypoint_format` must be `tkp1` (anything else →
-`422 UNSUPPORTED_FORMAT`); `storefront_country` is three ASCII
-letters in any case (any other non-null value →
-`422 VALIDATION_ERROR` with `details.field = "storefront_country"`).
+`422 UNSUPPORTED_FORMAT`); `pose_engine`, when present and non-null, must
+be one of `movenet-mp-lightning-384`, `rtmpose-t-256x192`,
+`rtmpose-s-256x192` (anything else → `422 VALIDATION_ERROR`);
+`storefront_country` is three ASCII letters in any case (any other
+non-null value → `422 VALIDATION_ERROR` with
+`details.field = "storefront_country"`).
 
 Behavior: upserts the source row per §4 (`r2_key =
 poses/<video_id>.tkp1.gz`; `source_key_hash` set on insert and never
@@ -2174,6 +2184,7 @@ key doesn't match):
     "frame_count": 600,
     "sample_rate": 10.0,
     "keypoint_format": "tkp1",
+    "pose_engine": "movenet-mp-lightning-384",
     "sha256": "<canonical blob digest; null until ingested>",
     "trained_in": ["trick-v1.3", "trick-v1.4"],
     "created_at": "2026-10-06T07:00:00Z",
@@ -2415,6 +2426,7 @@ The response, exactly (the contract turnip-ml builds against):
       "source_id": "<video_id>",
       "r2_key": "poses/<video_id>.tkp1.gz",
       "blob_sha256": "<64-char hex of the stored .tkp1.gz bytes>",
+      "pose_engine": "movenet-mp-lightning-384",
       "holdout": false,
       "clip_id": "<uuid>",
       "start_frame": 120,

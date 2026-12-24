@@ -102,6 +102,19 @@ pub async fn handle_register_source(state: Arc<AppState>, mut req: Request) -> R
         return ApiError::new(ErrorCode::UnsupportedFormat, "keypoint_format must be tkp1")
             .into_response();
     }
+    let pose_engine = match body.as_ref().and_then(|b| b.get("pose_engine")) {
+        None | Some(Value::Null) => crate::schema::DEFAULT_POSE_ENGINE,
+        Some(Value::String(s)) if crate::schema::ALLOWED_POSE_ENGINES.contains(&s.as_str()) => {
+            s.as_str()
+        }
+        Some(_) => {
+            return invalid(
+                "pose_engine must be one of movenet-mp-lightning-384, rtmpose-t-256x192, rtmpose-s-256x192",
+                json!({}),
+            )
+            .into_response();
+        }
+    };
     if let Some(storefront) = invalid_storefront_country(body.as_ref()) {
         return storefront;
     }
@@ -114,12 +127,14 @@ pub async fn handle_register_source(state: Arc<AppState>, mut req: Request) -> R
     let video_id_owned = video_id.to_string();
     let key_hash_owned = key_hash.clone();
     let r2_key_owned = r2_key.clone();
+    let pose_engine_owned = pose_engine.to_string();
     let user_id_owned = user_id.clone();
     let result = pool(&state)
         .transaction(move |tx| {
             let video_id = video_id_owned.clone();
             let key_hash = key_hash_owned.clone();
             let r2_key = r2_key_owned.clone();
+            let pose_engine = pose_engine_owned.clone();
             let user_id = user_id_owned.clone();
             async move {
                 let existing = tx.get("sources", [video_id.as_str()]).await?;
@@ -132,6 +147,7 @@ pub async fn handle_register_source(state: Arc<AppState>, mut req: Request) -> R
                                 .set("frame_count", frame_count)
                                 .set("sample_rate", sample_rate)
                                 .set("keypoint_format", "tkp1")
+                                .set("pose_engine", pose_engine.as_str())
                                 .set("r2_key", r2_key.as_str())
                                 .set("updated_at", now()),
                         )
@@ -150,6 +166,7 @@ pub async fn handle_register_source(state: Arc<AppState>, mut req: Request) -> R
                                 .set("frame_count", frame_count)
                                 .set("sample_rate", sample_rate)
                                 .set("keypoint_format", "tkp1")
+                                .set("pose_engine", pose_engine.as_str())
                                 .set("r2_key", r2_key.as_str())
                                 .set("updated_at", now()),
                         )
@@ -241,6 +258,7 @@ pub async fn handle_get_source(state: Arc<AppState>, req: Request) -> Response<B
                             "frame_count",
                             "sample_rate",
                             "keypoint_format",
+                            "pose_engine",
                             "sha256",
                             "created_at",
                             "updated_at",
@@ -350,6 +368,7 @@ pub async fn handle_get_source(state: Arc<AppState>, req: Request) -> Response<B
                     "frame_count": source.get::<i64>("frame_count")?,
                     "sample_rate": sample_rate,
                     "keypoint_format": source.get::<String>("keypoint_format")?,
+                    "pose_engine": source.get::<String>("pose_engine")?,
                     "sha256": source.get::<Option<String>>("sha256")?,
                     "trained_in": trained,
                     "created_at": created_at,

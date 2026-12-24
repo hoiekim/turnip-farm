@@ -617,6 +617,7 @@ async fn export_page(state: &AppState, cursor: Option<Cursor>) -> Response<Body>
                 .select("source_id", col("s.id"))
                 .select("r2_key", col("s.r2_key"))
                 .select("blob_sha256", col("s.sha256"))
+                .select("pose_engine", col("s.pose_engine"))
                 .select("holdout", col("s.holdout"))
                 .select("clip_id", col("c.id"))
                 .select("start_frame", col("c.start_frame"))
@@ -656,6 +657,7 @@ async fn export_page(state: &AppState, cursor: Option<Cursor>) -> Response<Body>
                     "source_id": r.get::<String>("source_id")?,
                     "r2_key": r.get::<String>("r2_key")?,
                     "blob_sha256": r.get::<Option<String>>("blob_sha256")?,
+                    "pose_engine": r.get::<String>("pose_engine")?,
                     "holdout": r.get::<bool>("holdout")?,
                     "clip_id": clip_id,
                     "start_frame": r.get::<i64>("start_frame")?,
