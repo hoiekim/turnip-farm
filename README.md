@@ -187,7 +187,7 @@ throwaway local `hoie/database` server:
 ```sh
 docker run -d --name turnip-db -p 5454:5454 \
   -e DATABASE_ADMIN_PASSWORD=turnip \
-  hoie/database:0.2.0
+  hoie/database:0.3.0
 docker exec -e DATABASE_PASSWORD=turnip turnip-db database create turnip
 DATABASE_URL=database://turnip:turnip@localhost:5454 bun run db:migrate
 ```

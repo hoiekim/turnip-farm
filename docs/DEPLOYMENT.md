@@ -2,7 +2,7 @@
 
 Covers turnip-farm#12. The first production farm: one DigitalOcean Basic
 droplet (Ubuntu 24.04) running the farm's server under systemd, self-hosted
-`hoie-database` (`hoie/database:0.2.0`), Caddy as the TLS reverse proxy,
+`hoie-database` (`hoie/database:0.3.0`), Caddy as the TLS reverse proxy,
 Cloudflare DNS, and R2 for pose blobs and model artifacts only — never
 video (`docs/MASTER_PLAN.md` §1).
 The API is stateless in the deployment sense (`docs/BACKEND_DESIGN.md`
@@ -62,7 +62,7 @@ These are decisions, not tasks. They land **before** the first deploy:
      installs the version `rust-toolchain.toml` pins. The native
      dependencies also need `build-essential` and `cmake` (as the
      `Dockerfile`'s server stage installs them).
-   - Docker (to run `hoie/database:0.2.0`, §3; the container image ships the
+   - Docker (to run `hoie/database:0.3.0`, §3; the container image ships the
      `database` binary, which is both the server and the admin/backup CLI).
      No separate migration tool is needed — schema setup and the v1
      taxonomy seed are built into `turnip-farm-server migrate`.
@@ -98,14 +98,15 @@ Keep them in a systemd `EnvironmentFile` (e.g.
 
 ## 3. hoie-database
 
-> **Upgrading from `0.1.x`:** Upgrade `hoie/database` to `0.2.0` **before**
-> deploying the `0.2.0` server image. `hoie/database:0.2.0` accepts protocol
-> versions 2..10, whereas `hoie/database:0.1.4` rejects protocol 10 from
-> `0.2.0` clients with `ProtocolMismatch`.
+> **Upgrading from an earlier version:** Upgrade `hoie/database` to `0.3.0`
+> **before** deploying a server image built with the `0.3.0` client.
+> `hoie/database:0.3.0` accepts protocol versions 2..12, whereas
+> `hoie/database:0.2.0` rejects protocol 12 from `0.3.0` clients with
+> `ProtocolMismatch`.
 
 1. Prepare the persistent data and backup directories (as root; the
    `hoie/database` container runs as uid `1000`, so `/var/lib/turnip-db`
-   must be writable by uid `1000`) and start `hoie/database:0.2.0` bound to
+   must be writable by uid `1000`) and start `hoie/database:0.3.0` bound to
    loopback only (without TLS the protocol is cleartext, so never publish
    port `5454` beyond loopback or a private network):
 
@@ -116,7 +117,7 @@ Keep them in a systemd `EnvironmentFile` (e.g.
      -p 127.0.0.1:5454:5454 \
      -e DATABASE_ADMIN_PASSWORD='<admin password>' \
      -v /var/lib/turnip-db:/data \
-     hoie/database:0.2.0
+     hoie/database:0.3.0
    ```
 
 2. Create the farm's database once (pass the password through
@@ -427,7 +428,7 @@ Deployments still on PostgreSQL 16 from before the `hoie-database` migration
 move their data using the cutover release (PR #117, `migrate-to-database`)
 and its `scripts/migrate-from-postgres.ts` before upgrading past it.
 
-When moving `hoie-database` to a dedicated host: provision `hoie/database:0.2.0-tls` on the new host with
+When moving `hoie-database` to a dedicated host: provision `hoie/database:0.3.0-tls` on the new host with
 TLS (`DATABASE_TLS_CERT` / `DATABASE_TLS_KEY`), stream a backup with
 `database dump` / `database restore` (§3), update `DATABASE_URL` (adding
 `?tls=on` or `?tls_ca=<path>`), run `turnip-farm-server migrate --wait`
